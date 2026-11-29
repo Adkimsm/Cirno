@@ -1,11 +1,14 @@
 package nep.timeline.cirno.hooks.android.process;
 
+import android.os.Build;
+
 import nep.timeline.cirno.framework.HookTarget;
 import nep.timeline.cirno.framework.MethodHook;
 import nep.timeline.cirno.entity.AppRecord;
 import nep.timeline.cirno.reflect.CakeHooker;
 import nep.timeline.cirno.services.MonitorBinderHub;
 import nep.timeline.cirno.services.ProcessService;
+import nep.timeline.cirno.utils.SystemChecker;
 
 public class ProcessRemoveHook extends MethodHook {
     public ProcessRemoveHook(ClassLoader classLoader) {
@@ -15,12 +18,17 @@ public class ProcessRemoveHook extends MethodHook {
     @Override
     protected HookTarget[] getTargets() {
         return new HookTarget[] {
-                HookTarget.method("com.android.server.am.ProcessList", "removeProcessNameLocked", new Object[]{String.class, int.class, "com.android.server.am.ProcessRecord"}, new CakeHooker.Callback() {
+                HookTarget.methodWithFallback("com.android.server.am.ProcessList", "removeProcessNameLocked",
+                        new Object[]{String.class, int.class, "com.android.server.am.ProcessRecord"},
+                        SystemChecker.isSamsung(classLoader) && Build.VERSION.SDK_INT >= 37
+                                ? new Object[]{int.class, "com.android.server.am.ProcessRecord", String.class} : null, new CakeHooker.Callback() {
             @Override
             public void call(CakeHooker.BeforeHookCallback callback) {
-                String name = (String) callback.getArgs()[0];
-                int uid = (int) callback.getArgs()[1];
-                Object systemProcessRecord = callback.getArgs()[2];
+                Object[] args = callback.getArgs();
+                boolean uidFirst = args[0] instanceof Integer;
+                String name = (String) args[uidFirst ? 2 : 0];
+                int uid = (int) args[uidFirst ? 0 : 1];
+                Object systemProcessRecord = args[uidFirst ? 1 : 2];
                 
                 AppRecord appRecord = ProcessService.removeProcessRecord(name, uid);
                 

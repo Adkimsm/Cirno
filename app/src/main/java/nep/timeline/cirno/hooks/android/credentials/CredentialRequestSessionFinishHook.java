@@ -1,5 +1,7 @@
 package nep.timeline.cirno.hooks.android.credentials;
 
+import android.os.Build;
+
 import java.util.Collection;
 
 import nep.timeline.cirno.entity.AppRecord;
@@ -11,6 +13,7 @@ import nep.timeline.cirno.reflect.CakeReflection;
 import nep.timeline.cirno.threads.FreezerHandler;
 import nep.timeline.cirno.utils.CredentialData;
 import nep.timeline.cirno.utils.ReflectUtils;
+import nep.timeline.cirno.utils.SystemChecker;
 
 public class CredentialRequestSessionFinishHook extends MethodHook {
 
@@ -26,7 +29,9 @@ public class CredentialRequestSessionFinishHook extends MethodHook {
     @Override
     protected HookTarget[] getTargets() {
         return new HookTarget[] {
-                HookTarget.method("com.android.server.credentials.RequestSession", "finishSession", ReflectUtils.findParameterTypesOrDefault(
+                HookTarget.method("com.android.server.credentials.RequestSession", "finishSession",
+                        SystemChecker.isSamsung(classLoader) && Build.VERSION.SDK_INT >= 37
+                                ? new Object[]{int.class, boolean.class} : ReflectUtils.findParameterTypesOrDefault(
                 CakeReflection.findClassIfExists("com.android.server.credentials.RequestSession", classLoader),
                 "finishSession",
                 boolean.class), new CakeHooker.Callback() {

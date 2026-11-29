@@ -76,7 +76,7 @@ public class ProcessService {
             // 只在持有 AMS 热锁期间做引用拷贝，反射解析 / PMS 查询 / 读 /proc 全部移到锁外
             java.util.ArrayList<Object> rawRecords = new java.util.ArrayList<>();
             synchronized (mPidsSelfLocked) {
-                int size = (int) CakeReflection.callMethod(mPidsSelfLocked, "size");
+                int size = ActivityManagerService.getPidMapSizeLocked(mPidsSelfLocked);
                 for (int i = 0; i < size; i++) {
                     Object systemProcessRecord = CakeReflection.callMethod(mPidsSelfLocked, "valueAt", i);
                     if (systemProcessRecord != null)

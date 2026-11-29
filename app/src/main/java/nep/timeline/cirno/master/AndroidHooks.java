@@ -66,6 +66,7 @@ import nep.timeline.cirno.hooks.android.battery.DeviceIdleStartHook;
 import nep.timeline.cirno.hooks.android.battery.DeviceIdleBootPhaseHook;
 import nep.timeline.cirno.hooks.android.battery.DeviceIdleWhitelistUpdateHook;
 import nep.timeline.cirno.log.Log;
+import nep.timeline.cirno.utils.SystemChecker;
 
 public class AndroidHooks {
     private static ConfigFileObserver sFileObserver;
@@ -76,8 +77,14 @@ public class AndroidHooks {
         sFileObserver.startWatching();
 
         // ANR
-        new ANRHook(classLoader).install();
-        new ANRErrorStateHook(classLoader).install();
+        boolean samsungAndroid17 = SystemChecker.isSamsung(classLoader) && Build.VERSION.SDK_INT >= 37;
+        if (!samsungAndroid17)
+            new ANRHook(classLoader).install();
+        MethodHook anrDispatch = new ANRErrorStateHook(classLoader);
+        anrDispatch.install();
+        // One UI's AnrConsumerThread calls ProcessErrorStateRecord directly.
+        if (samsungAndroid17 && !anrDispatch.isHooked())
+            new ANRHook(classLoader).install();
         new ANRHelperHooks(classLoader).install();
         // Signal
         new SendSignalHook(classLoader).install();
@@ -155,9 +162,13 @@ public class AndroidHooks {
         MethodHook systemUpdated = new NotificationSystemUpdateHook(classLoader);
         posted.install();
         updated.install();
-        new registerDismissedByUser(classLoader).install();
-        new registerRemovedByAppHook(classLoader).install();
-        cancelled.install();
+        if (samsungAndroid17) cancelled.install();
+        // On One UI both usage-stat updates are inlined into cancelNotificationLocked.
+        if (!samsungAndroid17 || !cancelled.isHooked()) {
+            new registerDismissedByUser(classLoader).install();
+            new registerRemovedByAppHook(classLoader).install();
+        }
+        if (!samsungAndroid17) cancelled.install();
         systemUpdated.install();
         if (posted.isHooked() && updated.isHooked() && cancelled.isHooked() && systemUpdated.isHooked()) {
             NotificationExemptionHandler.configure(classLoader);

@@ -24,7 +24,8 @@ public class WakeLockHook extends MethodHook {
         if (params == null)
             return new HookTarget[0];
         return new HookTarget[] {
-                HookTarget.method(targetClass(), targetMethod(), params, targetCallback())
+                HookTarget.method(targetClass(), targetMethod(), params,
+                        targetCallback(SystemChecker.isSamsung(classLoader) && Build.VERSION.SDK_INT >= 37 ? 1 : 0))
         };
     }
 
@@ -33,10 +34,14 @@ public class WakeLockHook extends MethodHook {
     }
 
     private String targetMethod() {
-        return "acquireWakeLockInternal";
+        return SystemChecker.isSamsung(classLoader) && Build.VERSION.SDK_INT >= 37
+                ? "-$$Nest$macquireWakeLockInternal" : "acquireWakeLockInternal";
     }
 
     private Object[] targetParams() {
+        if (SystemChecker.isSamsung(classLoader) && Build.VERSION.SDK_INT >= 37)
+            return new Object[]{targetClass(), IBinder.class, int.class, int.class, String.class, String.class,
+                    WorkSource.class, String.class, int.class, int.class, "android.os.IWakeLockCallback", boolean.class};
         if (SystemChecker.isSamsung(classLoader) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
             return new Object[] { IBinder.class, int.class, int.class, String.class, String.class, WorkSource.class,
                     String.class, int.class, int.class, "android.os.IWakeLockCallback", boolean.class };
@@ -47,12 +52,12 @@ public class WakeLockHook extends MethodHook {
                 String.class, int.class, int.class };
     }
 
-    private CakeHooker.Callback targetCallback() {
+    private CakeHooker.Callback targetCallback(int offset) {
         return new CakeHooker.Callback() {
             @Override
             public void call(CakeHooker.BeforeHookCallback callback) {
-                String packageName = (String) callback.getArgs()[4];
-                int uid = (int) callback.getArgs()[7];
+                String packageName = (String) callback.getArgs()[4 + offset];
+                int uid = (int) callback.getArgs()[7 + offset];
 
                 AppRecord appRecord = AppService.get(packageName, PKGUtils.getUserId(uid));
                 if (appRecord == null)

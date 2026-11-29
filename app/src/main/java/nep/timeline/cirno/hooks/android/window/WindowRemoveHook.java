@@ -11,6 +11,7 @@ import nep.timeline.cirno.handlers.OverlayHandler;
 import nep.timeline.cirno.log.Log;
 import nep.timeline.cirno.threads.Handlers;
 import nep.timeline.cirno.utils.PKGUtils;
+import nep.timeline.cirno.utils.SystemChecker;
 
 /**
  * Hook for monitoring overlay window removal.
@@ -30,11 +31,15 @@ public class WindowRemoveHook extends MethodHook {
 
     @Override
     protected HookTarget[] getTargets() {
+        if (SystemChecker.isSamsung(classLoader) && Build.VERSION.SDK_INT >= 37) {
+            return new HookTarget[]{HookTarget.method("com.android.server.wm.Session", "remove",
+                    new Object[]{IBinder.class}, targetCallback(true))};
+        }
         Object[] params = targetParams();
         if (params == null)
             return new HookTarget[0];
         return new HookTarget[] {
-                HookTarget.method(targetClass(), targetMethod(), params, targetCallback())
+                HookTarget.method(targetClass(), targetMethod(), params, targetCallback(false))
         };
     }
 
@@ -68,17 +73,12 @@ public class WindowRemoveHook extends MethodHook {
         }
     }
 
-    private CakeHooker.Callback targetCallback() {
+    private CakeHooker.Callback targetCallback(boolean sessionMethod) {
         return new CakeHooker.Callback() {
             @Override
             public void call(CakeHooker.BeforeHookCallback callback) {
                 try {
-                    if (callback.getArgs().length < 2) {
-                        return;
-                    }
-
-                    // Session session = args[0]
-                    Object session = callback.getArgs()[0];
+                    Object session = sessionMethod ? callback.getThisObject() : callback.getArgs()[0];
                     if (session == null) {
                         return;
                     }
@@ -87,7 +87,7 @@ public class WindowRemoveHook extends MethodHook {
                     IBinder clientToken;
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
                         // Android 15+: args[1] is IBinder directly
-                        clientToken = (IBinder) callback.getArgs()[1];
+                        clientToken = (IBinder) callback.getArgs()[sessionMethod ? 0 : 1];
                     } else {
                         // Android 12-14: args[1] is IWindow, need to convert to IBinder
                         Object client = callback.getArgs()[1];

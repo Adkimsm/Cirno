@@ -1,6 +1,7 @@
 package nep.timeline.cirno.hooks.android.activity;
 
 import android.app.usage.UsageEvents;
+import android.os.Build;
 import android.os.IBinder;
 
 import java.util.List;
@@ -15,6 +16,7 @@ import nep.timeline.cirno.log.Log;
 import nep.timeline.cirno.services.FreezerService;
 import nep.timeline.cirno.services.OomAdjService;
 import nep.timeline.cirno.threads.FreezerHandler;
+import nep.timeline.cirno.utils.SystemChecker;
 import nep.timeline.cirno.virtuals.ActivityRecord;
 
 public class ActivityStatsHook extends MethodHook {
@@ -28,15 +30,20 @@ public class ActivityStatsHook extends MethodHook {
     @Override
     protected HookTarget[] getTargets() {
         return new HookTarget[] {
-                HookTarget.method("com.android.server.wm.ActivityTaskManagerService", "updateActivityUsageStats", new Object[]{"com.android.server.wm.ActivityRecord", int.class}, new CakeHooker.Callback() {
+                HookTarget.methodWithFallback("com.android.server.wm.ActivityTaskManagerService", "updateActivityUsageStats",
+                        new Object[]{"com.android.server.wm.ActivityRecord", int.class},
+                        SystemChecker.isSamsung(classLoader) && Build.VERSION.SDK_INT >= 37
+                                ? new Object[]{int.class, "com.android.server.wm.ActivityRecord"} : null, new CakeHooker.Callback() {
             @Override
             public void call(CakeHooker.BeforeHookCallback callback) {
-                int event = (int) callback.getArgs()[1];
+                Object[] args = callback.getArgs();
+                boolean eventFirst = args[0] instanceof Integer;
+                int event = (int) args[eventFirst ? 0 : 1];
 
                 if (!events.contains(event))
                     return;
 
-                Object activityObject = callback.getArgs()[0];
+                Object activityObject = args[eventFirst ? 1 : 0];
                 if (activityObject == null)
                     return;
 
