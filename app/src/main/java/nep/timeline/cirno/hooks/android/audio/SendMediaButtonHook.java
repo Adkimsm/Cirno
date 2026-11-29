@@ -24,6 +24,24 @@ public class SendMediaButtonHook extends MethodHook {
 
     @Override
     protected HookTarget[] getTargets() {
+        if (isOneUi9OrLater()) {
+            String record = "com.android.server.media.MediaSessionRecord";
+            String controller = record + "$ControllerStub";
+            return new HookTarget[]{
+                    HookTarget.resolve(controller + "#mediaControls", loader -> {
+                        Class<?> type = CakeReflection.findClassIfExists(controller, loader);
+                        List<Method> methods = new ArrayList<>();
+                        if (type != null && CakeReflection.findFieldIfExists(type, "mRecord") != null) {
+                            for (Method method : type.getDeclaredMethods()) {
+                                if (TARGET_METHODS.contains(method.getName())) methods.add(method);
+                            }
+                        }
+                        return methods;
+                    }, method -> createHookCallback("mRecord")),
+                    HookTarget.method(record, "sendMediaButton", new Object[]{String.class, int.class, int.class,
+                            boolean.class, android.view.KeyEvent.class, int.class, android.os.ResultReceiver.class},
+                            createHookCallback(null))};
+        }
         Class<?> targetClass = CakeReflection.findClassIfExists(TARGET_CLASS, classLoader);
         if (targetClass == null) {
             Log.w("MediaSessionRecord$SessionCb 不存在");
@@ -64,7 +82,9 @@ public class SendMediaButtonHook extends MethodHook {
             @Override
             public void call(CakeHooker.BeforeHookCallback callback) {
                 try {
-                    Object record = CakeReflection.getObjectField(callback.getThisObject(), fieldName);
+                    Object record = callback.getThisObject();
+                    if (fieldName != null) record = CakeReflection.getObjectField(record, fieldName);
+                    if (record instanceof java.lang.ref.WeakReference<?> reference) record = reference.get();
                     if (record == null) {
                         return;
                     }

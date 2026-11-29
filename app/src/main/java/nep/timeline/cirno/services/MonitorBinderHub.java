@@ -163,7 +163,7 @@ public final class MonitorBinderHub {
             Map<Integer, SystemProcessInfo> pidMap = new HashMap<>();
 
             synchronized (mPidsSelfLocked) {
-                int size = (int) CakeReflection.callMethod(mPidsSelfLocked, "size");
+                int size = ActivityManagerService.getPidMapSizeLocked(mPidsSelfLocked);
                 for (int i = 0; i < size; i++) {
                     Object systemProcessRecord = CakeReflection.callMethod(mPidsSelfLocked, "valueAt", i);
                     if (systemProcessRecord == null) continue;

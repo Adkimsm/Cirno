@@ -3,10 +3,12 @@ package nep.timeline.cirno.services;
 import android.content.Context;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
+import android.util.SparseArray;
 
 import nep.timeline.cirno.reflect.CakeReflection;
 import lombok.Setter;
 import nep.timeline.cirno.log.Log;
+import nep.timeline.cirno.utils.SystemChecker;
 
 public class ActivityManagerService {
     @Setter
@@ -21,7 +23,8 @@ public class ActivityManagerService {
     }
 
     public static Context getContext() {
-        return (Context) CakeReflection.getObjectField(instance, "mContext");
+        Object service = instance;
+        return service == null ? null : (Context) CakeReflection.getObjectField(service, "mContext");
     }
 
     public static ApplicationInfo getApplicationInfo(String packageName, int userId) {
@@ -51,7 +54,17 @@ public class ActivityManagerService {
     }
 
     public static int getCurrentOrTargetUserId() {
-        return (int) CakeReflection.callMethod(CakeReflection.getObjectField(instance, "mUserController"), "getCurrentOrTargetUserId");
+        Object service = instance;
+        if (service == null)
+            return -1;
+        Object controller = CakeReflection.getObjectField(service, "mUserController");
+        if (!SystemChecker.isOneUi9OrLater(controller.getClass().getClassLoader()) ||
+                CakeReflection.findMethodExactIfExists(controller.getClass(), "getCurrentOrTargetUserId") != null)
+            return (int) CakeReflection.callMethod(controller, "getCurrentOrTargetUserId");
+        synchronized (CakeReflection.getObjectField(controller, "mLock")) {
+            int target = CakeReflection.getIntField(controller, "mTargetUserId");
+            return target >= 0 ? target : CakeReflection.getIntField(controller, "mCurrentUserId");
+        }
     }
 
     public static String[] getPackagesForUid(int uid) {
@@ -65,6 +78,15 @@ public class ActivityManagerService {
     }
 
     public static Object getPidsSelfLocked() {
-        return CakeReflection.getObjectField(instance, "mPidsSelfLocked");
+        Object service = instance;
+        return service == null ? null : CakeReflection.getObjectField(service, "mPidsSelfLocked");
+    }
+
+    // Caller holds the framework PidMap lock for both size and valueAt.
+    public static int getPidMapSizeLocked(Object pidMap) {
+        if (!SystemChecker.isOneUi9OrLater(pidMap.getClass().getClassLoader()) ||
+                CakeReflection.findMethodExactIfExists(pidMap.getClass(), "size") != null)
+            return (int) CakeReflection.callMethod(pidMap, "size");
+        return ((SparseArray<?>) CakeReflection.getObjectField(pidMap, "mPidMap")).size();
     }
 }

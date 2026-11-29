@@ -76,8 +76,14 @@ public class AndroidHooks {
         sFileObserver.startWatching();
 
         // ANR
-        new ANRHook(classLoader).install();
-        new ANRErrorStateHook(classLoader).install();
+        boolean oneUi = nep.timeline.cirno.utils.SystemChecker.isOneUi9OrLater(classLoader);
+        if (!oneUi)
+            new ANRHook(classLoader).install();
+        MethodHook anrDispatch = new ANRErrorStateHook(classLoader);
+        anrDispatch.install();
+        // One UI's AnrConsumerThread calls ProcessErrorStateRecord directly.
+        if (oneUi && !anrDispatch.isHooked())
+            new ANRHook(classLoader).installOptionalOnOneUi();
         new ANRHelperHooks(classLoader).install();
         // Signal
         new SendSignalHook(classLoader).install();
@@ -85,7 +91,7 @@ public class AndroidHooks {
         // Audio
         new AudioStateHook(classLoader).install();
         new PlayerBanHook(classLoader).install();
-        new SendMediaButtonHook(classLoader).install();
+        new SendMediaButtonHook(classLoader).installOptionalOnOneUi();
         // Location
         new ListenerRegisterHook(classLoader).install();
         new ListenerUnregisterHook(classLoader).install();
@@ -93,12 +99,12 @@ public class AndroidHooks {
         new InputMethodManagerService(classLoader).install();
         // Autofill
         new AutofillManagerServiceImplHook(classLoader).install();
-        new AutofillSessionRemoveHook(classLoader).install();
+        new AutofillSessionRemoveHook(classLoader).installOptionalOnOneUi();
         // Credential
         new CredentialManagerServiceImplHook(classLoader).install();
-        new CredentialRequestSessionFinishHook(classLoader).install();
+        new CredentialRequestSessionFinishHook(classLoader).installOptionalOnOneUi();
         // Network
-        new NetworkManagerHook(classLoader).install();
+        new NetworkManagerHook(classLoader).installOptionalOnOneUi();
         // Alarms
         new AlarmManagerService(classLoader).install();
         // Broadcast
@@ -106,10 +112,10 @@ public class AndroidHooks {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM)
             new BroadcastDeliveryHook(classLoader).install();
         else
-            new BroadcastSkipHook(classLoader).install();
+            new BroadcastSkipHook(classLoader).installOptionalOnOneUi();
         new AutostartBlockHook(classLoader).install();
         // WakeLock
-        new WakeLockHook(classLoader).install();
+        new WakeLockHook(classLoader).installOptionalOnOneUi();
         new DeviceIdleStartHook(classLoader).install();
         new DeviceIdleBootPhaseHook(classLoader).install();
         new DeviceIdleWhitelistUpdateHook(classLoader).install();
@@ -132,14 +138,14 @@ public class AndroidHooks {
         new FreezeHookManager(classLoader).start(classLoader);
 
         // Recorder
-        new RecorderEventHook(classLoader).install();
-        new ReleaseRecorderHook(classLoader).install();
+        new RecorderEventHook(classLoader).installOptionalOnOneUi();
+        new ReleaseRecorderHook(classLoader).installOptionalOnOneUi();
         // Camera
         new CameraStateHook(classLoader).install();
         new CameraBinderDiedHook(classLoader).install();
         // Overlay
         new WindowAddHook(classLoader).install();
-        new WindowRemoveHook(classLoader).install();
+        new WindowRemoveHook(classLoader).installOptionalOnOneUi();
         new WindowAppOpVisibilityHook(classLoader).install();
         new WindowAppOpStateInitHook(classLoader).install();
         new WindowViewVisibilityHook(classLoader).install();
@@ -155,9 +161,13 @@ public class AndroidHooks {
         MethodHook systemUpdated = new NotificationSystemUpdateHook(classLoader);
         posted.install();
         updated.install();
-        new registerDismissedByUser(classLoader).install();
-        new registerRemovedByAppHook(classLoader).install();
-        cancelled.install();
+        if (oneUi) cancelled.install();
+        // On One UI both usage-stat updates are inlined into cancelNotificationLocked.
+        if (!oneUi || !cancelled.isHooked()) {
+            new registerDismissedByUser(classLoader).installOptionalOnOneUi();
+            new registerRemovedByAppHook(classLoader).installOptionalOnOneUi();
+        }
+        if (!oneUi) cancelled.install();
         systemUpdated.install();
         if (posted.isHooked() && updated.isHooked() && cancelled.isHooked() && systemUpdated.isHooked()) {
             NotificationExemptionHandler.configure(classLoader);

@@ -118,6 +118,7 @@
   <string name="unknown">未知</string>
   <string name="manager_version">管理器版本</string>
   <string name="error">错误</string>
+  <string name="optional_hooks_missing">当前系统有 %1$d 个辅助 Hook 未匹配，部分功能不可用。详情见日志。</string>
   <string name="not_running">未运行</string>
   <string name="connecting">连接中…</string>
   <string name="connecting_hint">长时间未连接：请检查 LSPosed 中 Cirno 是否启用，并勾选 system / systemui 作用域后重启。</string>

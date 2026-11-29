@@ -19,7 +19,7 @@ public class ReleaseRecorderHook extends MethodHook {
     @Override
     protected HookTarget[] getTargets() {
         return new HookTarget[] {
-                HookTarget.method("com.android.server.audio.RecordingActivityMonitor", "releaseRecorder", new Object[]{int.class}, new CakeHooker.Callback() {
+                HookTarget.method(isOneUi9OrLater() ? "com.android.server.audio.AudioService" : "com.android.server.audio.RecordingActivityMonitor", "releaseRecorder", new Object[]{int.class}, new CakeHooker.Callback() {
             @Override
             public void call(CakeHooker.BeforeHookCallback callback) {
                 int uid = Binder.getCallingUid();

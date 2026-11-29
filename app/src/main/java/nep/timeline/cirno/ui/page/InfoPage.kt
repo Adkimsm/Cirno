@@ -227,6 +227,8 @@ private fun InfoContent(
                             WarningCard(stringResource(R.string.scope_not_running, missingScopeLabels))
                         if (!connecting && hasError)
                             WarningCard(stringResource(R.string.internal_error))
+                        if (binderState.missingHookCount > 0)
+                            WarningCard(stringResource(R.string.optional_hooks_missing, binderState.missingHookCount))
                         if (!connecting && active && statusBinderAvailable && addOnMissing)
                             WarningCard(stringResource(R.string.add_on_required_warning))
                         if (!connecting && active && statusBinderAvailable && !binderState.freezerAvailable)

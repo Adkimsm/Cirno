@@ -15,12 +15,16 @@ public class ProcessRemoveHook extends MethodHook {
     @Override
     protected HookTarget[] getTargets() {
         return new HookTarget[] {
-                HookTarget.method("com.android.server.am.ProcessList", "removeProcessNameLocked", new Object[]{String.class, int.class, "com.android.server.am.ProcessRecord"}, new CakeHooker.Callback() {
+                HookTarget.methodWithFallback("com.android.server.am.ProcessList", "removeProcessNameLocked",
+                        new Object[]{String.class, int.class, "com.android.server.am.ProcessRecord"},
+                        isOneUi9OrLater() ? new Object[]{int.class, "com.android.server.am.ProcessRecord", String.class} : null, new CakeHooker.Callback() {
             @Override
             public void call(CakeHooker.BeforeHookCallback callback) {
-                String name = (String) callback.getArgs()[0];
-                int uid = (int) callback.getArgs()[1];
-                Object systemProcessRecord = callback.getArgs()[2];
+                Object[] args = callback.getArgs();
+                boolean uidFirst = args[0] instanceof Integer;
+                String name = (String) args[uidFirst ? 2 : 0];
+                int uid = (int) args[uidFirst ? 0 : 1];
+                Object systemProcessRecord = args[uidFirst ? 1 : 2];
                 
                 AppRecord appRecord = ProcessService.removeProcessRecord(name, uid);
                 

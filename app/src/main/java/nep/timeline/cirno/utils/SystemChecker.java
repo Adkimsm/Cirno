@@ -4,6 +4,10 @@ import nep.timeline.cirno.reflect.CakeReflection;
 
 public class SystemChecker {
 
+    public static boolean isOneUi9OrLater(ClassLoader classLoader) {
+        return android.os.Build.VERSION.SDK_INT >= 37 && isSamsung(classLoader);
+    }
+
     public static boolean isSamsung(ClassLoader classLoader) {
         return CakeReflection.findClassIfExists("com.android.server.am.FreecessController", classLoader) != null;
     }

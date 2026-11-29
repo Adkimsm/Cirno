@@ -17,11 +17,12 @@ public class AutofillSessionRemoveHook extends MethodHook {
 
     @Override
     protected HookTarget[] getTargets() {
-        return new HookTarget[] {
-                HookTarget.method("com.android.server.autofill.AutofillManagerServiceImpl", "removeSessionLocked", ReflectUtils.findParameterTypesOrDefault(
-                CakeReflection.findClassIfExists("com.android.server.autofill.AutofillManagerServiceImpl", classLoader),
-                "removeSessionLocked",
-                int.class), new CakeHooker.Callback() {
+        boolean sessionMethod = isOneUi9OrLater();
+        String owner = sessionMethod ? "com.android.server.autofill.Session" : "com.android.server.autofill.AutofillManagerServiceImpl";
+        String method = sessionMethod ? "removeFromServiceLocked" : "removeSessionLocked";
+        Object[] params = sessionMethod ? new Object[0] : ReflectUtils.findParameterTypesOrDefault(
+                CakeReflection.findClassIfExists(owner, classLoader), method, int.class);
+        return new HookTarget[]{HookTarget.method(owner, method, params, new CakeHooker.Callback() {
             @Override
             public void call(CakeHooker.AfterHookCallback callback) {
                 try {
@@ -30,13 +31,14 @@ public class AutofillSessionRemoveHook extends MethodHook {
                         return;
                     }
 
-                    Object[] args = callback.getArgs();
-                    if (args.length < 1 || !(args[0] instanceof Integer sessionId)) {
-                        Log.w("Autofill removeSession 忽略，参数异常 args=" + args.length);
-                        return;
+                    Object receiver = callback.getThisObject();
+                    int sessionId = sessionMethod ? CakeReflection.getIntField(receiver, "id") : (int) callback.getArgs()[0];
+                    if (sessionMethod) {
+                        Object manager = CakeReflection.getObjectField(receiver, "mService");
+                        android.util.SparseArray<?> sessions = (android.util.SparseArray<?>) CakeReflection.getObjectField(manager, "mSessions");
+                        if (sessions.get(sessionId) == receiver) return;
                     }
-
-                    int userId = CakeReflection.getIntField(callback.getThisObject(), "mUserId");
+                    int userId = CakeReflection.getIntField(receiver, sessionMethod ? "userId" : "mUserId");
                     Log.d("Autofill removeSession 命中 sessionId=" + sessionId + " userId=" + userId);
 
                     AppRecord appRecord = AutofillData.removeSession(userId, sessionId);

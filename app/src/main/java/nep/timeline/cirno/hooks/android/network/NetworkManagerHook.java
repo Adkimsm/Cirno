@@ -15,7 +15,7 @@ public class NetworkManagerHook extends MethodHook {
     @Override
     protected HookTarget[] getTargets() {
         return new HookTarget[] {
-                HookTarget.method((Build.VERSION.SDK_INT > Build.VERSION_CODES.TIRAMISU) ? "com.android.server.net.NetworkManagementService" : "com.android.server.NetworkManagementService", "systemReady", new Object[0], new CakeHooker.Callback() {
+                HookTarget.method((Build.VERSION.SDK_INT > Build.VERSION_CODES.TIRAMISU) ? "com.android.server.net.NetworkManagementService" : "com.android.server.NetworkManagementService", isOneUi9OrLater() ? "prepareNativeDaemon" : "systemReady", new Object[0], new CakeHooker.Callback() {
             @Override
             public void call(CakeHooker.AfterHookCallback callback) {
                 NetworkManagementService.setInstance(callback.getThisObject(), classLoader);

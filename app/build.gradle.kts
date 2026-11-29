@@ -86,6 +86,9 @@ configure<ApplicationExtension> {
             )
         }
         debug {
+            // Whole-program dexing keeps the shared record superclass in debug APKs too.
+            isMinifyEnabled = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro", "debug-rules.pro")
             buildConfigField("String", "BUILD_TIME", "\"$buildTime\"")
             buildConfigField("String", "FREEZER_TYPE", "\"$freezerType\"")
             buildConfigField("String", "HOOK_FINGERPRINT", "\"$hookFingerprint\"")
@@ -132,6 +135,7 @@ dependencies {
     implementation("top.yukonga.miuix.kmp:miuix-blur:0.9.0")
     implementation("top.yukonga.miuix.kmp:miuix-navigation3-ui:0.9.3")
     testImplementation(libs.junit)
+    testRuntimeOnly(libs.api)
 
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)

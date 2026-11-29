@@ -118,6 +118,7 @@
   <string name="unknown">Unknown</string>
   <string name="manager_version">Manager Version</string>
   <string name="error">Error</string>
+  <string name="optional_hooks_missing">Some features are unavailable on this system (%1$d unmatched hooks). See the log for details.</string>
   <string name="not_running">Not running</string>
   <string name="connecting">Connecting…</string>
   <string name="connecting_hint">Taking a long time to connect: check that Cirno is enabled in LSPosed and that the system / systemui scopes are selected, then reboot.</string>

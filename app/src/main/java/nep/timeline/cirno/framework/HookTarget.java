@@ -33,12 +33,19 @@ public final class HookTarget {
 
     public static HookTarget method(String className, String methodName,
                                     Object[] parameterTypes, CakeHooker.Callback callback) {
+        return methodWithFallback(className, methodName, parameterTypes, null, callback);
+    }
+
+    public static HookTarget methodWithFallback(String className, String methodName, Object[] primary,
+                                                Object[] fallback, CakeHooker.Callback callback) {
         return new HookTarget(className + "#" + methodName,
                 classLoader -> {
                     Class<?> clazz = CakeReflection.findClassIfExists(className, classLoader);
                     if (clazz == null)
                         return List.of();
-                    Method method = CakeReflection.findMethodExactIfExists(clazz, methodName, parameterTypes);
+                    Method method = CakeReflection.findMethodExactIfExists(clazz, methodName, primary);
+                    if (method == null && fallback != null)
+                        method = CakeReflection.findMethodExactIfExists(clazz, methodName, fallback);
                     return method == null ? List.of() : List.of(method);
                 },
                 executable -> callback);

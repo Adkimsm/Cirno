@@ -26,7 +26,7 @@ public class CredentialRequestSessionFinishHook extends MethodHook {
     @Override
     protected HookTarget[] getTargets() {
         return new HookTarget[] {
-                HookTarget.method("com.android.server.credentials.RequestSession", "finishSession", ReflectUtils.findParameterTypesOrDefault(
+                HookTarget.method("com.android.server.credentials.RequestSession", "finishSession", isOneUi9OrLater() ? new Object[]{int.class, boolean.class} : ReflectUtils.findParameterTypesOrDefault(
                 CakeReflection.findClassIfExists("com.android.server.credentials.RequestSession", classLoader),
                 "finishSession",
                 boolean.class), new CakeHooker.Callback() {

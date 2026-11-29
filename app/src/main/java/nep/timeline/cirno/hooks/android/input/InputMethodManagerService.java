@@ -31,7 +31,8 @@ public class InputMethodManagerService extends MethodHook {
         if (params == null)
             return new HookTarget[0];
         return new HookTarget[] {
-                HookTarget.method(targetClass(), targetMethod(), params, targetCallback())
+                HookTarget.methodWithFallback(targetClass(), targetMethod(), params,
+                        isOneUi9OrLater() ? new Object[]{int.class, int.class, int.class, String.class} : null, targetCallback())
         };
     }
 
@@ -62,8 +63,9 @@ public class InputMethodManagerService extends MethodHook {
                         return;
                     }
 
-                    Object arg0 = callback.getArgs()[0];
-                    if (!(arg0 instanceof String id)) {
+                    Object[] args = callback.getArgs();
+                    boolean idLast = args[0] instanceof Integer;
+                    if (!(args[idLast ? 3 : 0] instanceof String id)) {
                         return;
                     }
 
@@ -72,8 +74,8 @@ public class InputMethodManagerService extends MethodHook {
                     }
 
                     int userId = (Build.VERSION.SDK_INT > Build.VERSION_CODES.VANILLA_ICE_CREAM
-                            && callback.getArgs().length > 3)
-                            ? (int) callback.getArgs()[3]
+                            && args.length > 3)
+                            ? (int) args[idLast ? 2 : 3]
                             : ActivityManagerService.getCurrentOrTargetUserId();
 
                     Object settings = resolveSettings(callback.getThisObject(), userId);

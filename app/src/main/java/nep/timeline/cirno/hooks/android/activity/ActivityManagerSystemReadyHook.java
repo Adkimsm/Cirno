@@ -19,10 +19,26 @@ public class ActivityManagerSystemReadyHook extends MethodHook {
 
     @Override
     protected HookTarget[] getTargets() {
+        String ams = "com.android.server.am.ActivityManagerService";
+        Class<?> service = CakeReflection.findClassIfExists(ams, classLoader);
+        Object[] params = ReflectUtils.findParameterTypesOrDefault(service, "systemReady", Runnable.class);
+        if (isOneUi9OrLater() && service != null && CakeReflection.findMethodExactIfExists(service, "systemReady", params) == null) {
+            java.lang.reflect.Method candidate = null;
+            for (java.lang.reflect.Method method : service.getDeclaredMethods()) {
+                if (!method.getName().equals("systemReady") || method.getParameterCount() != 2) continue;
+                Class<?>[] types = method.getParameterTypes();
+                if (!Runnable.class.isAssignableFrom(types[0]) || !types[1].getName().equals("com.android.server.utils.TimingsTraceAndSlog")) continue;
+                if (candidate != null) {
+                    candidate = null;
+                    break;
+                }
+                candidate = method;
+            }
+            if (candidate != null) params = candidate.getParameterTypes();
+        }
         return new HookTarget[] {
-                HookTarget.method("com.android.server.am.ActivityManagerService", "systemReady", ReflectUtils.findParameterTypesOrDefault(
-                CakeReflection.findClassIfExists("com.android.server.am.ActivityManagerService", classLoader),
-                "systemReady", Runnable.class), new CakeHooker.Callback() {
+                HookTarget.method(ams, "systemReady", params,
+                        new CakeHooker.Callback() {
             @Override
             public void call(CakeHooker.AfterHookCallback callback) {
                 FrozenRW.ensureFrozenCgroups();
