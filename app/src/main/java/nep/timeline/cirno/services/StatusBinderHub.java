@@ -1,7 +1,6 @@
 package nep.timeline.cirno.services;
 
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 import com.google.gson.Gson;
@@ -17,7 +16,6 @@ import nep.timeline.cirno.utils.SystemChecker;
 public final class StatusBinderHub {
     public static final String SIGNAL_HOOK_TYPE = "hook_type";
     private static final Map<String, String> SIGNALS = new ConcurrentHashMap<>();
-    private static final Set<String> missingHooks = ConcurrentHashMap.newKeySet();
     private static final Gson gson = new Gson();
 
     private StatusBinderHub() {
@@ -33,7 +31,6 @@ public final class StatusBinderHub {
         public String getStatusSnapshot() {
             JsonObject obj = new JsonObject();
             obj.addProperty("error", StatusBinderHub.getSignal("error"));
-            obj.addProperty("missing_hook_count", missingHooks.size());
 
             ClassLoader hostClassLoader = CakeHooker.getHostClassLoader();
             boolean isXiaomi = SystemChecker.isXiaomi(hostClassLoader);
@@ -84,10 +81,6 @@ public final class StatusBinderHub {
 
     public static void signalError() {
         SIGNALS.put("error", "1");
-    }
-
-    public static void reportMissingHook(String name) {
-        missingHooks.add(name);
     }
 
     public static boolean setSignal(String key, String value) {

@@ -1,6 +1,7 @@
 package nep.timeline.cirno.hooks.android.activity;
 
 import android.app.usage.UsageEvents;
+import android.os.Build;
 import android.os.IBinder;
 
 import java.util.List;
@@ -15,6 +16,7 @@ import nep.timeline.cirno.log.Log;
 import nep.timeline.cirno.services.FreezerService;
 import nep.timeline.cirno.services.OomAdjService;
 import nep.timeline.cirno.threads.FreezerHandler;
+import nep.timeline.cirno.utils.SystemChecker;
 import nep.timeline.cirno.virtuals.ActivityRecord;
 
 public class ActivityStatsHook extends MethodHook {
@@ -30,7 +32,8 @@ public class ActivityStatsHook extends MethodHook {
         return new HookTarget[] {
                 HookTarget.methodWithFallback("com.android.server.wm.ActivityTaskManagerService", "updateActivityUsageStats",
                         new Object[]{"com.android.server.wm.ActivityRecord", int.class},
-                        isOneUi9OrLater() ? new Object[]{int.class, "com.android.server.wm.ActivityRecord"} : null, new CakeHooker.Callback() {
+                        SystemChecker.isSamsung(classLoader) && Build.VERSION.SDK_INT >= 37
+                                ? new Object[]{int.class, "com.android.server.wm.ActivityRecord"} : null, new CakeHooker.Callback() {
             @Override
             public void call(CakeHooker.BeforeHookCallback callback) {
                 Object[] args = callback.getArgs();

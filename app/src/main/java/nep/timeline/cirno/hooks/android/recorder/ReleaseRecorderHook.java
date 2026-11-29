@@ -1,6 +1,7 @@
 package nep.timeline.cirno.hooks.android.recorder;
 
 import android.os.Binder;
+import android.os.Build;
 
 import java.util.List;
 
@@ -10,6 +11,7 @@ import nep.timeline.cirno.framework.HookTarget;
 import nep.timeline.cirno.framework.MethodHook;
 import nep.timeline.cirno.handlers.RecordingHandler;
 import nep.timeline.cirno.services.AppService;
+import nep.timeline.cirno.utils.SystemChecker;
 
 public class ReleaseRecorderHook extends MethodHook {
     public ReleaseRecorderHook(ClassLoader classLoader) {
@@ -18,8 +20,9 @@ public class ReleaseRecorderHook extends MethodHook {
 
     @Override
     protected HookTarget[] getTargets() {
+        boolean samsungAndroid17 = SystemChecker.isSamsung(classLoader) && Build.VERSION.SDK_INT >= 37;
         return new HookTarget[] {
-                HookTarget.method(isOneUi9OrLater() ? "com.android.server.audio.AudioService" : "com.android.server.audio.RecordingActivityMonitor", "releaseRecorder", new Object[]{int.class}, new CakeHooker.Callback() {
+                HookTarget.method(samsungAndroid17 ? "com.android.server.audio.AudioService" : "com.android.server.audio.RecordingActivityMonitor", "releaseRecorder", new Object[]{int.class}, new CakeHooker.Callback() {
             @Override
             public void call(CakeHooker.BeforeHookCallback callback) {
                 int uid = Binder.getCallingUid();

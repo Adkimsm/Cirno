@@ -11,6 +11,7 @@ import nep.timeline.cirno.handlers.OverlayHandler;
 import nep.timeline.cirno.log.Log;
 import nep.timeline.cirno.threads.Handlers;
 import nep.timeline.cirno.utils.PKGUtils;
+import nep.timeline.cirno.utils.SystemChecker;
 
 /**
  * Hook for monitoring overlay window removal.
@@ -30,7 +31,7 @@ public class WindowRemoveHook extends MethodHook {
 
     @Override
     protected HookTarget[] getTargets() {
-        if (isOneUi9OrLater()) {
+        if (SystemChecker.isSamsung(classLoader) && Build.VERSION.SDK_INT >= 37) {
             return new HookTarget[]{HookTarget.method("com.android.server.wm.Session", "remove",
                     new Object[]{IBinder.class}, targetCallback(true))};
         }

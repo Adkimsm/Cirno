@@ -1,5 +1,7 @@
 package nep.timeline.cirno.hooks.android.audio;
 
+import android.os.Build;
+
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
@@ -11,6 +13,7 @@ import nep.timeline.cirno.log.Log;
 import nep.timeline.cirno.reflect.CakeHooker;
 import nep.timeline.cirno.reflect.CakeReflection;
 import nep.timeline.cirno.services.FreezerService;
+import nep.timeline.cirno.utils.SystemChecker;
 
 public class SendMediaButtonHook extends MethodHook {
     private static final String TARGET_CLASS = "com.android.server.media.MediaSessionRecord$SessionCb";
@@ -24,7 +27,7 @@ public class SendMediaButtonHook extends MethodHook {
 
     @Override
     protected HookTarget[] getTargets() {
-        if (isOneUi9OrLater()) {
+        if (SystemChecker.isSamsung(classLoader) && Build.VERSION.SDK_INT >= 37) {
             String record = "com.android.server.media.MediaSessionRecord";
             String controller = record + "$ControllerStub";
             return new HookTarget[]{

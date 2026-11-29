@@ -24,7 +24,8 @@ public class WakeLockHook extends MethodHook {
         if (params == null)
             return new HookTarget[0];
         return new HookTarget[] {
-                HookTarget.method(targetClass(), targetMethod(), params, targetCallback(isOneUi9OrLater() ? 1 : 0))
+                HookTarget.method(targetClass(), targetMethod(), params,
+                        targetCallback(SystemChecker.isSamsung(classLoader) && Build.VERSION.SDK_INT >= 37 ? 1 : 0))
         };
     }
 
@@ -33,11 +34,12 @@ public class WakeLockHook extends MethodHook {
     }
 
     private String targetMethod() {
-        return isOneUi9OrLater() ? "-$$Nest$macquireWakeLockInternal" : "acquireWakeLockInternal";
+        return SystemChecker.isSamsung(classLoader) && Build.VERSION.SDK_INT >= 37
+                ? "-$$Nest$macquireWakeLockInternal" : "acquireWakeLockInternal";
     }
 
     private Object[] targetParams() {
-        if (isOneUi9OrLater())
+        if (SystemChecker.isSamsung(classLoader) && Build.VERSION.SDK_INT >= 37)
             return new Object[]{targetClass(), IBinder.class, int.class, int.class, String.class, String.class,
                     WorkSource.class, String.class, int.class, int.class, "android.os.IWakeLockCallback", boolean.class};
         if (SystemChecker.isSamsung(classLoader) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE)

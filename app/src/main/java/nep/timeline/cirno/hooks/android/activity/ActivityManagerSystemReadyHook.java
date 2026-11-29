@@ -1,5 +1,7 @@
 package nep.timeline.cirno.hooks.android.activity;
 
+import android.os.Build;
+
 import nep.timeline.cirno.handlers.NotificationExemptionHandler;
 import nep.timeline.cirno.reflect.CakeHooker;
 import nep.timeline.cirno.reflect.CakeReflection;
@@ -11,6 +13,7 @@ import nep.timeline.cirno.services.NetworkStateMonitor;
 import nep.timeline.cirno.utils.FrozenRW;
 import nep.timeline.cirno.utils.InputMethodData;
 import nep.timeline.cirno.utils.ReflectUtils;
+import nep.timeline.cirno.utils.SystemChecker;
 
 public class ActivityManagerSystemReadyHook extends MethodHook {
     public ActivityManagerSystemReadyHook(ClassLoader classLoader) {
@@ -22,7 +25,8 @@ public class ActivityManagerSystemReadyHook extends MethodHook {
         String ams = "com.android.server.am.ActivityManagerService";
         Class<?> service = CakeReflection.findClassIfExists(ams, classLoader);
         Object[] params = ReflectUtils.findParameterTypesOrDefault(service, "systemReady", Runnable.class);
-        if (isOneUi9OrLater() && service != null && CakeReflection.findMethodExactIfExists(service, "systemReady", params) == null) {
+        if (SystemChecker.isSamsung(classLoader) && Build.VERSION.SDK_INT >= 37
+                && service != null && CakeReflection.findMethodExactIfExists(service, "systemReady", params) == null) {
             java.lang.reflect.Method candidate = null;
             for (java.lang.reflect.Method method : service.getDeclaredMethods()) {
                 if (!method.getName().equals("systemReady") || method.getParameterCount() != 2) continue;

@@ -29,14 +29,6 @@ public abstract class MethodHook {
     }
 
     public final void install() {
-        install(false);
-    }
-
-    public final void installOptionalOnOneUi() {
-        install(isOneUi9OrLater());
-    }
-
-    private void install(boolean optional) {
         synchronized (stateLock) {
             if (installed)
                 return;
@@ -92,11 +84,7 @@ public abstract class MethodHook {
         }
 
         if (!hooked) {
-            if (optional) {
-                String name = getClass().getSimpleName();
-                nep.timeline.cirno.services.StatusBinderHub.reportMissingHook(name);
-                Log.w(name + " 没有成功安装任何目标");
-            } else if (!isIgnoreError())
+            if (!isIgnoreError())
                 Log.e(getClass().getSimpleName() + " 没有成功安装任何目标");
             return;
         }
@@ -191,10 +179,6 @@ public abstract class MethodHook {
     }
 
     protected abstract HookTarget[] getTargets() throws Throwable;
-
-    protected final boolean isOneUi9OrLater() {
-        return nep.timeline.cirno.utils.SystemChecker.isOneUi9OrLater(classLoader);
-    }
 
     protected InstallPolicy getInstallPolicy() {
         return InstallPolicy.ALL;

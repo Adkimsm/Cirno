@@ -17,6 +17,7 @@ import nep.timeline.cirno.services.FreezerService;
 import nep.timeline.cirno.threads.FreezerHandler;
 import nep.timeline.cirno.utils.InputMethodData;
 import nep.timeline.cirno.utils.ReflectUtils;
+import nep.timeline.cirno.utils.SystemChecker;
 
 public class InputMethodManagerService extends MethodHook {
     private static final long OLD_IME_FREEZE_DELAY_MS = 3000L;
@@ -32,7 +33,8 @@ public class InputMethodManagerService extends MethodHook {
             return new HookTarget[0];
         return new HookTarget[] {
                 HookTarget.methodWithFallback(targetClass(), targetMethod(), params,
-                        isOneUi9OrLater() ? new Object[]{int.class, int.class, int.class, String.class} : null, targetCallback())
+                        SystemChecker.isSamsung(classLoader) && Build.VERSION.SDK_INT >= 37
+                                ? new Object[]{int.class, int.class, int.class, String.class} : null, targetCallback())
         };
     }
 

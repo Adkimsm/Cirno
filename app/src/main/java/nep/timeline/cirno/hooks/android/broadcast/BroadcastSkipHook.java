@@ -58,7 +58,7 @@ public class BroadcastSkipHook extends MethodHook {
     }
 
     private Object[] targetParams() {
-        if (isOneUi9OrLater())
+        if (SystemChecker.isSamsung(classLoader) && Build.VERSION.SDK_INT >= 37)
             return new Object[]{"com.android.server.am.BroadcastRecord", Object.class, boolean.class};
         // vivo Android 16+: 6 参数版本 (BroadcastRecord, BroadcastFilter, boolean, boolean, int, IVivoBroadcastQueueModern)
         if (SystemChecker.isVivo(classLoader) && Build.VERSION.SDK_INT >= 36)
@@ -91,8 +91,8 @@ public class BroadcastSkipHook extends MethodHook {
     }
 
     private CakeHooker.Callback targetCallback() {
-        boolean oneUi = isOneUi9OrLater();
-        Class<?> broadcastFilter = oneUi ? CakeReflection.findClassIfExists("com.android.server.am.BroadcastFilter", classLoader) : null;
+        boolean samsungAndroid17 = SystemChecker.isSamsung(classLoader) && Build.VERSION.SDK_INT >= 37;
+        Class<?> broadcastFilter = samsungAndroid17 ? CakeReflection.findClassIfExists("com.android.server.am.BroadcastFilter", classLoader) : null;
         return new CakeHooker.Callback() {
             @Override
             public void call(CakeHooker.AfterHookCallback callback) {
@@ -110,7 +110,7 @@ public class BroadcastSkipHook extends MethodHook {
                     String action = intent == null ? null : intent.getAction();
 
                     Object filter = callback.getArgs()[1];
-                    if (filter == null || (oneUi && (broadcastFilter == null || !broadcastFilter.isInstance(filter)))) {
+                    if (filter == null || (samsungAndroid17 && (broadcastFilter == null || !broadcastFilter.isInstance(filter)))) {
                         return;
                     }
 

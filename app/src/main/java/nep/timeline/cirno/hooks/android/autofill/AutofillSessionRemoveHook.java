@@ -1,5 +1,7 @@
 package nep.timeline.cirno.hooks.android.autofill;
 
+import android.os.Build;
+
 import nep.timeline.cirno.entity.AppRecord;
 import nep.timeline.cirno.framework.HookTarget;
 import nep.timeline.cirno.framework.MethodHook;
@@ -9,6 +11,7 @@ import nep.timeline.cirno.reflect.CakeReflection;
 import nep.timeline.cirno.threads.FreezerHandler;
 import nep.timeline.cirno.utils.AutofillData;
 import nep.timeline.cirno.utils.ReflectUtils;
+import nep.timeline.cirno.utils.SystemChecker;
 
 public class AutofillSessionRemoveHook extends MethodHook {
     public AutofillSessionRemoveHook(ClassLoader classLoader) {
@@ -17,7 +20,7 @@ public class AutofillSessionRemoveHook extends MethodHook {
 
     @Override
     protected HookTarget[] getTargets() {
-        boolean sessionMethod = isOneUi9OrLater();
+        boolean sessionMethod = SystemChecker.isSamsung(classLoader) && Build.VERSION.SDK_INT >= 37;
         String owner = sessionMethod ? "com.android.server.autofill.Session" : "com.android.server.autofill.AutofillManagerServiceImpl";
         String method = sessionMethod ? "removeFromServiceLocked" : "removeSessionLocked";
         Object[] params = sessionMethod ? new Object[0] : ReflectUtils.findParameterTypesOrDefault(

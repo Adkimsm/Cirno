@@ -241,9 +241,6 @@ fun MaterialInfoPage(
                 if (!connecting && binderState.hasError) {
                     MaterialWarningCard(stringResource(R.string.internal_error))
                 }
-                if (binderState.missingHookCount > 0) {
-                    MaterialWarningCard(stringResource(R.string.optional_hooks_missing, binderState.missingHookCount))
-                }
                 if (!connecting && active && statusBinderAvailable && addOnMissing) {
                     MaterialWarningCard(stringResource(R.string.add_on_required_warning))
                 }

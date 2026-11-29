@@ -3,6 +3,7 @@ package nep.timeline.cirno.services;
 import android.content.Context;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
+import android.os.Build;
 import android.util.SparseArray;
 
 import nep.timeline.cirno.reflect.CakeReflection;
@@ -58,8 +59,9 @@ public class ActivityManagerService {
         if (service == null)
             return -1;
         Object controller = CakeReflection.getObjectField(service, "mUserController");
-        if (!SystemChecker.isOneUi9OrLater(controller.getClass().getClassLoader()) ||
-                CakeReflection.findMethodExactIfExists(controller.getClass(), "getCurrentOrTargetUserId") != null)
+        boolean samsungAndroid17 = SystemChecker.isSamsung(controller.getClass().getClassLoader()) && Build.VERSION.SDK_INT >= 37;
+        if (!samsungAndroid17
+                || CakeReflection.findMethodExactIfExists(controller.getClass(), "getCurrentOrTargetUserId") != null)
             return (int) CakeReflection.callMethod(controller, "getCurrentOrTargetUserId");
         synchronized (CakeReflection.getObjectField(controller, "mLock")) {
             int target = CakeReflection.getIntField(controller, "mTargetUserId");
@@ -84,8 +86,9 @@ public class ActivityManagerService {
 
     // Caller holds the framework PidMap lock for both size and valueAt.
     public static int getPidMapSizeLocked(Object pidMap) {
-        if (!SystemChecker.isOneUi9OrLater(pidMap.getClass().getClassLoader()) ||
-                CakeReflection.findMethodExactIfExists(pidMap.getClass(), "size") != null)
+        boolean samsungAndroid17 = SystemChecker.isSamsung(pidMap.getClass().getClassLoader()) && Build.VERSION.SDK_INT >= 37;
+        if (!samsungAndroid17
+                || CakeReflection.findMethodExactIfExists(pidMap.getClass(), "size") != null)
             return (int) CakeReflection.callMethod(pidMap, "size");
         return ((SparseArray<?>) CakeReflection.getObjectField(pidMap, "mPidMap")).size();
     }

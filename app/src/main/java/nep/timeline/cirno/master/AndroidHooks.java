@@ -66,6 +66,7 @@ import nep.timeline.cirno.hooks.android.battery.DeviceIdleStartHook;
 import nep.timeline.cirno.hooks.android.battery.DeviceIdleBootPhaseHook;
 import nep.timeline.cirno.hooks.android.battery.DeviceIdleWhitelistUpdateHook;
 import nep.timeline.cirno.log.Log;
+import nep.timeline.cirno.utils.SystemChecker;
 
 public class AndroidHooks {
     private static ConfigFileObserver sFileObserver;
@@ -76,14 +77,14 @@ public class AndroidHooks {
         sFileObserver.startWatching();
 
         // ANR
-        boolean oneUi = nep.timeline.cirno.utils.SystemChecker.isOneUi9OrLater(classLoader);
-        if (!oneUi)
+        boolean samsungAndroid17 = SystemChecker.isSamsung(classLoader) && Build.VERSION.SDK_INT >= 37;
+        if (!samsungAndroid17)
             new ANRHook(classLoader).install();
         MethodHook anrDispatch = new ANRErrorStateHook(classLoader);
         anrDispatch.install();
         // One UI's AnrConsumerThread calls ProcessErrorStateRecord directly.
-        if (oneUi && !anrDispatch.isHooked())
-            new ANRHook(classLoader).installOptionalOnOneUi();
+        if (samsungAndroid17 && !anrDispatch.isHooked())
+            new ANRHook(classLoader).install();
         new ANRHelperHooks(classLoader).install();
         // Signal
         new SendSignalHook(classLoader).install();
@@ -91,7 +92,7 @@ public class AndroidHooks {
         // Audio
         new AudioStateHook(classLoader).install();
         new PlayerBanHook(classLoader).install();
-        new SendMediaButtonHook(classLoader).installOptionalOnOneUi();
+        new SendMediaButtonHook(classLoader).install();
         // Location
         new ListenerRegisterHook(classLoader).install();
         new ListenerUnregisterHook(classLoader).install();
@@ -99,12 +100,12 @@ public class AndroidHooks {
         new InputMethodManagerService(classLoader).install();
         // Autofill
         new AutofillManagerServiceImplHook(classLoader).install();
-        new AutofillSessionRemoveHook(classLoader).installOptionalOnOneUi();
+        new AutofillSessionRemoveHook(classLoader).install();
         // Credential
         new CredentialManagerServiceImplHook(classLoader).install();
-        new CredentialRequestSessionFinishHook(classLoader).installOptionalOnOneUi();
+        new CredentialRequestSessionFinishHook(classLoader).install();
         // Network
-        new NetworkManagerHook(classLoader).installOptionalOnOneUi();
+        new NetworkManagerHook(classLoader).install();
         // Alarms
         new AlarmManagerService(classLoader).install();
         // Broadcast
@@ -112,10 +113,10 @@ public class AndroidHooks {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM)
             new BroadcastDeliveryHook(classLoader).install();
         else
-            new BroadcastSkipHook(classLoader).installOptionalOnOneUi();
+            new BroadcastSkipHook(classLoader).install();
         new AutostartBlockHook(classLoader).install();
         // WakeLock
-        new WakeLockHook(classLoader).installOptionalOnOneUi();
+        new WakeLockHook(classLoader).install();
         new DeviceIdleStartHook(classLoader).install();
         new DeviceIdleBootPhaseHook(classLoader).install();
         new DeviceIdleWhitelistUpdateHook(classLoader).install();
@@ -138,14 +139,14 @@ public class AndroidHooks {
         new FreezeHookManager(classLoader).start(classLoader);
 
         // Recorder
-        new RecorderEventHook(classLoader).installOptionalOnOneUi();
-        new ReleaseRecorderHook(classLoader).installOptionalOnOneUi();
+        new RecorderEventHook(classLoader).install();
+        new ReleaseRecorderHook(classLoader).install();
         // Camera
         new CameraStateHook(classLoader).install();
         new CameraBinderDiedHook(classLoader).install();
         // Overlay
         new WindowAddHook(classLoader).install();
-        new WindowRemoveHook(classLoader).installOptionalOnOneUi();
+        new WindowRemoveHook(classLoader).install();
         new WindowAppOpVisibilityHook(classLoader).install();
         new WindowAppOpStateInitHook(classLoader).install();
         new WindowViewVisibilityHook(classLoader).install();
@@ -161,13 +162,13 @@ public class AndroidHooks {
         MethodHook systemUpdated = new NotificationSystemUpdateHook(classLoader);
         posted.install();
         updated.install();
-        if (oneUi) cancelled.install();
+        if (samsungAndroid17) cancelled.install();
         // On One UI both usage-stat updates are inlined into cancelNotificationLocked.
-        if (!oneUi || !cancelled.isHooked()) {
-            new registerDismissedByUser(classLoader).installOptionalOnOneUi();
-            new registerRemovedByAppHook(classLoader).installOptionalOnOneUi();
+        if (!samsungAndroid17 || !cancelled.isHooked()) {
+            new registerDismissedByUser(classLoader).install();
+            new registerRemovedByAppHook(classLoader).install();
         }
-        if (!oneUi) cancelled.install();
+        if (!samsungAndroid17) cancelled.install();
         systemUpdated.install();
         if (posted.isHooked() && updated.isHooked() && cancelled.isHooked() && systemUpdated.isHooked()) {
             NotificationExemptionHandler.configure(classLoader);

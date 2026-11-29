@@ -8,7 +8,6 @@ object HookStatusRepository {
     data class HookStatusSnapshot(
         val statusBinderAvailable: Boolean,
         val hasError: Boolean = false,
-        val missingHookCount: Int = 0,
         val frozenCgroupFailed: Boolean = false,
         val frozenInitFailed: Boolean = false,
         val hookVersion: String? = null,
@@ -32,7 +31,6 @@ object HookStatusRepository {
             HookStatusSnapshot(
                 statusBinderAvailable = true,
                 hasError = obj.get("error")?.asString == "1",
-                missingHookCount = obj.get("missing_hook_count")?.asInt ?: 0,
                 frozenCgroupFailed = obj.get("frozen_cgroup_failed")?.asBoolean ?: false,
                 frozenInitFailed = obj.get("frozen_init_failed")?.asBoolean ?: false,
                 hookVersion = obj.get("hook_version")?.asString?.takeIf { it.isNotBlank() },
