@@ -117,7 +117,11 @@ public class ReKernel {
 
         if (result == -1) {
             String error = org.sakion.rekernel.ReKernel.lastError;
-            Log.w("ReKernel Kernel连接失败" + (error != null ? ": " + error : ""));
+            // Auto 模式传入了 onFailed，由调用方根据最终回退结果决定日志：
+            // 回退成功时改写成"未找到 Legacy netlink 协议，回退至xxx"，避免误导。
+            if (onFailed == null) {
+                Log.w("ReKernel Kernel连接失败" + (error != null ? ": " + error : ""));
+            }
             if (onFailed != null) onFailed.run();
             return;
         }
