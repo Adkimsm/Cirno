@@ -6,6 +6,7 @@ import android.os.IBinder;
 import nep.timeline.cirno.reflect.CakeHooker;
 import nep.timeline.cirno.reflect.CakeReflection;
 import nep.timeline.cirno.framework.HookTarget;
+import nep.timeline.cirno.framework.InstallPolicy;
 import nep.timeline.cirno.framework.MethodHook;
 import nep.timeline.cirno.handlers.OverlayHandler;
 import nep.timeline.cirno.log.Log;
@@ -15,13 +16,10 @@ import nep.timeline.cirno.utils.SystemChecker;
 
 /**
  * Hook for monitoring overlay window removal.
- * 
- * Version compatibility:
- * - Android 12-14 (API 31-34): Hooks removeWindow(Session, IWindow)
- * - Android 15-16 (API 35-36): Hooks removeClientToken(Session, IBinder)
- * 
- * The method name and parameter type changed in Android 15.
- * This hook automatically adapts based on Build.VERSION.SDK_INT.
+ *
+ * Android 14 releases use either removeWindow(Session, IWindow) or
+ * removeClientToken(Session, IBinder). Resolve the available method instead of
+ * choosing by SDK level.
  */
 public class WindowRemoveHook extends MethodHook {
 
@@ -35,42 +33,19 @@ public class WindowRemoveHook extends MethodHook {
             return new HookTarget[]{HookTarget.method("com.android.server.wm.Session", "remove",
                     new Object[]{IBinder.class}, targetCallback(true))};
         }
-        Object[] params = targetParams();
-        if (params == null)
-            return new HookTarget[0];
+        String serviceClass = "com.android.server.wm.WindowManagerService";
+        CakeHooker.Callback callback = targetCallback(false);
         return new HookTarget[] {
-                HookTarget.method(targetClass(), targetMethod(), params, targetCallback(false))
+                HookTarget.method(serviceClass, "removeClientToken",
+                        new Object[]{"com.android.server.wm.Session", IBinder.class}, callback),
+                HookTarget.method(serviceClass, "removeWindow",
+                        new Object[]{"com.android.server.wm.Session", "android.view.IWindow"}, callback)
         };
     }
 
-    private String targetClass() {
-        return "com.android.server.wm.WindowManagerService";
-    }
-
-    private String targetMethod() {
-        // Android 15+ (API 35+) uses removeClientToken
-        // Android 12-14 (API 31-34) uses removeWindow
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
-            return "removeClientToken";
-        } else {
-            return "removeWindow";
-        }
-    }
-
-    private Object[] targetParams() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
-            // Android 15+: removeClientToken(Session, IBinder)
-            return new Object[]{
-                "com.android.server.wm.Session",
-                IBinder.class
-            };
-        } else {
-            // Android 12-14: removeWindow(Session, IWindow)
-            return new Object[]{
-                "com.android.server.wm.Session",
-                "android.view.IWindow"
-            };
-        }
+    @Override
+    protected InstallPolicy getInstallPolicy() {
+        return InstallPolicy.FIRST_SUCCESS;
     }
 
     private CakeHooker.Callback targetCallback(boolean sessionMethod) {
@@ -83,19 +58,12 @@ public class WindowRemoveHook extends MethodHook {
                         return;
                     }
 
-                    // Get client token (type differs by Android version)
-                    IBinder clientToken;
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
-                        // Android 15+: args[1] is IBinder directly
-                        clientToken = (IBinder) callback.getArgs()[sessionMethod ? 0 : 1];
-                    } else {
-                        // Android 12-14: args[1] is IWindow, need to convert to IBinder
-                        Object client = callback.getArgs()[1];
-                        if (client == null) {
-                            return;
-                        }
-                        clientToken = (IBinder) CakeReflection.callMethod(client, "asBinder");
+                    Object client = callback.getArgs()[sessionMethod ? 0 : 1];
+                    if (client == null) {
+                        return;
                     }
+                    IBinder clientToken = client instanceof IBinder ? (IBinder) client
+                            : (IBinder) CakeReflection.callMethod(client, "asBinder");
                     
                     if (clientToken == null) {
                         return;
