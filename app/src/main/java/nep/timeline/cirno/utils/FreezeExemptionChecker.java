@@ -7,6 +7,7 @@ import nep.timeline.cirno.entity.AppRecord;
 import nep.timeline.cirno.entity.AppState;
 import nep.timeline.cirno.handlers.NotificationExemptionHandler;
 import nep.timeline.cirno.log.Log;
+import nep.timeline.cirno.services.AudioPlaybackEvidence;
 
 public class FreezeExemptionChecker {
     /**
@@ -71,7 +72,8 @@ public class FreezeExemptionChecker {
         }
 
         if (appState != null) {
-            if (AppConfigs.isBackgroundPlayAllowed(pkg, userId) && appState.isAudio()) {
+            if (AppConfigs.isBackgroundPlayAllowed(pkg, userId)
+                    && AudioPlaybackEvidence.isAudioExempt(appRecord)) {
                 return FreezeExemption.AUDIO;
             }
             if (AppConfigs.isLocationUseAllowed(pkg, userId) && appState.isLocation()) {

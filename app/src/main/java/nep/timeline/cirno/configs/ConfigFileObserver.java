@@ -11,6 +11,8 @@ import nep.timeline.cirno.entity.AppRecord;
 import nep.timeline.cirno.handlers.NotificationExemptionHandler;
 import nep.timeline.cirno.services.FreezerService;
 import nep.timeline.cirno.services.BatteryOptimizationService;
+import nep.timeline.cirno.services.AppService;
+import nep.timeline.cirno.services.AudioPlaybackEvidence;
 import nep.timeline.cirno.threads.FreezerHandler;
 import nep.timeline.cirno.threads.Handlers;
 import nep.timeline.cirno.log.Log;
@@ -76,6 +78,7 @@ public class ConfigFileObserver extends FileObserver {
             }
             BatteryOptimizationService.requestSync(0);
             NotificationExemptionHandler.requestRefresh();
+            AudioPlaybackEvidence.onConfigurationChanged(AppService.getAllRecordsSnapshot());
         }
     }
 

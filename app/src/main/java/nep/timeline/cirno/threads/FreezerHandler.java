@@ -29,6 +29,35 @@ public class FreezerHandler {
         sendFreezeMessageDelayed(appRecord, Math.max(0L, delayMs));
     }
 
+    public static void sendThawTask(AppRecord appRecord) {
+        if (appRecord != null)
+            handler.post(() -> nep.timeline.cirno.services.FreezerService.thaw(appRecord));
+    }
+
+    public static void sendAudioThawTask(AppRecord appRecord, AppState expectedState,
+            long evidenceRevision) {
+        if (appRecord == null || expectedState == null)
+            return;
+        handler.post(() -> {
+            if (appRecord.getAppState() == expectedState
+                    && nep.timeline.cirno.services.AudioPlaybackEvidence.isCurrentActive(
+                            appRecord, expectedState, evidenceRevision))
+                nep.timeline.cirno.services.FreezerService.thaw(appRecord);
+        });
+    }
+
+    public static void sendAudioFreezeTask(AppRecord appRecord, AppState expectedState,
+            long evidenceRevision) {
+        if (appRecord == null || expectedState == null)
+            return;
+        handler.post(() -> {
+            if (appRecord.getAppState() == expectedState
+                    && nep.timeline.cirno.services.AudioPlaybackEvidence.isCurrentInactive(
+                            appRecord, expectedState, evidenceRevision))
+                nep.timeline.cirno.services.FreezerService.freezer(appRecord);
+        });
+    }
+
     public static void sendWaitingNotificationFreezeMessage(AppRecord appRecord, long interval) {
         long startTime = System.currentTimeMillis();
         AppState appState = appRecord.getAppState();

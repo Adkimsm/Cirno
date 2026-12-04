@@ -91,6 +91,23 @@ public class AppState {
         return true;
     }
 
+    /** Replaces audio player IDs only from a reconciled system snapshot. */
+    public synchronized boolean replaceAudioInterfaces(Set<Integer> activeInterfaceIds) {
+        return replaceAudioSnapshot(activeInterfaceIds, activeInterfaceIds != null
+                && !activeInterfaceIds.isEmpty());
+    }
+
+    public synchronized boolean replaceAudioSnapshot(Set<Integer> activeInterfaceIds,
+            boolean active) {
+        Set<Integer> activeIds = activeInterfaceIds == null
+                ? Set.of() : new HashSet<>(activeInterfaceIds);
+        boolean changed = !interfaceIds.equals(activeIds) || audio != active;
+        interfaceIds.clear();
+        interfaceIds.addAll(activeIds);
+        audio = active;
+        return changed;
+    }
+
     public synchronized boolean addRecordingId(int recordingId) {
         if (!recodingIds.add(recordingId) || recording)
             return false;
@@ -228,7 +245,6 @@ public class AppState {
         HashMap<String, Object> state = new HashMap<>();
         state.put("activities", new ArrayList<>(activities));
         state.put("locationListeners", new ArrayList<>(locationListeners));
-        state.put("interfaceIds", new ArrayList<>(interfaceIds));
         state.put("recordingIds", new ArrayList<>(recodingIds));
         state.put("cameraIds", new ArrayList<>(cameraIds));
         state.put("windowTokens", new ArrayList<>(windowTokens));
@@ -236,7 +252,6 @@ public class AppState {
         state.put("appOpVisibleWindowTokens", new ArrayList<>(appOpVisibleWindowTokens));
         state.put("visible", visible);
         state.put("location", location);
-        state.put("audio", audio);
         state.put("recording", recording);
         state.put("camera", camera);
         state.put("overlay", overlay);
@@ -267,10 +282,6 @@ public class AppState {
             if (value instanceof IBinder)
                 locationListeners.add((IBinder) value);
         }
-        for (Object value : getList(state, "interfaceIds")) {
-            if (value instanceof Integer)
-                interfaceIds.add((Integer) value);
-        }
         for (Object value : getList(state, "recordingIds")) {
             if (value instanceof Integer)
                 recodingIds.add((Integer) value);
@@ -284,7 +295,8 @@ public class AppState {
         // tokens or visibility flags could grant an exemption before a window is visible.
         visible = getBoolean(state, "visible") || !activities.isEmpty();
         location = getBoolean(state, "location") || !locationListeners.isEmpty();
-        audio = getBoolean(state, "audio") || !interfaceIds.isEmpty();
+        // Audio exemptions are rebuilt from live platform snapshots after reload.
+        audio = false;
         recording = getBoolean(state, "recording") || !recodingIds.isEmpty();
         camera = getBoolean(state, "camera") || !cameraIds.isEmpty();
         // Older versions only saved effective visibility. Do not infer either independent input

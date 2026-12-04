@@ -25,12 +25,23 @@ public class AppService {
 
         Map<String, AppRecord> appRecords = APP_RECORD_MAP.computeIfAbsent(userId, k -> new ConcurrentHashMap<>());
 
-        return appRecords.computeIfAbsent(packageName, pkg -> {
+        AppRecord record = appRecords.computeIfAbsent(packageName, pkg -> {
             ApplicationInfo applicationInfo = ActivityManagerService.getApplicationInfo(pkg, userId);
             if (applicationInfo == null)
                 return null;
             return new AppRecord(applicationInfo);
         });
+        BackgroundStartProtection.attach(packageName, userId, record);
+        return record;
+    }
+
+    /** Returns an existing cache entry without querying PackageManager or creating a record. */
+    public static AppRecord peek(String packageName, int userId) {
+        if (packageName == null || packageName.equals("android"))
+            return null;
+
+        Map<String, AppRecord> appRecords = APP_RECORD_MAP.get(userId);
+        return appRecords == null ? null : appRecords.get(packageName);
     }
 
     public static List<AppRecord> getByUid(int uid) {
@@ -47,6 +58,20 @@ public class AppService {
             Log.d("AppService getByUid uid=" + uid, e);
         }
         return Collections.emptyList();
+    }
+
+    /** Returns only records already indexed for this UID; never performs a package lookup. */
+    public static List<AppRecord> peekByUid(int uid) {
+        List<AppRecord> cached = new ArrayList<>();
+        for (Map<String, AppRecord> appRecords : APP_RECORD_MAP.values()) {
+            if (appRecords == null)
+                continue;
+            for (AppRecord record : appRecords.values()) {
+                if (record != null && record.getUid() == uid)
+                    cached.add(record);
+            }
+        }
+        return List.copyOf(cached);
     }
 
     private static synchronized void putAppToCacheByUid(int uid) {

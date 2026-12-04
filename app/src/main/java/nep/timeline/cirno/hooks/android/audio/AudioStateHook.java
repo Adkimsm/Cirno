@@ -66,16 +66,18 @@ public class AudioStateHook extends MethodHook {
                         return;
                     }
 
-                    AudioPlaybackConfigurationReflect reflect = new AudioPlaybackConfigurationReflect((AudioPlaybackConfiguration) callback.getThisObject());
+                    AudioPlaybackConfigurationReflect reflect = new AudioPlaybackConfigurationReflect(
+                            (AudioPlaybackConfiguration) callback.getThisObject());
+                    int clientUid = reflect.getClientUid();
+                    int interfaceId = reflect.getPlayerInterfaceId();
 
                     Handlers.audio.post(() -> {
                         try {
-                            List<AppRecord> appRecords = AppService.getByUid(reflect.getClientUid());
+                            List<AppRecord> appRecords = AppService.peekByUid(clientUid);
                             if (appRecords == null) {
                                 return;
                             }
 
-                            int interfaceId = reflect.getPlayerInterfaceId();
                             for (AppRecord appRecord : appRecords) {
                                 if (appRecord == null) {
                                     continue;

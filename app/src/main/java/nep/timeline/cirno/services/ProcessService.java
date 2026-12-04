@@ -156,10 +156,12 @@ public class ProcessService {
             appRecord = processRecord.getAppRecord();
             if (appRecord != null) {
                 appRecord.getProcessRecords().remove(processRecord);
-                if (appRecord.getProcessRecords().isEmpty())
+                if (appRecord.getProcessRecords().isEmpty()) {
                     appRecord.reset();
-                else
+                    AudioPlaybackEvidence.forget(appRecord);
+                } else {
                     appRecord.setFrozen(hasFrozenProcess(appRecord));
+                }
             }
         }
         if (thawOnRemove && shouldThaw)

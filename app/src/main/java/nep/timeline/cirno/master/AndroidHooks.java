@@ -31,6 +31,9 @@ import nep.timeline.cirno.hooks.android.optimizer.CacheEnableFreezerHook;
 import nep.timeline.cirno.hooks.android.optimizer.CacheUseFreezerHook;
 import nep.timeline.cirno.hooks.android.provider.ContentProviderAcquireHook;
 import nep.timeline.cirno.services.MonitorBinderHub;
+import nep.timeline.cirno.services.BackgroundStartProtection;
+import nep.timeline.cirno.services.BackgroundStartRuntime;
+import nep.timeline.cirno.services.AudioPlaybackEvidence;
 import nep.timeline.cirno.services.NetworkSpeedMonitor;
 import nep.timeline.cirno.services.NetworkStateMonitor;
 import nep.timeline.cirno.services.NkBinderService;
@@ -72,6 +75,9 @@ public class AndroidHooks {
     private static ConfigFileObserver sFileObserver;
 
     public static void start(ClassLoader classLoader) {
+        BackgroundStartRuntime.beginInstallation();
+        AudioPlaybackEvidence.start();
+
         // Config
         sFileObserver = new ConfigFileObserver();
         sFileObserver.startWatching();
@@ -178,6 +184,9 @@ public class AndroidHooks {
     }
 
     public static void stopForHotReload() {
+        long backgroundStartEpoch = BackgroundStartRuntime.beginStopping();
+        BackgroundStartProtection.clear();
+        AudioPlaybackEvidence.stopForHotReload();
         try {
             if (sFileObserver != null) {
                 sFileObserver.stopWatching();
@@ -192,6 +201,7 @@ public class AndroidHooks {
         NkBinderService.stop();
         ReKernel.stop();
         Handlers.shutdownForHotReload();
+        BackgroundStartRuntime.markStopped(backgroundStartEpoch);
     }
 
 }

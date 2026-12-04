@@ -42,7 +42,7 @@ public class PlayerBanHook extends MethodHook {
 
                         if (result) {
                             Handlers.audio.post(() -> {
-                                List<AppRecord> appRecords = AppService.getByUid(uid);
+                                List<AppRecord> appRecords = AppService.peekByUid(uid);
                                 if (appRecords == null || appRecords.isEmpty()) {
                                     return;
                                 }

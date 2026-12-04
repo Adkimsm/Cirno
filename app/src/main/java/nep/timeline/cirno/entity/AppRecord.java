@@ -21,6 +21,7 @@ public class AppRecord {
     private final List<ProcessRecord> processRecords = new CopyOnWriteArrayList<>();
     private volatile AppState appState;
     private volatile boolean frozen;
+    private volatile AudioEvidenceSnapshot audioEvidenceSnapshot = AudioEvidenceSnapshot.inactive();
     private volatile Runnable waitingNotificationRunnable;
 
     public AppRecord(ApplicationInfo applicationInfo) {
@@ -67,6 +68,14 @@ public class AppRecord {
         this.frozen = frozen;
     }
 
+    public AudioEvidenceSnapshot getAudioEvidenceSnapshot() {
+        return audioEvidenceSnapshot;
+    }
+
+    public void setAudioEvidenceSnapshot(AudioEvidenceSnapshot snapshot) {
+        audioEvidenceSnapshot = snapshot == null ? AudioEvidenceSnapshot.inactive() : snapshot;
+    }
+
     public synchronized void setWaitingNotificationRunnable(Runnable runnable) {
         if (waitingNotificationRunnable != null) {
             Handlers.notification.removeCallbacks(waitingNotificationRunnable);
@@ -93,6 +102,7 @@ public class AppRecord {
 
     public void reset() {
         this.frozen = false;
+        this.audioEvidenceSnapshot = AudioEvidenceSnapshot.inactive();
         this.appState = new AppState();
     }
 

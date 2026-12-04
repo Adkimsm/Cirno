@@ -10,6 +10,8 @@ import nep.timeline.cirno.framework.MethodHook;
 import nep.timeline.cirno.services.MonitorBinderHub;
 import nep.timeline.cirno.services.NetworkSpeedMonitor;
 import nep.timeline.cirno.services.NetworkStateMonitor;
+import nep.timeline.cirno.services.AudioPlaybackEvidence;
+import nep.timeline.cirno.services.AppService;
 import nep.timeline.cirno.utils.FrozenRW;
 import nep.timeline.cirno.utils.InputMethodData;
 import nep.timeline.cirno.utils.ReflectUtils;
@@ -50,6 +52,7 @@ public class ActivityManagerSystemReadyHook extends MethodHook {
                 MonitorBinderHub.ensureBinderRegistered("ActivityManagerService.systemReady");
                 NetworkSpeedMonitor.init();
                 NetworkStateMonitor.init();
+                AudioPlaybackEvidence.refreshAll(AppService.getAllRecordsSnapshot());
                 InputMethodData.initFromSettingsWithRetry();
                 NotificationExemptionHandler.onSystemReady();
             }

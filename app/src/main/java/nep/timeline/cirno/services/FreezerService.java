@@ -33,10 +33,23 @@ public class FreezerService {
             return;
 
         synchronized (appRecord) {
+            long epoch = BackgroundStartRuntime.currentEpoch();
+            if (BackgroundStartProtection.isProtected(appRecord.getPackageName(),
+                    appRecord.getUserId(), appRecord, appRecord.getAppState(), epoch)) {
+                long remaining = BackgroundStartProtection.remainingMs(appRecord.getPackageName(),
+                        appRecord.getUserId(), appRecord, appRecord.getAppState(), epoch);
+                if (remaining > 0)
+                    FreezerHandler.sendTemporaryFreezeMessage(appRecord, remaining);
+                return;
+            }
+
             FreezeExemption exemption = FreezeExemptionChecker.check(appRecord);
             if (exemption != null) {
-                if (exemption == FreezeExemption.NETWORK_SPEED)
+                if (exemption == FreezeExemption.NETWORK_SPEED) {
                     FreezerHandler.sendTemporaryFreezeMessage(appRecord, TRANSIENT_EXEMPTION_RECHECK_MS);
+                } else if (exemption == FreezeExemption.AUDIO) {
+                    FreezerHandler.sendTemporaryFreezeMessage(appRecord, 250L);
+                }
                 return;
             }
 
