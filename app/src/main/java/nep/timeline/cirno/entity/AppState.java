@@ -63,18 +63,10 @@ public class AppState {
         return true;
     }
 
-    public synchronized boolean addLocationListener(IBinder listener) {
-        if (!locationListeners.add(listener) || location)
-            return false;
-        location = true;
-        return true;
-    }
-
-    public synchronized boolean removeLocationListener(IBinder listener) {
-        if (!locationListeners.remove(listener) || !locationListeners.isEmpty() || !location)
-            return false;
-        location = false;
-        return true;
+    public synchronized void replaceLocationSnapshot(Set<IBinder> listeners, boolean active) {
+        locationListeners.clear();
+        locationListeners.addAll(listeners);
+        location = active;
     }
 
     public synchronized boolean addAudioInterface(int interfaceId) {
@@ -244,14 +236,12 @@ public class AppState {
     public synchronized Map<String, Object> saveState() {
         HashMap<String, Object> state = new HashMap<>();
         state.put("activities", new ArrayList<>(activities));
-        state.put("locationListeners", new ArrayList<>(locationListeners));
         state.put("recordingIds", new ArrayList<>(recodingIds));
         state.put("cameraIds", new ArrayList<>(cameraIds));
         state.put("windowTokens", new ArrayList<>(windowTokens));
         state.put("appVisibleWindowTokens", new ArrayList<>(appVisibleWindowTokens));
         state.put("appOpVisibleWindowTokens", new ArrayList<>(appOpVisibleWindowTokens));
         state.put("visible", visible);
-        state.put("location", location);
         state.put("recording", recording);
         state.put("camera", camera);
         state.put("overlay", overlay);
@@ -278,10 +268,6 @@ public class AppState {
             if (value instanceof IBinder)
                 activities.add((IBinder) value);
         }
-        for (Object value : getList(state, "locationListeners")) {
-            if (value instanceof IBinder)
-                locationListeners.add((IBinder) value);
-        }
         for (Object value : getList(state, "recordingIds")) {
             if (value instanceof Integer)
                 recodingIds.add((Integer) value);
@@ -294,7 +280,8 @@ public class AppState {
         // addWindow()/setViewVisibility()/AppOps callbacks after a hot reload. Restoring old
         // tokens or visibility flags could grant an exemption before a window is visible.
         visible = getBoolean(state, "visible") || !activities.isEmpty();
-        location = getBoolean(state, "location") || !locationListeners.isEmpty();
+        // Rebuild from live provider registrations, including death recipients, after reload.
+        location = false;
         // Audio exemptions are rebuilt from live platform snapshots after reload.
         audio = false;
         recording = getBoolean(state, "recording") || !recodingIds.isEmpty();

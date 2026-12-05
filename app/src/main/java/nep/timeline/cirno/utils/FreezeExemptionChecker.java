@@ -76,7 +76,8 @@ public class FreezeExemptionChecker {
                     && AudioPlaybackEvidence.isAudioExempt(appRecord)) {
                 return FreezeExemption.AUDIO;
             }
-            if (AppConfigs.isLocationUseAllowed(pkg, userId) && appState.isLocation()) {
+            if (AppConfigs.isLocationUseAllowed(pkg, userId)
+                    && nep.timeline.cirno.services.LocationEvidence.isExempt(appRecord)) {
                 return FreezeExemption.LOCATION;
             }
             if (appState.isRecording()) {

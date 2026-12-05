@@ -123,6 +123,12 @@ public abstract class MethodHook {
         return hooked;
     }
 
+    protected final int getInstalledHandleCount() {
+        synchronized (stateLock) {
+            return handles.size();
+        }
+    }
+
     public final boolean isOperational() {
         return isHooked() && isReady();
     }

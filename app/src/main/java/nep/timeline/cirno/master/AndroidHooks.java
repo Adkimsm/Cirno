@@ -50,6 +50,8 @@ import nep.timeline.cirno.hooks.android.input.InputMethodManagerService;
 import nep.timeline.cirno.hooks.android.intent.PendingIntentHook;
 import nep.timeline.cirno.hooks.android.location.ListenerRegisterHook;
 import nep.timeline.cirno.hooks.android.location.ListenerUnregisterHook;
+import nep.timeline.cirno.hooks.android.location.ProviderRegistrationHook;
+import nep.timeline.cirno.services.LocationEvidence;
 import nep.timeline.cirno.hooks.android.notification.NotificationHook;
 import nep.timeline.cirno.hooks.android.notification.NotificationCancellationHook;
 import nep.timeline.cirno.hooks.android.notification.NotificationSystemUpdateHook;
@@ -79,6 +81,7 @@ public class AndroidHooks {
         BackgroundStartRuntime.beginInstallation();
         AudioPlaybackEvidence.start();
         MediaControlRecovery.start();
+        LocationEvidence.start(Build.VERSION.SDK_INT);
 
         // Config
         sFileObserver = new ConfigFileObserver();
@@ -104,6 +107,7 @@ public class AndroidHooks {
         // Location
         new ListenerRegisterHook(classLoader).install();
         new ListenerUnregisterHook(classLoader).install();
+        new ProviderRegistrationHook(classLoader).install();
         // InputMethod
         new InputMethodManagerService(classLoader).install();
         // Autofill
@@ -188,6 +192,7 @@ public class AndroidHooks {
     public static void stopForHotReload() {
         long backgroundStartEpoch = BackgroundStartRuntime.beginStopping();
         MediaControlRecovery.stopForHotReload();
+        LocationEvidence.stopForHotReload();
         BackgroundStartProtection.clear();
         AudioPlaybackEvidence.stopForHotReload();
         try {

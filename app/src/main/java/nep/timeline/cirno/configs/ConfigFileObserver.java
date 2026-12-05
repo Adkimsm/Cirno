@@ -79,6 +79,7 @@ public class ConfigFileObserver extends FileObserver {
             BatteryOptimizationService.requestSync(0);
             NotificationExemptionHandler.requestRefresh();
             AudioPlaybackEvidence.onConfigurationChanged(AppService.getAllRecordsSnapshot());
+            nep.timeline.cirno.services.LocationEvidence.onConfigurationChanged();
         }
     }
 

@@ -191,6 +191,7 @@ public class HookInit extends XposedModule {
             ProcessService.rebuildFromSystem();
             restoreRuntimeState(state);
             nep.timeline.cirno.services.AudioPlaybackEvidence.refreshAll(AppService.getAllRecordsSnapshot());
+            nep.timeline.cirno.services.LocationEvidence.onSystemReady();
             NotificationExemptionHandler.onSystemReady();
             NetworkSpeedMonitor.init();
             NetworkStateMonitor.init();

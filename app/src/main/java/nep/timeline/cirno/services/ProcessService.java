@@ -51,6 +51,9 @@ public class ProcessService {
         if (scheduleFreeze)
             FreezerHandler.sendFreezeMessage(appRecord);
 
+        if (scheduleFreeze)
+            LocationEvidence.onProcessAdded();
+
         return processRecord;
     }
 
@@ -157,6 +160,7 @@ public class ProcessService {
             if (appRecord != null) {
                 appRecord.getProcessRecords().remove(processRecord);
                 MediaControlRecovery.onProcessRemoved(appRecord, processRecord);
+                LocationEvidence.onProcessRemoved(processRecord);
                 if (appRecord.getProcessRecords().isEmpty()) {
                     appRecord.reset();
                     AudioPlaybackEvidence.forget(appRecord);
