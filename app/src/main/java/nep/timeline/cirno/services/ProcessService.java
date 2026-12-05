@@ -42,6 +42,7 @@ public class ProcessService {
         }
 
         // 被替换的旧记录若仍处于冻结状态且是不同 pid，解冻旧进程避免其永久卡死
+        if (oldRecord != null) RecordingEvidence.onProcessRemoved(oldRecord);
         if (oldRecord != null && oldRecord.isFrozen()) {
             int oldPid = oldRecord.getPid();
             if (oldPid > 0 && oldPid != processRecord.getPid())
@@ -53,6 +54,8 @@ public class ProcessService {
 
         if (scheduleFreeze)
             LocationEvidence.onProcessAdded();
+        if (scheduleFreeze)
+            RecordingEvidence.onSystemReady();
 
         return processRecord;
     }
@@ -161,6 +164,7 @@ public class ProcessService {
                 appRecord.getProcessRecords().remove(processRecord);
                 MediaControlRecovery.onProcessRemoved(appRecord, processRecord);
                 LocationEvidence.onProcessRemoved(processRecord);
+                RecordingEvidence.onProcessRemoved(processRecord);
                 if (appRecord.getProcessRecords().isEmpty()) {
                     appRecord.reset();
                     AudioPlaybackEvidence.forget(appRecord);

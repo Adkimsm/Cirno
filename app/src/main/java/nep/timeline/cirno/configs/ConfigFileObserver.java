@@ -80,6 +80,7 @@ public class ConfigFileObserver extends FileObserver {
             NotificationExemptionHandler.requestRefresh();
             AudioPlaybackEvidence.onConfigurationChanged(AppService.getAllRecordsSnapshot());
             nep.timeline.cirno.services.LocationEvidence.onConfigurationChanged();
+            nep.timeline.cirno.services.RecordingEvidence.onConfigurationChanged();
         }
     }
 

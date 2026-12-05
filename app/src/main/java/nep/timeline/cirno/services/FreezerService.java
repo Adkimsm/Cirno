@@ -49,6 +49,9 @@ public class FreezerService {
                     FreezerHandler.sendTemporaryFreezeMessage(appRecord, TRANSIENT_EXEMPTION_RECHECK_MS);
                 } else if (exemption == FreezeExemption.AUDIO) {
                     FreezerHandler.sendTemporaryFreezeMessage(appRecord, 250L);
+                } else if (exemption == FreezeExemption.RECORDING) {
+                    FreezerHandler.sendTemporaryFreezeMessage(appRecord,
+                            RecordingEvidence.remainingMs(appRecord));
                 } else if (exemption == FreezeExemption.LOCATION
                         && appRecord.getLocationEvidenceSnapshot().expiresAt() != Long.MAX_VALUE) {
                     FreezerHandler.sendTemporaryFreezeMessage(appRecord,

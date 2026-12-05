@@ -1,0 +1,504 @@
+package nep.timeline.cirno.services;
+
+import android.os.IBinder;
+import android.os.SystemClock;
+
+import java.util.HashSet;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import nep.timeline.cirno.configs.checkers.AppConfigs;
+import nep.timeline.cirno.entity.AppRecord;
+import nep.timeline.cirno.entity.RecordingEvidenceSnapshot;
+import nep.timeline.cirno.log.Log;
+import nep.timeline.cirno.reflect.CakeReflection;
+import nep.timeline.cirno.threads.FreezerHandler;
+import nep.timeline.cirno.threads.Handlers;
+import nep.timeline.cirno.virtuals.ProcessRecord;
+
+/** Bounded recording evidence. LOCK never encloses platform queries or AppRecord long locks. */
+public final class RecordingEvidence {
+    private static final Object LOCK = new Object();
+    private static final IdentityHashMap<AppRecord, Boolean> PUBLISHED = new IdentityHashMap<>();
+    private static final IdentityHashMap<AppRecord, RecordingEvidenceSnapshot> RECOVERY = new IdentityHashMap<>();
+    private static final Set<Object> DEAD = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
+    private static final Set<Integer> UNKNOWN_UIDS = new HashSet<>();
+    private static boolean allUnknown;
+    private static RecordingIndex index = new RecordingIndex();
+    private static RecordingAdapter adapter;
+    private static Object monitor;
+    private static boolean running, posted, recoveryPosted, queryPosted, queryUnavailable, queryRetried;
+    private static long generation, revision, querySerial, lastWarning;
+    private static Runnable tick, watchdog;
+
+    private RecordingEvidence() {}
+
+    public static void start() {
+        synchronized (LOCK) { generation++; running = false; }
+    }
+
+    public static void ready(RecordingAdapter verified) {
+        synchronized (LOCK) { adapter = verified; running = true; }
+    }
+
+    public static long generation() { synchronized (LOCK) { return generation; } }
+    public static boolean running() { synchronized (LOCK) { return running; } }
+
+    public static Object clientIdentity(int riid) {
+        synchronized (LOCK) {
+            for (RecordingIndex.Entry entry : index.snapshot())
+                if (entry.riid == riid) return entry.identity;
+            return null;
+        }
+    }
+
+    public static void stopForHotReload() {
+        synchronized (LOCK) {
+            running = false; generation++; querySerial++;
+            if (tick != null) Handlers.audio.removeCallbacks(tick);
+            if (watchdog != null) Handlers.audio.removeCallbacks(watchdog);
+            tick = watchdog = null;
+            index = new RecordingIndex();
+            PUBLISHED.clear(); RECOVERY.clear();
+            DEAD.clear();
+            UNKNOWN_UIDS.clear(); allUnknown = false;
+            posted = recoveryPosted = queryPosted = queryUnavailable = false;
+            queryRetried = false;
+            adapter = null; monitor = null;
+        }
+    }
+
+    /** Read-only process cache; never queries packages or creates records on a Binder hot path. */
+    public static RecordingIndex.Owner owner(int uid, int pid) {
+        RecordingIndex.Owner result = null;
+        for (AppRecord record : AppService.peekByUid(uid)) {
+            for (ProcessRecord process : record.getProcessRecords()) {
+                if (pid <= 0 || process.getPid() != pid || process.getRunningUid() != uid) continue;
+                try {
+                    Object raw = LocationRegistrationAdapter.field(process, "instance");
+                    Object packages = LocationRegistrationAdapter.field(raw, "mPkgList");
+                    var method = packages.getClass().getDeclaredMethod("getPackageList");
+                    method.setAccessible(true);
+                    String[] names = (String[]) method.invoke(packages);
+                    if (names == null || names.length != 1 || !names[0].equals(record.getPackageName()))
+                        return null;
+                } catch (ReflectiveOperationException error) { return null; }
+                if (result != null) return null; // Ambiguous shared process, not all UID packages.
+                result = new RecordingIndex.Owner(uid, pid, record, record.getAppState(), process);
+            }
+        }
+        return result;
+    }
+
+    public static void tracked(Object source, RecordingIndex.Row row, RecordingIndex.Owner owner,
+            int uid, long expected) {
+        synchronized (LOCK) {
+            if (!running || expected != generation || row.token() == null
+                    || !((IBinder) row.token()).isBinderAlive()) return;
+            monitor = source;
+            RecordingIndex.Entry previous = index.get(row.identity());
+            if (previous != null && previous.uid < 0) index.remove(row.identity());
+            if (!index.put(withUid(row, uid), owner)) unknownLocked(uid);
+            revision++;
+            postLocked();
+        }
+    }
+
+    public static void captureFailed() {
+        try {
+            synchronized (LOCK) {
+                if (!running) return;
+                // Existing snapshots already have a fixed last-trusted deadline.
+                warn("录音回调证据不可读，等待有界可信快照");
+                requestQueryLocked();
+            }
+        } catch (Throwable ignored) { /* Never replace a successful framework result. */ }
+    }
+
+    /** Called while the original updateSnapshot lock still owns this exact RecordingState. */
+    public static void updated(Object source, Object before, RecordingIndex.Row after,
+            int event, int riid, boolean nativeConfiguration, RecordingRequestScope request,
+            long expected) {
+        synchronized (LOCK) {
+            if (!running || generation != expected) return;
+            monitor = source;
+            if (before != null && after == null) DEAD.remove(before);
+            if (after != null && DEAD.contains(after.identity())) return;
+            if (before != null && (after == null || event == 3)) index.remove(before);
+            if (after != null && event != 3) {
+                RecordingIndex.Entry old = index.get(after.identity());
+                if (nativeConfiguration) {
+                    if (old != null && after.uid() != old.uid) index.remove(after.identity());
+                    if (event == 0 || event == 1 || event == 2) {
+                        if ((!after.active() || after.silenced()
+                                || (!allUnknown && !UNKNOWN_UIDS.contains(after.uid())))
+                                && !index.configuration(after, old == null ? null : old.owner, true, now()))
+                            unknownLocked(after.uid());
+                    }
+                } else {
+                    if (event == 1 && !after.active()) index.expire(after.identity());
+                    if (event == 0) {
+                        boolean matches = RecordingIndex.requestMatches(request, after.identity(), riid, expected);
+                        int uid = old != null ? old.uid : after.uid();
+                        if (uid < 0 && matches && request.owner != null) uid = request.owner.uid();
+                        if (!allUnknown && !UNKNOWN_UIDS.contains(uid)) {
+                            if (!index.put(withUid(after, uid), old == null ? null : old.owner))
+                                unknownLocked(uid);
+                            // No registration identity/sender means no grace, but also no later
+                            // promotion of this client-mutated cached config by a platform scan.
+                            index.client(after.identity(), matches ? request.owner : null, 0, now());
+                        }
+                    }
+                }
+            }
+            revision++;
+            postLocked();
+        }
+    }
+
+    public static void changed(Object source) {
+        synchronized (LOCK) {
+            if (!running) return;
+            monitor = source; revision++;
+            requestQueryLocked();
+        }
+    }
+
+    public static void audioServerDied(Object source) {
+        synchronized (LOCK) {
+            if (!running) return;
+            monitor = source;
+            // The successful platform method removes precisely the server-managed states.
+            for (RecordingIndex.Entry entry : index.snapshot()) {
+                if (entry.token == null) {
+                    index.remove(entry.identity); DEAD.remove(entry.identity);
+                }
+            }
+            revision++;
+            postLocked(); requestQueryLocked();
+        }
+    }
+
+    public static void onSystemReady() {
+        synchronized (LOCK) {
+            if (running) { queryRetried = false; requestQueryLocked(); }
+        }
+    }
+
+    public static void onProcessRemoved(ProcessRecord process) {
+        synchronized (LOCK) {
+            if (!running) return;
+            for (RecordingIndex.Entry entry : index.snapshot()) {
+                if (entry.owner != null && (entry.owner.process() == process
+                        || (entry.owner.process() == null && !current(entry.owner)))) {
+                    DEAD.add(entry.identity);
+                    index.expire(entry.identity);
+                }
+            }
+            revision++;
+            postLocked(); requestQueryLocked();
+        }
+    }
+
+    public static void onConfigurationChanged() {
+        synchronized (LOCK) {
+            if (!running) return;
+            // Reconcile only recording owners, not the whole process list.
+            for (AppRecord record : PUBLISHED.keySet())
+                scheduleRecoveryLocked(record, record.getRecordingEvidenceSnapshot());
+            requestQueryLocked();
+        }
+    }
+
+    public static boolean isExempt(AppRecord record) {
+        synchronized (LOCK) {
+            return running && record.getRecordingEvidenceSnapshot().matches(record.getAppState(),
+                    BackgroundStartRuntime.currentEpoch(), now());
+        }
+    }
+
+    public static long remainingMs(AppRecord record) {
+        return Math.max(1, record.getRecordingEvidenceSnapshot().expiresAt() - now());
+    }
+
+    private static long now() { return SystemClock.elapsedRealtime(); }
+
+    private static RecordingIndex.Row withUid(RecordingIndex.Row row, int uid) {
+        return new RecordingIndex.Row(row.identity(), row.riid(), row.token(), uid, row.port(),
+                row.active(), row.silenced(), row.configured());
+    }
+
+    private static boolean current(RecordingIndex.Owner owner) {
+        if (owner == null || !(owner.record() instanceof AppRecord record)) return false;
+        if (AppService.peek(record.getPackageName(), record.getUserId()) != record
+                || record.getAppState() != owner.state() || record.getUid() != owner.uid()) return false;
+        // UID-only audioserver evidence deliberately has no PID/process claim.
+        if (owner.process() == null) return owner.pid() == -1 && !record.getProcessRecords().isEmpty();
+        ProcessRecord process = (ProcessRecord) owner.process();
+        return process.getPid() == owner.pid() && process.getRunningUid() == owner.uid()
+                && record.getProcessRecords().stream().anyMatch(candidate -> candidate == process);
+    }
+
+    private static void postLocked() {
+        if (posted) return;
+        posted = true;
+        long expected = generation;
+        if (!Handlers.audio.post(() -> {
+            synchronized (LOCK) {
+                if (!running || generation != expected) return;
+                posted = false;
+                try { publishLocked(); }
+                catch (Throwable error) { warn("录音证据合并失败，保留有界快照"); }
+            }
+        })) { posted = false; warn("录音证据任务投递失败"); }
+    }
+
+    private static void publishLocked() {
+        long time = now();
+        IdentityHashMap<AppRecord, Long> deadlines = new IdentityHashMap<>();
+        IdentityHashMap<AppRecord, Set<Integer>> ids = new IdentityHashMap<>();
+        for (RecordingIndex.Entry entry : index.snapshot()) {
+            if (!current(entry.owner)) continue;
+            if (entry.token instanceof IBinder binder && !binder.isBinderAlive()) {
+                index.remove(entry.identity); DEAD.remove(entry.identity); continue;
+            }
+            long deadline = entry.deadline();
+            if (deadline <= time) continue;
+            AppRecord record = (AppRecord) entry.owner.record();
+            deadlines.merge(record, deadline, Math::max);
+            if (entry.riid != -1) ids.computeIfAbsent(record, ignored -> new HashSet<>()).add(entry.riid);
+        }
+        IdentityHashMap<AppRecord, Boolean> records = new IdentityHashMap<>(PUBLISHED);
+        deadlines.keySet().forEach(record -> records.put(record, true));
+        for (AppRecord record : records.keySet()) {
+            if (AppService.peek(record.getPackageName(), record.getUserId()) != record) {
+                PUBLISHED.remove(record); continue;
+            }
+            long deadline = deadlines.getOrDefault(record, 0L);
+            RecordingEvidenceSnapshot old = record.getRecordingEvidenceSnapshot();
+            boolean changed = old.appState() != record.getAppState()
+                    || old.epoch() != BackgroundStartRuntime.currentEpoch() || old.expiresAt() != deadline;
+            RecordingEvidenceSnapshot snapshot = changed ? new RecordingEvidenceSnapshot(
+                    record.getAppState(), BackgroundStartRuntime.currentEpoch(), ++revision, deadline) : old;
+            record.setRecordingEvidenceSnapshot(snapshot);
+            record.getAppState().replaceRecordingSnapshot(ids.getOrDefault(record, Set.of()), deadline > time);
+            if (deadline > time) PUBLISHED.put(record, true);
+            else PUBLISHED.remove(record);
+            // Refresh pending work as well, so an older snapshot cannot consume the latest task.
+            boolean transition = old.appState() != snapshot.appState() || old.epoch() != snapshot.epoch()
+                    || (old.expiresAt() > time) != (deadline > time)
+                    || (old.expiresAt() > 0 && deadline == 0);
+            if (transition || RECOVERY.containsKey(record)) scheduleRecoveryLocked(record, snapshot);
+        }
+        if (tick != null) Handlers.audio.removeCallbacks(tick);
+        tick = null;
+        if (!PUBLISHED.isEmpty()) {
+            long next = Math.min(750L, deadlines.values().stream().mapToLong(value -> value - time).min().orElse(750));
+            long expected = generation;
+            tick = () -> {
+                synchronized (LOCK) {
+                    if (!running || generation != expected) return;
+                    postLocked(); requestQueryLocked();
+                }
+            };
+            Handlers.audio.postDelayed(tick, Math.max(1, next));
+        }
+    }
+
+    private static void requestQueryLocked() {
+        if (queryPosted || queryUnavailable) return;
+        queryPosted = true;
+        long expected = generation, serial = ++querySerial;
+        long deadline = now() + 1_500L;
+        watchdog = () -> {
+            synchronized (LOCK) {
+                if (!running || generation != expected || serial != querySerial) return;
+                queryUnavailable = true; querySerial++;
+                postLocked(); // Published deadlines expire independently of this worker.
+                warn("录音查询超时，停用本轮查询，不创建替代线程");
+            }
+        };
+        if (!Handlers.audio.postDelayed(watchdog, 1_500L)
+                || !Handlers.audioQuery.post(() -> query(expected, serial, deadline))) {
+            queryUnavailable = true;
+            warn("录音查询投递失败");
+        }
+    }
+
+    private static void query(long expected, long serial, long deadline) {
+        boolean raced = false;
+        try {
+            RecordingAdapter currentAdapter;
+            Object source;
+            long capturedRevision;
+            synchronized (LOCK) {
+                if (!running || generation != expected || querySerial != serial) return;
+                if (!RecordingIndex.withinQueryDeadline(now(), deadline)) {
+                    queryUnavailable = true;
+                    warn("录音查询排队超过总截止，停用本轮查询");
+                    return;
+                }
+                source = monitor; currentAdapter = adapter; capturedRevision = revision;
+            }
+            if (source == null) {
+                Class<?> manager = CakeReflection.findClass("android.os.ServiceManager", null);
+                Object audio = CakeReflection.callStaticMethod(manager, "getService", "audio");
+                if (audio == null || !audio.getClass().getName().equals(RecordingAdapter.AUDIO_SERVICE))
+                    throw new IllegalStateException("AudioService is not local");
+                source = LocationRegistrationAdapter.field(audio, "mRecordMonitor");
+            }
+            long capturedAt = now();
+            List<RecordingIndex.Row> rows = currentAdapter.snapshot(source);
+            // UID-only owner verification is done here, outside every platform/module lock.
+            Map<Integer, RecordingIndex.Owner> uidOwners = new java.util.HashMap<>();
+            for (RecordingIndex.Row row : rows) {
+                if (row.uid() < 0 || uidOwners.containsKey(row.uid())) continue;
+                if (uidOwners.size() >= 256) throw new IllegalStateException("Recording query owner capacity");
+                String[] packages = ActivityManagerService.getPackagesForUid(row.uid());
+                RecordingIndex.Owner owner = null;
+                if (packages != null && packages.length == 1) {
+                    AppRecord record = AppService.peek(packages[0], row.uid() / 100_000);
+                    if (record != null && record.getUid() == row.uid())
+                        owner = new RecordingIndex.Owner(row.uid(), -1, record, record.getAppState(), null);
+                }
+                uidOwners.put(row.uid(), owner);
+            }
+            synchronized (LOCK) {
+                if (!RecordingIndex.withinQueryDeadline(now(), deadline)) {
+                    if (running && generation == expected && serial == querySerial) {
+                        queryUnavailable = true;
+                        warn("录音查询超过总截止，丢弃结果并停用本轮查询");
+                    }
+                    return;
+                }
+                if (!RecordingIndex.current(expected, generation, serial, querySerial,
+                        capturedRevision, revision, running)) { raced = true; return; }
+                monitor = source;
+                boolean unresolved = rows.stream().anyMatch(row -> row.uid() < 0
+                        && index.get(row.identity()) == null);
+                if (!unresolved) { UNKNOWN_UIDS.clear(); allUnknown = false; }
+                Map<Integer, Long> effectiveCounts = new java.util.HashMap<>();
+                for (RecordingIndex.Row row : rows) {
+                    RecordingIndex.Entry entry = index.get(row.identity());
+                    int uid = row.uid() >= 0 ? row.uid() : entry == null ? -1 : entry.uid;
+                    effectiveCounts.merge(uid, 1L, Long::sum);
+                }
+                effectiveCounts.forEach((uid, count) -> {
+                    if (uid >= 0 && count > RecordingIndex.UID_CAPACITY) unknownLocked(uid);
+                });
+                Set<Object> live = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
+                for (RecordingIndex.Row row : rows) {
+                    live.add(row.identity());
+                    RecordingIndex.Entry old = index.get(row.identity());
+                    if (DEAD.contains(row.identity())) continue;
+                    if (old != null && old.owner != null && !current(old.owner)) {
+                        // An old platform record cannot migrate to a new AppState/UID owner.
+                        DEAD.add(row.identity()); index.expire(row.identity()); continue;
+                    }
+                    if (allUnknown || UNKNOWN_UIDS.contains(old == null ? row.uid() : old.uid)) continue;
+                    RecordingIndex.Owner owner = old == null ? null : old.owner;
+                    if (!current(owner)) owner = uidOwners.get(row.uid());
+                    if (owner != null && !current(owner)) owner = null;
+                    if (old != null && row.uid() >= 0 && old.uid != row.uid()) {
+                        index.remove(row.identity()); old = null;
+                        owner = uidOwners.get(row.uid());
+                    }
+                    // A scan cannot reconstruct the PID of pre-install client registrations.
+                    // Their trusted configuration may still supply unambiguous UID-only evidence.
+                    if (!index.put(old == null ? row : withUid(row, old.uid), owner)) {
+                        unknownLocked(row.uid());
+                        continue;
+                    }
+                    index.configuration(old == null ? row : withUid(row, old.uid), owner, false, capturedAt);
+                }
+                for (RecordingIndex.Entry entry : index.snapshot())
+                    if (!live.contains(entry.identity)) index.remove(entry.identity);
+                DEAD.removeIf(identity -> !live.contains(identity));
+                queryRetried = false;
+                publishLocked();
+            }
+        } catch (Throwable error) {
+            warn("录音可信快照不可读，不恢复旧 recording 状态");
+        } finally {
+            synchronized (LOCK) {
+                if (running && generation == expected && querySerial == serial) {
+                    queryPosted = false;
+                    if (watchdog != null) Handlers.audio.removeCallbacks(watchdog);
+                    watchdog = null;
+                    postLocked();
+                    // One follow-up snapshot is coalesced with current events; never add workers.
+                    if (raced && !queryRetried) { queryRetried = true; requestQueryLocked(); }
+                }
+            }
+        }
+    }
+
+    private static void scheduleRecoveryLocked(AppRecord record, RecordingEvidenceSnapshot snapshot) {
+        if (!RECOVERY.containsKey(record) && RECOVERY.size() >= 256) {
+            warn("录音恢复队列已满"); return;
+        }
+        RECOVERY.put(record, snapshot);
+        if (recoveryPosted) return;
+        recoveryPosted = true;
+        long expected = generation;
+        if (!FreezerHandler.handler.post(() -> drainRecovery(expected))) {
+            RECOVERY.clear(); recoveryPosted = false;
+            warn("录音恢复投递失败");
+        }
+    }
+
+    private static void drainRecovery(long expected) {
+        IdentityHashMap<AppRecord, RecordingEvidenceSnapshot> requests;
+        synchronized (LOCK) {
+            if (!running || generation != expected) return;
+            requests = new IdentityHashMap<>(RECOVERY); RECOVERY.clear(); recoveryPosted = false;
+        }
+        for (var request : requests.entrySet()) {
+            AppRecord record = request.getKey();
+            RecordingEvidenceSnapshot snapshot = request.getValue();
+            try {
+                synchronized (record) {
+                    boolean live;
+                    synchronized (LOCK) {
+                        if (!running || generation != expected || snapshot.appState() != record.getAppState()
+                                || AppService.peek(record.getPackageName(), record.getUserId()) != record) continue;
+                        if (record.getRecordingEvidenceSnapshot() != snapshot) {
+                            // A refresh may publish while this task waits for the AppRecord lock.
+                            // Carry the latest evidence forward rather than losing the first thaw.
+                            scheduleRecoveryLocked(record, record.getRecordingEvidenceSnapshot());
+                            continue;
+                        }
+                        live = index.snapshot().stream().anyMatch(entry -> entry.owner != null
+                                && entry.owner.record() == record && current(entry.owner)
+                                && entry.deadline() > now());
+                    }
+                    if (live && isExempt(record)
+                            && !AppConfigs.isBlackApp(record.getPackageName(), record.getUserId())) {
+                        FreezerService.thaw(record);
+                        FreezerHandler.sendTemporaryFreezeMessage(record, remainingMs(record));
+                    } else {
+                        FreezerHandler.sendFreezeMessage(record);
+                    }
+                }
+            } catch (Throwable error) {
+                warn("录音异步恢复失败");
+                if (record.getRecordingEvidenceSnapshot() == snapshot)
+                    FreezerHandler.sendFreezeMessage(record);
+            }
+        }
+    }
+
+    private static void warn(String message) {
+        long time = now();
+        if (time - lastWarning >= 5_000L) { lastWarning = time; Log.w(message); }
+    }
+
+    private static void unknownLocked(int uid) {
+        if (UNKNOWN_UIDS.size() < RecordingIndex.CAPACITY) UNKNOWN_UIDS.add(uid);
+        else allUnknown = true;
+        warn("录音证据容量已满，受影响 UID 保留非续期 UNKNOWN");
+        requestQueryLocked();
+    }
+}

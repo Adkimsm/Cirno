@@ -82,6 +82,7 @@ public class AndroidHooks {
         AudioPlaybackEvidence.start();
         MediaControlRecovery.start();
         LocationEvidence.start(Build.VERSION.SDK_INT);
+        nep.timeline.cirno.services.RecordingEvidence.start();
 
         // Config
         sFileObserver = new ConfigFileObserver();
@@ -151,8 +152,16 @@ public class AndroidHooks {
         new FreezeHookManager(classLoader).start(classLoader);
 
         // Recorder
-        new RecorderEventHook(classLoader).install();
-        new ReleaseRecorderHook(classLoader).install();
+        MethodHook recorderEvent = new RecorderEventHook(classLoader);
+        MethodHook recorderRelease = new ReleaseRecorderHook(classLoader);
+        recorderEvent.install();
+        recorderRelease.install();
+        MethodHook recordingMonitor = new nep.timeline.cirno.hooks.android.recorder.RecordingMonitorHook(classLoader);
+        if (recorderEvent.isHooked() && recorderRelease.isHooked()) recordingMonitor.install();
+        if (Build.VERSION.SDK_INT <= 36 && !recordingMonitor.isHooked()) {
+            recorderEvent.unhook();
+            recorderRelease.unhook();
+        }
         // Camera
         new CameraStateHook(classLoader).install();
         new CameraBinderDiedHook(classLoader).install();
@@ -193,6 +202,7 @@ public class AndroidHooks {
         long backgroundStartEpoch = BackgroundStartRuntime.beginStopping();
         MediaControlRecovery.stopForHotReload();
         LocationEvidence.stopForHotReload();
+        nep.timeline.cirno.services.RecordingEvidence.stopForHotReload();
         BackgroundStartProtection.clear();
         AudioPlaybackEvidence.stopForHotReload();
         try {

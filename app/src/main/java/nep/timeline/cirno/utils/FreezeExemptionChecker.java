@@ -80,7 +80,7 @@ public class FreezeExemptionChecker {
                     && nep.timeline.cirno.services.LocationEvidence.isExempt(appRecord)) {
                 return FreezeExemption.LOCATION;
             }
-            if (appState.isRecording()) {
+            if (nep.timeline.cirno.services.RecordingEvidence.isExempt(appRecord)) {
                 return FreezeExemption.RECORDING;
             }
             if (appState.isCamera()) {

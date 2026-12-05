@@ -1,16 +1,15 @@
 package nep.timeline.cirno.hooks.android.recorder;
 
-import android.os.Binder;
 import android.os.Build;
 
 import java.util.List;
 
 import nep.timeline.cirno.reflect.CakeHooker;
-import nep.timeline.cirno.entity.AppRecord;
 import nep.timeline.cirno.framework.HookTarget;
 import nep.timeline.cirno.framework.MethodHook;
-import nep.timeline.cirno.handlers.RecordingHandler;
-import nep.timeline.cirno.services.AppService;
+import nep.timeline.cirno.framework.XposedInstance;
+import nep.timeline.cirno.services.RecordingAdapter;
+import nep.timeline.cirno.services.RecordingEvidence;
 import nep.timeline.cirno.utils.SystemChecker;
 
 public class ReleaseRecorderHook extends MethodHook {
@@ -22,26 +21,19 @@ public class ReleaseRecorderHook extends MethodHook {
     protected HookTarget[] getTargets() {
         boolean samsungAndroid17 = SystemChecker.isSamsung(classLoader) && Build.VERSION.SDK_INT >= 37;
         return new HookTarget[] {
-                HookTarget.method(samsungAndroid17 ? "com.android.server.audio.AudioService" : "com.android.server.audio.RecordingActivityMonitor", "releaseRecorder", new Object[]{int.class}, new CakeHooker.Callback() {
+                HookTarget.resolve("Recording releaseRecorder", loader -> {
+                    Class<?> type = Class.forName(samsungAndroid17
+                            ? RecordingAdapter.AUDIO_SERVICE : RecordingAdapter.MONITOR, false, loader);
+                    var method = type.getDeclaredMethod("releaseRecorder", int.class);
+                    if (!RecordingAdapter.signature(method, "releaseRecorder")
+                            || (!samsungAndroid17 && !XposedInstance.deoptimize(method))) return List.of();
+                    return List.of(method);
+                }, executable -> new CakeHooker.Callback() {
             @Override
-            public void call(CakeHooker.BeforeHookCallback callback) {
-                int uid = Binder.getCallingUid();
-                int riid = (int) callback.getArgs()[0];
-
-                if (riid == RecordingHandler.RECORD_RIID_INVALID)
-                    return;
-
-                List<AppRecord> appRecords = AppService.getByUid(uid);
-
-                if (appRecords == null || appRecords.isEmpty())
-                    return;
-
-                for (AppRecord appRecord : appRecords) {
-                    if (appRecord == null)
-                        continue;
-
-                    RecordingHandler.call(appRecord, RecordingHandler.RECORDER_STATE_STOPPED, riid);
-                }
+            public void call(CakeHooker.AfterHookCallback callback) {
+                // The monitor's exact state removal owns cleanup, including RecorderDeathHandler.
+                // OEM AudioService entry remains observed, but never guesses the owner UID.
+                if (callback.throwable == null) RecordingEvidence.onSystemReady();
             }
         })
         };

@@ -54,6 +54,7 @@ public class ActivityManagerSystemReadyHook extends MethodHook {
                 NetworkStateMonitor.init();
                 AudioPlaybackEvidence.refreshAll(AppService.getAllRecordsSnapshot());
                 nep.timeline.cirno.services.LocationEvidence.onSystemReady();
+                nep.timeline.cirno.services.RecordingEvidence.onSystemReady();
                 InputMethodData.initFromSettingsWithRetry();
                 NotificationExemptionHandler.onSystemReady();
             }

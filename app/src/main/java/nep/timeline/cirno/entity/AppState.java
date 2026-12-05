@@ -13,7 +13,7 @@ public class AppState {
     private final Set<IBinder> activities = new HashSet<>();
     private final Set<IBinder> locationListeners = new HashSet<>();
     private final Set<Integer> interfaceIds = new HashSet<>();
-    private final Set<Integer> recodingIds = new HashSet<>();
+    private final Set<Integer> recordingIds = new HashSet<>();
     private final Set<String> cameraIds = new HashSet<>();
     private final Set<IBinder> windowTokens = new HashSet<>();
     private final Set<IBinder> appVisibleWindowTokens = new HashSet<>();
@@ -100,18 +100,10 @@ public class AppState {
         return changed;
     }
 
-    public synchronized boolean addRecordingId(int recordingId) {
-        if (!recodingIds.add(recordingId) || recording)
-            return false;
-        recording = true;
-        return true;
-    }
-
-    public synchronized boolean removeRecordingId(int recordingId) {
-        if (!recodingIds.remove(recordingId) || !recodingIds.isEmpty() || !recording)
-            return false;
-        recording = false;
-        return true;
+    public synchronized void replaceRecordingSnapshot(Set<Integer> ids, boolean active) {
+        recordingIds.clear();
+        recordingIds.addAll(ids);
+        recording = active;
     }
 
     public synchronized boolean addCameraId(String cameraId) {
@@ -236,13 +228,11 @@ public class AppState {
     public synchronized Map<String, Object> saveState() {
         HashMap<String, Object> state = new HashMap<>();
         state.put("activities", new ArrayList<>(activities));
-        state.put("recordingIds", new ArrayList<>(recodingIds));
         state.put("cameraIds", new ArrayList<>(cameraIds));
         state.put("windowTokens", new ArrayList<>(windowTokens));
         state.put("appVisibleWindowTokens", new ArrayList<>(appVisibleWindowTokens));
         state.put("appOpVisibleWindowTokens", new ArrayList<>(appOpVisibleWindowTokens));
         state.put("visible", visible);
-        state.put("recording", recording);
         state.put("camera", camera);
         state.put("overlay", overlay);
         state.put("vpn", vpn);
@@ -258,7 +248,7 @@ public class AppState {
         activities.clear();
         locationListeners.clear();
         interfaceIds.clear();
-        recodingIds.clear();
+        recordingIds.clear();
         cameraIds.clear();
         windowTokens.clear();
         appVisibleWindowTokens.clear();
@@ -267,10 +257,6 @@ public class AppState {
         for (Object value : getList(state, "activities")) {
             if (value instanceof IBinder)
                 activities.add((IBinder) value);
-        }
-        for (Object value : getList(state, "recordingIds")) {
-            if (value instanceof Integer)
-                recodingIds.add((Integer) value);
         }
         for (Object value : getList(state, "cameraIds")) {
             if (value instanceof String)
@@ -284,7 +270,8 @@ public class AppState {
         location = false;
         // Audio exemptions are rebuilt from live platform snapshots after reload.
         audio = false;
-        recording = getBoolean(state, "recording") || !recodingIds.isEmpty();
+        // Rebuild from live recording states; old IDs/booleans are not trusted across reload.
+        recording = false;
         camera = getBoolean(state, "camera") || !cameraIds.isEmpty();
         // Older versions only saved effective visibility. Do not infer either independent input
         // from that value; new visibility callbacks will reconcile restored windows.

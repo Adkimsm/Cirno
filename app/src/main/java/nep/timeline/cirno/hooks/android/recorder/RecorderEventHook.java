@@ -6,11 +6,12 @@ import android.os.Build;
 import java.util.List;
 
 import nep.timeline.cirno.reflect.CakeHooker;
-import nep.timeline.cirno.entity.AppRecord;
 import nep.timeline.cirno.framework.HookTarget;
 import nep.timeline.cirno.framework.MethodHook;
-import nep.timeline.cirno.handlers.RecordingHandler;
-import nep.timeline.cirno.services.AppService;
+import nep.timeline.cirno.framework.XposedInstance;
+import nep.timeline.cirno.services.RecordingAdapter;
+import nep.timeline.cirno.services.RecordingEvidence;
+import nep.timeline.cirno.services.RecordingRequestScope;
 import nep.timeline.cirno.utils.SystemChecker;
 
 public class RecorderEventHook extends MethodHook {
@@ -22,29 +23,29 @@ public class RecorderEventHook extends MethodHook {
     protected HookTarget[] getTargets() {
         boolean samsungAndroid17 = SystemChecker.isSamsung(classLoader) && Build.VERSION.SDK_INT >= 37;
         return new HookTarget[] {
-                HookTarget.method(samsungAndroid17 ? "com.android.server.audio.AudioService" : "com.android.server.audio.RecordingActivityMonitor", "recorderEvent", new Object[]{int.class, int.class}, new CakeHooker.Callback() {
-            @Override
-            public void call(CakeHooker.BeforeHookCallback callback) {
-                int uid = Binder.getCallingUid();
-                int riid = (int) callback.getArgs()[0];
-                int event = (int) callback.getArgs()[1];
+                HookTarget.resolve("Recording recorderEvent", loader -> {
+                    Class<?> type = Class.forName(samsungAndroid17
+                            ? RecordingAdapter.AUDIO_SERVICE : RecordingAdapter.MONITOR, false, loader);
+                    var method = type.getDeclaredMethod("recorderEvent", int.class, int.class);
+                    if (!RecordingAdapter.signature(method, "recorderEvent")
+                            || (!samsungAndroid17 && !XposedInstance.deoptimize(method))) return List.of();
+                    return List.of(method);
+                }, executable -> callback())
+        };
+    }
 
-                if (riid == RecordingHandler.RECORD_RIID_INVALID)
-                    return;
-
-                List<AppRecord> appRecords = AppService.getByUid(uid);
-
-                if (appRecords == null || appRecords.isEmpty())
-                    return;
-
-                for (AppRecord appRecord : appRecords) {
-                    if (appRecord == null)
-                        continue;
-
-                    RecordingHandler.call(appRecord, event, riid);
-                }
-            }
-        })
+    static CakeHooker.ReplacementCallback callback() {
+        return chain -> {
+            RecordingRequestScope scope = null;
+            try {
+                if (RecordingEvidence.running()) scope = new RecordingRequestScope(
+                        RecordingEvidence.owner(Binder.getCallingUid(), Binder.getCallingPid()),
+                        (int) chain.getArgs().get(0), (int) chain.getArgs().get(1),
+                        RecordingEvidence.generation(), RecordingEvidence.clientIdentity(
+                                (int) chain.getArgs().get(0)));
+            } catch (Throwable ignored) { }
+            try { return chain.proceed(); }
+            finally { if (scope != null) scope.close(); }
         };
     }
 

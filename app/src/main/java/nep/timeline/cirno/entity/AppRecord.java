@@ -23,6 +23,7 @@ public class AppRecord {
     private volatile boolean frozen;
     private volatile AudioEvidenceSnapshot audioEvidenceSnapshot = AudioEvidenceSnapshot.inactive();
     private volatile LocationEvidenceSnapshot locationEvidenceSnapshot = LocationEvidenceSnapshot.inactive();
+    private volatile RecordingEvidenceSnapshot recordingEvidenceSnapshot = RecordingEvidenceSnapshot.inactive();
     private volatile Runnable waitingNotificationRunnable;
 
     public AppRecord(ApplicationInfo applicationInfo) {
@@ -77,6 +78,14 @@ public class AppRecord {
         return locationEvidenceSnapshot;
     }
 
+    public RecordingEvidenceSnapshot getRecordingEvidenceSnapshot() {
+        return recordingEvidenceSnapshot;
+    }
+
+    public void setRecordingEvidenceSnapshot(RecordingEvidenceSnapshot snapshot) {
+        recordingEvidenceSnapshot = snapshot;
+    }
+
     public void setLocationEvidenceSnapshot(LocationEvidenceSnapshot snapshot) {
         locationEvidenceSnapshot = snapshot;
     }
@@ -113,6 +122,7 @@ public class AppRecord {
         this.frozen = false;
         this.audioEvidenceSnapshot = AudioEvidenceSnapshot.inactive();
         this.locationEvidenceSnapshot = LocationEvidenceSnapshot.inactive();
+        this.recordingEvidenceSnapshot = RecordingEvidenceSnapshot.inactive();
         this.appState = new AppState();
     }
 
