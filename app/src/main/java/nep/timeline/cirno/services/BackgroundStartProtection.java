@@ -13,7 +13,8 @@ import nep.timeline.cirno.entity.AppState;
 public final class BackgroundStartProtection {
     public enum Kind {
         ACTIVITY(10_000L),
-        SERVICE(3_000L);
+        SERVICE(3_000L),
+        MEDIA(3_000L);
 
         private final long durationMs;
 
@@ -32,21 +33,56 @@ public final class BackgroundStartProtection {
     /** Returns false when the bounded table cannot safely accept another protection. */
     public static boolean protect(String packageName, int userId, AppRecord record,
             AppState appState, long epoch, Kind kind) {
+        return acquire(packageName, userId, record, appState, epoch, kind) != null;
+    }
+
+    /** A caller can cancel only its own lease, never a newer operation's protection. */
+    public static Lease acquire(String packageName, int userId, AppRecord record,
+            AppState appState, long epoch, Kind kind) {
+        return acquireAt(packageName, userId, record, appState, epoch, kind,
+                SystemClock.elapsedRealtime());
+    }
+
+    static Lease acquireAt(String packageName, int userId, AppRecord record,
+            AppState appState, long epoch, Kind kind, long now) {
         if (packageName == null || kind == null || epoch != BackgroundStartRuntime.currentEpoch())
-            return false;
+            return null;
 
         if (record != null && appState != record.getAppState())
-            return false;
+            return null;
         synchronized (LOCK) {
-            if (record != null && appState != record.getAppState())
-                return false;
-            long now = SystemClock.elapsedRealtime();
+            if (epoch != BackgroundStartRuntime.currentEpoch()
+                    || (record != null && appState != record.getAppState()))
+                return null;
             pruneExpired(now, epoch);
             Key key = new Key(packageName, userId, kind);
             if (!ENTRIES.containsKey(key) && ENTRIES.size() >= CAPACITY)
-                return false;
-            ENTRIES.put(key, new Entry(record, appState, epoch, now + kind.durationMs));
-            return true;
+                return null;
+            Entry entry = new Entry(record, appState, epoch, now + kind.durationMs);
+            ENTRIES.put(key, entry);
+            return new Lease(key, entry);
+        }
+    }
+
+    public static void cancel(Lease lease) {
+        if (lease == null)
+            return;
+        synchronized (LOCK) {
+            ENTRIES.remove(lease.key, lease.entry);
+        }
+    }
+
+    public static final class Lease {
+        private final Key key;
+        private final Entry entry;
+
+        private Lease(Key key, Entry entry) {
+            this.key = key;
+            this.entry = entry;
+        }
+
+        public long expiresAt() {
+            return entry.expiresAt;
         }
     }
 

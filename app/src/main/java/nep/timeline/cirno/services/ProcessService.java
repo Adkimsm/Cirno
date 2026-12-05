@@ -156,6 +156,7 @@ public class ProcessService {
             appRecord = processRecord.getAppRecord();
             if (appRecord != null) {
                 appRecord.getProcessRecords().remove(processRecord);
+                MediaControlRecovery.onProcessRemoved(appRecord, processRecord);
                 if (appRecord.getProcessRecords().isEmpty()) {
                     appRecord.reset();
                     AudioPlaybackEvidence.forget(appRecord);

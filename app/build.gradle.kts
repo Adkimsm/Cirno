@@ -135,7 +135,7 @@ dependencies {
     implementation("top.yukonga.miuix.kmp:miuix-blur:0.9.0")
     implementation("top.yukonga.miuix.kmp:miuix-navigation3-ui:0.9.3")
     testImplementation(libs.junit)
-    testRuntimeOnly(libs.api)
+    testImplementation(libs.api)
 
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)

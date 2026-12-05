@@ -34,6 +34,7 @@ import nep.timeline.cirno.services.MonitorBinderHub;
 import nep.timeline.cirno.services.BackgroundStartProtection;
 import nep.timeline.cirno.services.BackgroundStartRuntime;
 import nep.timeline.cirno.services.AudioPlaybackEvidence;
+import nep.timeline.cirno.services.MediaControlRecovery;
 import nep.timeline.cirno.services.NetworkSpeedMonitor;
 import nep.timeline.cirno.services.NetworkStateMonitor;
 import nep.timeline.cirno.services.NkBinderService;
@@ -77,6 +78,7 @@ public class AndroidHooks {
     public static void start(ClassLoader classLoader) {
         BackgroundStartRuntime.beginInstallation();
         AudioPlaybackEvidence.start();
+        MediaControlRecovery.start();
 
         // Config
         sFileObserver = new ConfigFileObserver();
@@ -185,6 +187,7 @@ public class AndroidHooks {
 
     public static void stopForHotReload() {
         long backgroundStartEpoch = BackgroundStartRuntime.beginStopping();
+        MediaControlRecovery.stopForHotReload();
         BackgroundStartProtection.clear();
         AudioPlaybackEvidence.stopForHotReload();
         try {

@@ -58,6 +58,18 @@ public class FreezerService {
                 if (processRecord.isDeathProcess())
                     continue;
 
+                // Media controls can publish protection without waiting for this AppRecord lock.
+                // Recheck before the next process write. Publication after this check cannot
+                // retract that write; recovery follows on the same freezer worker.
+                long protectionRemaining = BackgroundStartProtection.remainingMs(
+                        appRecord.getPackageName(), appRecord.getUserId(), appRecord,
+                        appRecord.getAppState(), epoch);
+                if (protectionRemaining > 0) {
+                    appRecord.setFrozen(hasFrozenProcess(appRecord));
+                    FreezerHandler.sendTemporaryFreezeMessage(appRecord, protectionRemaining);
+                    return;
+                }
+
                 int behavior = AppConfigs.getProcessBehavior(appRecord.getPackageName(), appRecord.getUserId(), processRecord.getProcessName());
                 if (behavior == AppConfigs.PROCESS_BEHAVIOR_KILL) {
                     int pid = processRecord.getPid();
