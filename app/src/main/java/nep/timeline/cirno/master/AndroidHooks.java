@@ -8,6 +8,7 @@ import nep.timeline.cirno.handlers.NotificationExemptionHandler;
 import nep.timeline.cirno.hooks.android.activity.ActivityManagerServiceHook;
 import nep.timeline.cirno.hooks.android.activity.ActivityManagerSystemReadyHook;
 import nep.timeline.cirno.hooks.android.activity.ActivityStatsHook;
+import nep.timeline.cirno.hooks.android.activity.ServiceExecutionHook;
 import nep.timeline.cirno.hooks.android.alarms.AlarmManagerService;
 import nep.timeline.cirno.hooks.android.anr.ANRErrorStateHook;
 import nep.timeline.cirno.hooks.android.anr.ANRHelperHooks;
@@ -76,6 +77,7 @@ import nep.timeline.cirno.utils.SystemChecker;
 
 public class AndroidHooks {
     private static ConfigFileObserver sFileObserver;
+    private static ServiceExecutionHook sServiceExecutionHook;
 
     public static void start(ClassLoader classLoader) {
         BackgroundStartRuntime.beginInstallation();
@@ -135,6 +137,8 @@ public class AndroidHooks {
         new DeviceIdleWhitelistUpdateHook(classLoader).install();
         // Activity
         new ActivityManagerServiceHook(classLoader).install();
+        sServiceExecutionHook = new ServiceExecutionHook(classLoader);
+        sServiceExecutionHook.install();
         new ActivityManagerSystemReadyHook(classLoader).install();
         new ActivityStatsHook(classLoader).install();
         // ContentProvider
@@ -203,6 +207,10 @@ public class AndroidHooks {
         MediaControlRecovery.stopForHotReload();
         LocationEvidence.stopForHotReload();
         nep.timeline.cirno.services.RecordingEvidence.stopForHotReload();
+        if (sServiceExecutionHook != null) {
+            sServiceExecutionHook.unhook();
+            sServiceExecutionHook = null;
+        }
         BackgroundStartProtection.clear();
         AudioPlaybackEvidence.stopForHotReload();
         try {

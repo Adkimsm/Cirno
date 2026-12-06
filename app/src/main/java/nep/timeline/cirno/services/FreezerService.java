@@ -32,6 +32,8 @@ public class FreezerService {
         if (appRecord == null)
             return;
 
+        ServiceExecutionEvidence.preflightFreeze(appRecord);
+
         synchronized (appRecord) {
             long epoch = BackgroundStartRuntime.currentEpoch();
             if (BackgroundStartProtection.isProtected(appRecord.getPackageName(),
@@ -40,6 +42,12 @@ public class FreezerService {
                         appRecord.getUserId(), appRecord, appRecord.getAppState(), epoch);
                 if (remaining > 0)
                     FreezerHandler.sendTemporaryFreezeMessage(appRecord, remaining);
+                return;
+            }
+
+            long serviceRemaining = ServiceExecutionEvidence.remaining(appRecord);
+            if (serviceRemaining > 0) {
+                FreezerHandler.sendTemporaryFreezeMessage(appRecord, serviceRemaining);
                 return;
             }
 
@@ -74,6 +82,13 @@ public class FreezerService {
                 if (protectionRemaining > 0) {
                     appRecord.setFrozen(hasFrozenProcess(appRecord));
                     FreezerHandler.sendTemporaryFreezeMessage(appRecord, protectionRemaining);
+                    return;
+                }
+
+                serviceRemaining = ServiceExecutionEvidence.remaining(appRecord);
+                if (serviceRemaining > 0) {
+                    appRecord.setFrozen(hasFrozenProcess(appRecord));
+                    FreezerHandler.sendTemporaryFreezeMessage(appRecord, serviceRemaining);
                     return;
                 }
 

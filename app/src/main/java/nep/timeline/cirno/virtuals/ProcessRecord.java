@@ -42,6 +42,9 @@ public class ProcessRecord {
         return appRecord;
     }
 
+    public AppRecord peekAppRecord() { return appRecord; }
+    public Object getSystemRecord() { return instance; }
+
     public int getUserId() {
         return userId;
     }

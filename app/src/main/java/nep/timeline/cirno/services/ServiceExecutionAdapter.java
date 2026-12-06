@@ -1,0 +1,148 @@
+package nep.timeline.cirno.services;
+
+import android.os.Handler;
+import android.util.ArraySet;
+
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.List;
+
+/** Fixed AOSP 12/12L/13/14/15/16 contracts, not an overload guessing adapter. */
+public final class ServiceExecutionAdapter {
+    public static final String AM = "com.android.server.am.";
+    public record Spec(String owner, String name, String result, List<String> arguments) {}
+    private final Field handler, constants, psrApp, app, nesting, start,
+            pid, uid, killed, thread, processServices, foreground, executing, pending, timeout,
+            backgroundTimeout;
+
+    public static boolean supported(int sdk) { return sdk >= 31 && sdk <= 36; }
+
+    public static List<Spec> specifications(int sdk) {
+        if (!supported(sdk)) return List.of();
+        String s = AM + "ServiceRecord", p = AM + "ProcessRecord";
+        List<Spec> specs = new ArrayList<>();
+        specs.add(spec("ActiveServices", "bumpServiceExecutingLocked", sdk >= 35 ? "void" : "boolean",
+                sdk >= 35 ? new String[]{s, "boolean", "java.lang.String", "int", "boolean"}
+                        : new String[]{s, "boolean", "java.lang.String", sdk >= 34 ? "int" : "java.lang.String"}));
+        specs.add(spec("ActiveServices", "serviceDoneExecutingLocked", "void",
+                sdk >= 35 ? new String[]{s, "int", "int", "int", "boolean", "android.content.Intent"}
+                        : new String[]{s, "int", "int", "int", "boolean"}));
+        specs.add(spec("ActiveServices", "serviceDoneExecutingLocked", "void",
+                sdk >= 34 ? new String[]{s, "boolean", "boolean", "boolean", "int"}
+                        : new String[]{s, "boolean", "boolean", "boolean"}));
+        specs.add(spec("ActiveServices", "publishServiceLocked", "void", s, "android.content.Intent", "android.os.IBinder"));
+        specs.add(spec("ActiveServices", "unbindFinishedLocked", "void",
+                sdk == 36 ? new String[]{s, "android.content.Intent"} : new String[]{s, "android.content.Intent", "boolean"}));
+        specs.add(spec("ActiveServices", "serviceProcessGoneLocked", "void", s, "boolean"));
+        specs.add(spec("ActiveServices", "killServicesLocked", "void", p, "boolean"));
+        specs.add(spec("ActivityManagerService", "publishService", "void", "android.os.IBinder", "android.content.Intent", "android.os.IBinder"));
+        specs.add(spec("ActivityManagerService", "unbindFinished", "void",
+                sdk == 36 ? new String[]{"android.os.IBinder", "android.content.Intent"}
+                        : new String[]{"android.os.IBinder", "android.content.Intent", "boolean"}));
+        specs.add(spec("ActivityManagerService", "serviceDoneExecuting", "void",
+                sdk >= 35 ? new String[]{"android.os.IBinder", "int", "int", "int", "android.content.Intent"}
+                        : new String[]{"android.os.IBinder", "int", "int", "int"}));
+        if (sdk >= 35) specs.add(spec("ProcessServiceRecord", "scheduleServiceTimeoutIfNeededLocked", "void"));
+        return List.copyOf(specs);
+    }
+
+    /** Direct callers of private observation points, to cover compiled call sites. */
+    public static List<Spec> dispatchCallers(int sdk) {
+        if (!supported(sdk)) return List.of();
+        String s = AM + "ServiceRecord", p = AM + "ProcessRecord";
+        List<Spec> result = new ArrayList<>();
+        result.add(spec("ActiveServices", "requestServiceBindingLocked", "boolean", sdk >= 35
+                ? new String[]{s, AM + "IntentBindRecord", "boolean", "boolean", "int"}
+                : new String[]{s, AM + "IntentBindRecord", "boolean", "boolean"}));
+        result.add(spec("ActiveServices", "realStartServiceLocked", "void", sdk >= 35
+                ? new String[]{s, p, "android.app.IApplicationThread", "int", AM + "UidRecord", "boolean", "boolean", "int"}
+                : new String[]{s, p, "android.app.IApplicationThread", "int", AM + "UidRecord", "boolean", "boolean"}));
+        result.add(spec("ActiveServices", "sendServiceArgsLocked", "void", s, "boolean", "boolean"));
+        result.add(spec("ActiveServices", "bringDownServiceLocked", "void", s, "boolean"));
+        result.add(spec("ActiveServices", "removeConnectionLocked", sdk >= 35 ? "int" : "void",
+                AM + "ConnectionRecord", p, "com.android.server.wm.ActivityServiceConnectionsHolder", "boolean"));
+        if (sdk >= 35) {
+            result.add(spec("ProcessServiceRecord", "onProcessUnfrozen", "void"));
+            result.add(spec("ProcessServiceRecord", "onProcessFrozenCancelled", "void"));
+        }
+        return List.copyOf(result);
+    }
+
+    private static Spec spec(String owner, String name, String result, String... arguments) {
+        return new Spec(AM + owner, name, result, List.of(arguments));
+    }
+
+    public static boolean matches(Method method, Spec spec) {
+        if (!method.getDeclaringClass().getName().equals(spec.owner())
+                || !method.getName().equals(spec.name()) || method.isBridge()
+                || !method.getReturnType().getName().equals(spec.result())) return false;
+        Class<?>[] parameters = method.getParameterTypes();
+        if (parameters.length != spec.arguments().size()) return false;
+        for (int i = 0; i < parameters.length; i++)
+            if (!parameters[i].getName().equals(spec.arguments().get(i))) return false;
+        return true;
+    }
+
+    public ServiceExecutionAdapter(ClassLoader loader, int sdk) throws ReflectiveOperationException {
+        if (!supported(sdk)) throw new IllegalArgumentException("Unverified SDK " + sdk);
+        Class<?> ams = Class.forName(AM + "ActivityManagerService", false, loader);
+        Class<?> active = Class.forName(AM + "ActiveServices", false, loader);
+        Class<?> process = Class.forName(AM + "ProcessRecord", false, loader);
+        Class<?> service = Class.forName(AM + "ServiceRecord", false, loader);
+        Class<?> psr = Class.forName(AM + "ProcessServiceRecord", false, loader);
+        handler = field(ams, "mHandler", null);
+        if (!Handler.class.isAssignableFrom(handler.getType())) throw new NoSuchFieldException("mHandler type");
+        psrApp = sdk >= 35 ? field(psr, "mApp", process) : null;
+        constants = sdk >= 34 ? field(ams, "mConstants", Class.forName(AM + "ActivityManagerConstants", false, loader)) : null;
+        app = field(service, "app", process);
+        nesting = field(service, "executeNesting", int.class);
+        start = field(service, "executingStart", long.class);
+        pid = field(process, "mPid", int.class);
+        uid = field(process, "uid", int.class);
+        killed = field(process, "mKilled", boolean.class);
+        thread = field(process, "mThread", null);
+        if (!Class.forName("android.app.IApplicationThread", false, loader).isAssignableFrom(thread.getType()))
+            throw new NoSuchFieldException("mThread type");
+        processServices = field(process, "mServices", psr);
+        foreground = field(psr, "mExecServicesFg", boolean.class);
+        executing = field(psr, "mExecutingServices", ArraySet.class);
+        pending = sdk >= 35 ? field(psr, "mScheduleServiceTimeoutPending", boolean.class) : null;
+        Class<?> timeoutOwner = sdk >= 34 ? constants.getType() : active;
+        timeout = field(timeoutOwner, "SERVICE_TIMEOUT", sdk >= 34 ? long.class : int.class);
+        backgroundTimeout = field(timeoutOwner, "SERVICE_BACKGROUND_TIMEOUT", sdk >= 34 ? long.class : int.class);
+    }
+
+    private static Field field(Class<?> type, String name, Class<?> expected) throws ReflectiveOperationException {
+        Field result = type.getDeclaredField(name);
+        if (expected != null && result.getType() != expected) throw new NoSuchFieldException(name + " type");
+        result.setAccessible(true);
+        return result;
+    }
+
+    public Handler handler(Object ams) throws IllegalAccessException { return (Handler) handler.get(ams); }
+    public Object hostOf(Object psr) throws IllegalAccessException { return psrApp.get(psr); }
+    boolean timeoutPending(Object psr) throws IllegalAccessException { return pending != null && pending.getBoolean(psr); }
+
+    /** Caller owns AMS. Only scalar evidence and the actual executing set are read. */
+    ServiceExecutionIndex.Row capture(Object ams, Object service) throws IllegalAccessException {
+        if (!app.getDeclaringClass().isInstance(service)) return null;
+        Object owner = app.get(service);
+        if (owner == null || killed.getBoolean(owner) || thread.get(owner) == null) return null;
+        Object psr = processServices.get(owner);
+        Object values = constants != null ? constants.get(ams) : null;
+        long duration = ((Number) (foreground.getBoolean(psr) ? timeout : backgroundTimeout).get(values)).longValue();
+        if (duration <= 0) throw new IllegalStateException("Invalid service timeout");
+        boolean timeoutIsPending = pending != null && pending.getBoolean(psr);
+        return new ServiceExecutionIndex.Row(service, owner, pid.getInt(owner), uid.getInt(owner),
+                nesting.getInt(service),
+                start.getLong(service), duration, timeoutIsPending);
+    }
+
+    boolean snapshot(Object raw, java.util.function.Predicate<Object> visitor) throws IllegalAccessException {
+        Object psr = processServices.get(raw);
+        ArraySet<?> set = (ArraySet<?>) executing.get(psr);
+        for (int i = 0; i < set.size(); i++) if (!visitor.test(set.valueAt(i))) return false;
+        return true;
+    }
+}
