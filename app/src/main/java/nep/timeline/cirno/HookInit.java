@@ -145,6 +145,7 @@ public class HookInit extends XposedModule {
         if (systemServerHooksStarted) {
             AndroidHooks.stopForHotReload();
         }
+        if (systemUIHooksStarted) SystemUIHooks.stopForHotReload();
         XposedInstance.clearModule();
         CakeHooker.clearXposedModule();
         CakeHooker.clearHostClassLoader();

@@ -83,9 +83,15 @@ import nep.timeline.cirno.hooks.android.intent.PendingIntentDispatchHook;
 public class AndroidHooks {
     private static ConfigFileObserver sFileObserver;
     private static ServiceExecutionHook sServiceExecutionHook;
-    private static PendingIntentDispatchHook sPendingIntentDispatchHook;
-    private static ActivityStartGateHook sActivityStartGateHook;
+    private static volatile PendingIntentDispatchHook sPendingIntentDispatchHook;
+    private static volatile ActivityStartGateHook sActivityStartGateHook;
     private static ServiceStartGateHook sServiceStartGateHook;
+
+    public static boolean canTrackNotificationActivity() {
+        var dispatch = sPendingIntentDispatchHook;
+        var activity = sActivityStartGateHook;
+        return dispatch != null && dispatch.isOperational() && activity != null && activity.isOperational();
+    }
 
     public static void start(ClassLoader classLoader) {
         BackgroundStartRuntime.beginInstallation();

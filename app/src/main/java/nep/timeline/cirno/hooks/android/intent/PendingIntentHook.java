@@ -53,6 +53,7 @@ public class PendingIntentHook extends MethodHook {
                 // 无锁读最多造成一次多余的解冻检查；旧实现在持 mLock 期间执行解冻
                 // （cgroup 写 I/O + handler 操作）会放大锁争用造成系统级卡顿
                 Object record = callback.getThisObject();
+                if (PendingIntentDispatchHook.hasPreparedRecovery(record)) return;
                 if (CakeReflection.getBooleanField(record, "canceled"))
                     return;
 

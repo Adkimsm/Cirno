@@ -54,6 +54,10 @@ final class InteractionSessions {
         return session != null && session.token == token && session.host.matches(host) ? session : null;
     }
 
+    synchronized boolean isCurrent(Session session) {
+        return !closed && byPid.get(session.host.pid) == session;
+    }
+
     synchronized boolean remove(Session session) {
         int pid = session.host.pid;
         if (byPid.get(pid) != session) return false;

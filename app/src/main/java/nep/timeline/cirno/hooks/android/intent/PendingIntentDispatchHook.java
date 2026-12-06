@@ -20,11 +20,14 @@ import nep.timeline.cirno.framework.XposedInstance;
 import nep.timeline.cirno.reflect.CakeHooker;
 import nep.timeline.cirno.reflect.CakeReflection;
 import nep.timeline.cirno.services.BackgroundStartRuntime;
+import nep.timeline.cirno.binder.HookInteractionService;
+import nep.timeline.cirno.binder.InteractionProtocol;
 
 /** Captures the actual sender before sendInner drops Binder identity. Does not grant or thaw. */
 public final class PendingIntentDispatchHook extends MethodHook {
     private static final String RECORD = "com.android.server.am.PendingIntentRecord";
     private static final String AMS = "com.android.server.am.ActivityManagerService";
+    private static final String ATMS = "com.android.server.wm.ActivityTaskManagerService";
     private static final String THREAD = "android.app.IApplicationThread";
     private static final String SENDER = "android.content.IIntentSender";
     private static final String RECEIVER = "android.content.IIntentReceiver";
@@ -32,7 +35,8 @@ public final class PendingIntentDispatchHook extends MethodHook {
             "activity", "packageName", "featureId", "who"};
     private static final String[] DERIVED_VALUES = {"type", "requestCode", "flags"};
     private static final ThreadLocal<Dispatch> DISPATCHES = new ThreadLocal<>();
-    private final ThreadLocal<Entry> entries = new ThreadLocal<>();
+    private static final ThreadLocal<HookInteractionService.DispatchAuthorization> AUTHORIZATION = new ThreadLocal<>();
+    private static final ThreadLocal<Entry> ENTRIES = new ThreadLocal<>();
     private volatile boolean observing;
     private int serviceType;
 
@@ -55,6 +59,7 @@ public final class PendingIntentDispatchHook extends MethodHook {
         final Object appThread;
         final long epoch;
         Object derived;
+        HookInteractionService.DispatchAuthorization authorization;
 
         Entry(Object original, int uid, int pid, Object appThread, long epoch) {
             this.original = original;
@@ -74,6 +79,18 @@ public final class PendingIntentDispatchHook extends MethodHook {
         return dispatch != null && dispatch.epoch == BackgroundStartRuntime.currentEpoch() ? dispatch : null;
     }
 
+    public static HookInteractionService.DispatchAuthorization authorization(Object record) {
+        Dispatch dispatch = current();
+        return dispatch != null && dispatch.matches(record) ? AUTHORIZATION.get() : null;
+    }
+
+    static boolean hasPreparedRecovery(Object record) {
+        Entry entry = ENTRIES.get();
+        return entry != null && entry.authorization != null && entry.epoch == BackgroundStartRuntime.currentEpoch()
+                && (entry.original == record || entry.derived == record)
+                && entry.uid == Binder.getCallingUid() && entry.pid == Binder.getCallingPid();
+    }
+
     @Override protected HookTarget[] getTargets() throws Throwable {
         int sdk = Build.VERSION.SDK_INT;
         if (sdk < 31 || sdk > 36) return new HookTarget[0];
@@ -89,10 +106,16 @@ public final class PendingIntentDispatchHook extends MethodHook {
         Method forward = require(record, "sendWithResult", hasThread,
                 int.class, Intent.class, String.class, IBinder.class, RECEIVER, String.class, Bundle.class);
         if (!XposedInstance.deoptimize(forward)) throw new IllegalStateException("PendingIntent forward deopt");
-        HookTarget outer = target(entry, chain -> captureEntry(chain, record, hasThread));
+        Method activitySender = CakeReflection.findMethodExact(Class.forName(ATMS, false, classLoader),
+                "startActivityIntentSender", activitySenderArgs());
+        if (activitySender.getReturnType() != int.class || !XposedInstance.deoptimize(activitySender))
+            throw new IllegalStateException("Activity PendingIntent transport unavailable");
+        HookTarget outer = target(entry, chain -> captureEntry(chain, record, hasThread ? 1 : 0, hasThread ? 4 : 3,
+                hasThread, false));
+        HookTarget atms = target(activitySender, chain -> captureEntry(chain, record, 1, 3, hasThread, true));
         HookTarget inner = target(sendInner, chain -> captureInner(chain, hasThread));
-        required = hasThread ? 3 : 2;
-        if (!hasThread) return new HookTarget[] {outer, inner};
+        required = hasThread ? 4 : 3;
+        if (!hasThread) return new HookTarget[] {outer, atms, inner};
         Constructor<?> constructor = CakeReflection.findConstructorExact(record,
                 "com.android.server.am.PendingIntentController", RECORD + "$Key", int.class);
         if (!XposedInstance.deoptimize(entry)) throw new IllegalStateException("PendingIntent redirect deopt");
@@ -102,7 +125,12 @@ public final class PendingIntentDispatchHook extends MethodHook {
                         if (callback.throwable == null && observing) captureDerived(callback.getThisObject());
                     }
                 });
-        return new HookTarget[] {outer, derived, inner};
+        return new HookTarget[] {outer, atms, derived, inner};
+    }
+
+    public static Object[] activitySenderArgs() {
+        return new Object[]{THREAD, SENDER, IBinder.class, Intent.class, String.class, IBinder.class,
+                String.class, int.class, int.class, int.class, Bundle.class};
     }
 
     private static HookTarget target(Method method, CakeHooker.ReplacementCallback callback) {
@@ -131,7 +159,7 @@ public final class PendingIntentDispatchHook extends MethodHook {
     @Override protected void onUnhooked() { observing = false; }
 
     private void captureDerived(Object actual) {
-        Entry entry = entries.get();
+        Entry entry = ENTRIES.get();
         if (entry == null || entry.derived != null || entry.epoch != BackgroundStartRuntime.currentEpoch()
                 || entry.uid != Binder.getCallingUid() || entry.pid != Binder.getCallingPid()) return;
         Object original = entry.original;
@@ -151,26 +179,46 @@ public final class PendingIntentDispatchHook extends MethodHook {
         entry.derived = actual;
     }
 
-    private Object captureEntry(Chain chain, Class<?> record,
-            boolean hasThread) throws Throwable {
+    private Object captureEntry(Chain chain, Class<?> record, int senderIndex, int fillIndex,
+            boolean hasThread, boolean remoteViewTransport) throws Throwable {
         if (!observing) return chain.proceed();
         Entry next = null;
+        Object[] forwarded = null;
         try {
             var args = chain.getArgs();
-            Object original = args.get(hasThread ? 1 : 0);
+            Object original = args.get(senderIndex);
             if (record.isInstance(original)) {
                 next = new Entry(original, Binder.getCallingUid(), Binder.getCallingPid(),
                         hasThread ? args.get(0) : null, BackgroundStartRuntime.currentEpoch());
             }
+            int optionsIndex = args.size() - 1;
+            if (args.get(optionsIndex) instanceof Bundle options && options.containsKey(InteractionProtocol.SEND_MARKER)) {
+                Bundle clean = new Bundle(options);
+                forwarded = args.toArray();
+                forwarded[optionsIndex] = clean;
+                IBinder token;
+                try { token = clean.getBinder(InteractionProtocol.SEND_MARKER); }
+                finally { clean.remove(InteractionProtocol.SEND_MARKER); }
+                if (next != null && token != null && original instanceof IBinder sender
+                        && (!remoteViewTransport || ((int) args.get(8) == 0 && (int) args.get(9) == 0))) {
+                    next.authorization = HookInteractionService.claimNotification(token, sender, next.uid, next.pid,
+                            (Intent) args.get(fillIndex), (String) args.get(fillIndex + 1),
+                            InteractionProtocol.launchFlags(clean), remoteViewTransport);
+                }
+            }
         } catch (Throwable ignored) { /* missing evidence does not change the send */ }
-        Entry previous = entries.get();
-        if (next == null) entries.remove();
-        else entries.set(next);
+        Entry previous = ENTRIES.get();
+        if (next == null) ENTRIES.remove();
+        else ENTRIES.set(next);
+        boolean success = false;
         try {
-            return chain.proceed();
+            Object result = forwarded == null ? chain.proceed() : chain.proceed(forwarded);
+            success = result instanceof Integer code && code >= 0;
+            return result;
         } finally {
-            if (previous == null) entries.remove();
-            else entries.set(previous);
+            if (previous == null) ENTRIES.remove();
+            else ENTRIES.set(previous);
+            if (next != null && next.authorization != null) next.authorization.finish(success);
         }
     }
 
@@ -178,13 +226,14 @@ public final class PendingIntentDispatchHook extends MethodHook {
             throws Throwable {
         if (!observing) return chain.proceed();
         Dispatch next = null;
+        HookInteractionService.DispatchAuthorization authorization = null;
         try {
             Object actual = chain.getThisObject();
             int uid = Binder.getCallingUid();
             int pid = Binder.getCallingPid();
             long epoch = BackgroundStartRuntime.currentEpoch();
             Object thread = hasThread ? chain.getArgs().get(0) : null;
-            Entry entry = entries.get();
+            Entry entry = ENTRIES.get();
             // Without explicit derivation evidence a different record has no link to the outer
             // PendingIntent. Still capture the identity seen by the real sendInner itself.
             Object original = entry != null && (entry.original == actual || entry.derived == actual) && entry.uid == uid
@@ -193,8 +242,12 @@ public final class PendingIntentDispatchHook extends MethodHook {
             next = new Dispatch(original, actual, uid, pid, thread, epoch,
                     CakeReflection.getIntField(actual, "uid"), (String) CakeReflection.getObjectField(key, "packageName"),
                     CakeReflection.getIntField(key, "type") == serviceType);
+            if (original != null && entry.authorization != null) authorization = entry.authorization;
         } catch (Throwable ignored) { /* missing evidence does not change the send */ }
         Dispatch previous = DISPATCHES.get();
+        var previousAuthorization = AUTHORIZATION.get();
+        if (authorization == null) AUTHORIZATION.remove();
+        else AUTHORIZATION.set(authorization);
         if (next == null) DISPATCHES.remove();
         else DISPATCHES.set(next);
         try {
@@ -202,6 +255,8 @@ public final class PendingIntentDispatchHook extends MethodHook {
         } finally {
             if (previous == null) DISPATCHES.remove();
             else DISPATCHES.set(previous);
+            if (previousAuthorization == null) AUTHORIZATION.remove();
+            else AUTHORIZATION.set(previousAuthorization);
         }
     }
 }

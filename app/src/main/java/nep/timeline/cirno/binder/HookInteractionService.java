@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.pm.ActivityInfo;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.os.Binder;
@@ -12,6 +13,7 @@ import android.os.Bundle;
 import android.os.IBinder;
 import android.os.IInterface;
 import android.os.RemoteException;
+import android.os.SystemClock;
 import android.os.UserHandle;
 import android.os.UserManager;
 
@@ -22,6 +24,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 import nep.timeline.cirno.BuildConfig;
 import nep.timeline.cirno.log.Log;
+import nep.timeline.cirno.master.AndroidHooks;
 import nep.timeline.cirno.reflect.CakeReflection;
 import nep.timeline.cirno.services.ActivityManagerService;
 import nep.timeline.cirno.services.BackgroundStartRuntime;
@@ -40,11 +43,18 @@ public final class HookInteractionService extends IHookInteractionService.Stub {
     private final long runtimeEpoch = BackgroundStartRuntime.currentEpoch();
     private final Context context;
     private final InteractionSessions sessions = new InteractionSessions();
+    private final InteractionOperations operations = new InteractionOperations();
+    private volatile NotificationInteraction notifications;
     private volatile Trust trust;
     private volatile boolean stopped;
+    private long packageRevision;
 
     private final BroadcastReceiver changes = new BroadcastReceiver() {
         @Override public void onReceive(Context ignored, Intent intent) {
+            if (intent.getData() != null) synchronized (HookInteractionService.this) {
+                ++packageRevision;
+                operations.clear();
+            }
             if (Intent.ACTION_UID_REMOVED.equals(intent.getAction())
                     && !hasTrustedUid(trust, intent.getIntExtra(Intent.EXTRA_UID, -1))) return;
             if (intent.getData() != null
@@ -77,6 +87,11 @@ public final class HookInteractionService extends IHookInteractionService.Stub {
         }
         try {
             service.observeChanges();
+            try {
+                service.notifications = NotificationInteraction.connect(ActivityManagerService.getInstance().getClass().getClassLoader());
+            } catch (Throwable ignored) {
+                Log.w("Notification interaction source unavailable");
+            }
             service.reloadTrust();
         } catch (Throwable e) {
             service.stop();
@@ -135,6 +150,7 @@ public final class HookInteractionService extends IHookInteractionService.Stub {
             trust = null;
         }
         unlink(sessions.close());
+        operations.clear();
         try {
             context.unregisterReceiver(changes);
         } catch (RuntimeException ignored) {
@@ -174,6 +190,7 @@ public final class HookInteractionService extends IHookInteractionService.Stub {
         synchronized (this) {
             if (stopped) return;
             old = sessions.changeTrust(next);
+            operations.clear();
             trust = next;
         }
         unlink(old);
@@ -236,7 +253,10 @@ public final class HookInteractionService extends IHookInteractionService.Stub {
         InteractionSessions.Session[] reference = new InteractionSessions.Session[1];
         IBinder.DeathRecipient death = () -> {
             died.set(true);
-            if (sessions.remove(reference[0])) unlink(reference[0]);
+            if (sessions.remove(reference[0])) {
+                operations.invalidate(reference[0]);
+                unlink(reference[0]);
+            }
         };
         InteractionSessions.Session session = new InteractionSessions.Session(new Binder(), host,
                 clientEpoch, () -> {
@@ -254,7 +274,10 @@ public final class HookInteractionService extends IHookInteractionService.Stub {
         var result = sessions.publish(snapshot, session, () -> isCurrent() && !died.get());
         // A death may race between linkToDeath and publication. Only the exact entry is removed.
         if (died.get() && sessions.remove(session)) unlink(session);
-        if (result.displaced() != null) unlink(result.displaced());
+        if (result.displaced() != null) {
+            operations.invalidate(result.displaced());
+            unlink(result.displaced());
+        }
         Bundle response = reply(result.status());
         if (result.status() == InteractionProtocol.READY) {
             response.putBinder(InteractionProtocol.SESSION, (IBinder) session.token());
@@ -265,18 +288,135 @@ public final class HookInteractionService extends IHookInteractionService.Stub {
     }
 
     @Override public Bundle prepare(IBinder session, Bundle request) {
+        long deadline = SystemClock.elapsedRealtime() + 1_500L;
         var snapshot = trust;
         if (!isCurrent() || snapshot == null) return reply(InteractionProtocol.NOT_READY);
         int uid = Binder.getCallingUid();
-        if (session == null || request == null || !hasTrustedUid(snapshot, uid)
-                || sessions.find(snapshot, session, identify(snapshot, uid, Binder.getCallingPid())) == null)
+        int pid = Binder.getCallingPid();
+        if (session == null || request == null || !hasTrustedUid(snapshot, uid))
             return reply(InteractionProtocol.INVALID);
-        // No source has been wired yet. Do not read arbitrary parcelables or start thaw work.
-        return reply(InteractionProtocol.NOT_READY);
+        var owner = sessions.find(snapshot, session, identify(snapshot, uid, pid));
+        if (owner == null || owner.host().kind() != InteractionHost.SYSTEM_UI) return reply(InteractionProtocol.INVALID);
+        var source = notifications;
+        if (source == null || !AndroidHooks.canTrackNotificationActivity()) return reply(InteractionProtocol.NOT_READY);
+        long preparedRevision;
+        synchronized (this) { preparedRevision = packageRevision; }
+        Runnable cancel = null;
+        try {
+            int kind = request.getInt(InteractionProtocol.SOURCE, -1);
+            if (kind != InteractionProtocol.NOTIFICATION_BODY && kind != InteractionProtocol.NOTIFICATION_ACTION
+                    && kind != InteractionProtocol.NOTIFICATION_REMOTE_VIEW)
+                return reply(InteractionProtocol.NOT_READY);
+            String key = request.getString(InteractionProtocol.NOTIFICATION_KEY);
+            int user = request.getInt(InteractionProtocol.USER_ID, -1);
+            IBinder sender = request.getBinder(InteractionProtocol.PENDING_INTENT);
+            if (key == null || key.isEmpty() || user < 0 || !(sender instanceof Binder))
+                return reply(InteractionProtocol.INVALID);
+            long identity = Binder.clearCallingIdentity();
+            try {
+                Intent fillIn = (Intent) request.getParcelable(InteractionProtocol.FILL_IN);
+                var candidate = source.resolve(kind, request.getInt(InteractionProtocol.ACTION_INDEX, -1), key,
+                        request.getLong(InteractionProtocol.POST_TIME), user, sender,
+                        pid, fillIn, request.getString(InteractionProtocol.RESOLVED_TYPE),
+                        request.getInt(InteractionProtocol.LAUNCH_FLAGS));
+                if (candidate == null) return reply(InteractionProtocol.INVALID);
+                var recovery = InteractionRecovery.prepare(candidate.target(), runtimeEpoch, deadline);
+                if (recovery.status() != InteractionProtocol.READY) return reply(recovery.status());
+                cancel = recovery.cancel();
+                if (source.ifCurrent(candidate.revision(), sender, () -> Boolean.TRUE) == null)
+                    return reply(InteractionProtocol.INVALID);
+                var token = new Binder();
+                InteractionOperations.Prepared prepared;
+                synchronized (this) {
+                    long now = SystemClock.elapsedRealtime();
+                    if (now >= deadline) return reply(InteractionProtocol.TIMEOUT);
+                    if (!isCurrent() || trust != snapshot || packageRevision != preparedRevision || !sessions.isCurrent(owner)
+                            || !recovery.current().getAsBoolean())
+                        return reply(InteractionProtocol.NOT_READY);
+                    prepared = operations.publish(token, owner, sender, candidate.revision(),
+                            List.of(candidate.target()), recovery.current(), cancel, now);
+                    if (prepared == null) return reply(InteractionProtocol.CAPACITY);
+                    if (!sessions.isCurrent(owner)) {
+                        operations.cancel(token, owner);
+                        return reply(InteractionProtocol.NOT_READY);
+                    }
+                    cancel = null;
+                }
+                Handlers.binder.postDelayed(() -> operations.expire(SystemClock.elapsedRealtime()),
+                        InteractionOperations.CLAIM_WINDOW_MS);
+                var response = reply(InteractionProtocol.READY);
+                response.putBinder(InteractionProtocol.OPERATION, token);
+                response.putLong(InteractionProtocol.EXPIRES_AT, prepared.expiresAt());
+                response.putString(InteractionProtocol.TARGET_PACKAGE, candidate.target().packageName());
+                response.putString(InteractionProtocol.TARGET_CLASS, candidate.target().className());
+                return response;
+            } finally {
+                Binder.restoreCallingIdentity(identity);
+            }
+        } catch (Throwable ignored) {
+            return reply(InteractionProtocol.INVALID);
+        } finally {
+            if (cancel != null) cancel.run();
+        }
     }
 
     @Override public void finish(IBinder session, IBinder operation, int outcome) {
-        // This version has no enabled preparation sources and no outstanding operations.
+        var snapshot = trust;
+        int uid = Binder.getCallingUid();
+        if (!isCurrent() || session == null || operation == null || !hasTrustedUid(snapshot, uid)) return;
+        var owner = sessions.find(snapshot, session, identify(snapshot, uid, Binder.getCallingPid()));
+        if (owner != null) operations.cancel(operation, owner);
+    }
+
+    public static DispatchAuthorization claimNotification(IBinder token, IBinder sender, int uid, int pid,
+            Intent fillIn, String resolvedType, int flags, boolean remoteViewTransport) {
+        var service = active;
+        if (service == null || !service.isCurrent() || service.notifications == null
+                || !AndroidHooks.canTrackNotificationActivity()) return null;
+        var snapshot = service.trust;
+        if (!hasTrustedUid(snapshot, uid)) return null;
+        if (!service.operations.hasTransport(token, sender, uid, pid, SystemClock.elapsedRealtime())) return null;
+        var host = service.identify(snapshot, uid, pid);
+        var candidate = service.operations.candidate(token, host, sender, SystemClock.elapsedRealtime());
+        if (candidate == null || !service.sessions.isCurrent(candidate.session())
+                || !candidate.current().getAsBoolean()) return null;
+        var revision = (NotificationInteraction.Revision) candidate.revision();
+        if (remoteViewTransport == (revision.source() == InteractionProtocol.NOTIFICATION_BODY)) return null;
+        if (!revision.matchesSend(fillIn, resolvedType, flags)) return null;
+        var claim = service.notifications.ifCurrent(revision, sender,
+                () -> service.operations.claim(candidate, SystemClock.elapsedRealtime()));
+        return claim == null ? null : new DispatchAuthorization(service, claim, revision);
+    }
+
+    public static final class DispatchAuthorization {
+        private final HookInteractionService service;
+        private final InteractionOperations.Claim claim;
+        private final NotificationInteraction.Revision revision;
+        private boolean delivered;
+
+        private DispatchAuthorization(HookInteractionService service, InteractionOperations.Claim claim,
+                NotificationInteraction.Revision revision) {
+            this.service = service;
+            this.claim = claim;
+            this.revision = revision;
+        }
+
+        public boolean takeActivity(ActivityInfo info, Intent intent) {
+            return service.isCurrent() && service.sessions.isCurrent(claim.prepared().session())
+                    && claim.prepared().current().getAsBoolean()
+                    && intent != null && revision.resolvedIntent().filterEquals(intent)
+                    && claim.take(NotificationInteraction.target(info), SystemClock.elapsedRealtime());
+        }
+
+        public boolean matchesActivity(ActivityInfo info, Intent intent) {
+            return service.isCurrent() && service.sessions.isCurrent(claim.prepared().session())
+                    && intent != null && revision.resolvedIntent().filterEquals(intent)
+                    && claim.matchesTaken(NotificationInteraction.target(info), SystemClock.elapsedRealtime());
+        }
+
+        public void deliveredActivity() { delivered = true; }
+
+        public void finish(boolean success) { claim.finish(success && delivered); }
     }
 
     private Bundle reply(int status) {
@@ -284,7 +424,9 @@ public final class HookInteractionService extends IHookInteractionService.Stub {
         result.putInt(InteractionProtocol.STATUS, status);
         result.putLong(InteractionProtocol.SERVER_EPOCH, epoch);
         result.putInt(InteractionProtocol.PROTOCOL_VERSION, InteractionProtocol.VERSION);
-        result.putInt(InteractionProtocol.CAPABILITIES, 0);
+        result.putInt(InteractionProtocol.CAPABILITIES, notifications != null && AndroidHooks.canTrackNotificationActivity()
+                ? InteractionProtocol.NOTIFICATION_BODY | InteractionProtocol.NOTIFICATION_ACTION
+                        | InteractionProtocol.NOTIFICATION_REMOTE_VIEW : 0);
         return result;
     }
 

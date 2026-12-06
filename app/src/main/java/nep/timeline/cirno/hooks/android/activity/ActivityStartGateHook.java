@@ -15,6 +15,7 @@ import java.util.Arrays;
 
 import io.github.libxposed.api.XposedInterface.Chain;
 import nep.timeline.cirno.framework.HookTarget;
+import nep.timeline.cirno.binder.HookInteractionService;
 import nep.timeline.cirno.hooks.android.intent.PendingIntentDispatchHook;
 import nep.timeline.cirno.log.Log;
 import nep.timeline.cirno.reflect.CakeReflection;
@@ -40,7 +41,7 @@ public final class ActivityStartGateHook extends ComponentGateHook {
     private final ThreadLocal<Request> requests = new ThreadLocal<>();
     private final int sdk = Build.VERSION.SDK_INT;
     private Method permission, initial, redirect, sendResult, abortOptions, findSource;
-    private int aborted;
+    private int aborted, started, taskToFront, deliveredToTop;
 
     public ActivityStartGateHook(ClassLoader loader) { super(loader); }
 
@@ -60,6 +61,7 @@ public final class ActivityStartGateHook extends ComponentGateHook {
         requireField(STARTER, "mOptions", ActivityOptions.class);
         requireField(INTERCEPTOR, "mAInfo", ActivityInfo.class);
         requireField(RECORD, "info", ActivityInfo.class);
+        requireField(RECORD, "intent", Intent.class);
         requireField(RECORD, "resultTo", RECORD);
         requireField(RECORD, "resultWho", String.class);
         requireField(RECORD, "requestCode", int.class);
@@ -85,6 +87,9 @@ public final class ActivityStartGateHook extends ComponentGateHook {
         abortOptions = method(ActivityOptions.class.getName(), "abort", void.class, ActivityOptions.class);
         findSource = method(sdk == 31 ? WM + "RootWindowContainer" : RECORD, "isInAnyTask", RECORD, IBinder.class);
         aborted = (int) CakeReflection.getStaticObjectField(ActivityManager.class, "START_ABORTED");
+        started = (int) CakeReflection.getStaticObjectField(ActivityManager.class, "START_SUCCESS");
+        taskToFront = (int) CakeReflection.getStaticObjectField(ActivityManager.class, "START_TASK_TO_FRONT");
+        deliveredToTop = (int) CakeReflection.getStaticObjectField(ActivityManager.class, "START_DELIVERED_TO_TOP");
         for (Method required : new Method[]{execute, inner, unchecked, initial, permission, redirect}) deopt(required);
         return new HookTarget[]{outer(execute, this::execute), outer(inner, this::inner)};
     }
@@ -120,7 +125,8 @@ public final class ActivityStartGateHook extends ComponentGateHook {
     }
 
     private Object execute(Chain chain) throws Throwable {
-        if (!enforcing()) return chain.proceed();
+        if (!isOperational()) return chain.proceed();
+        if (!enforcing() && PendingIntentDispatchHook.current() == null) return chain.proceed();
         Request next = null;
         try {
             Object starter = chain.getThisObject();
@@ -138,7 +144,12 @@ public final class ActivityStartGateHook extends ComponentGateHook {
         if (next == null) requests.remove();
         else requests.set(next);
         try {
-            return chain.proceed();
+            Object result = chain.proceed();
+            if (next != null && next.finalAuthorized && next.authorization != null && result instanceof Integer code
+                    && (code == started || code == taskToFront || code == deliveredToTop)) {
+                next.authorization.deliveredActivity();
+            }
+            return result;
         } finally {
             if (previous == null) requests.remove();
             else requests.set(previous);
@@ -148,16 +159,21 @@ public final class ActivityStartGateHook extends ComponentGateHook {
     private Object permission(Chain chain) throws Throwable {
         Object result = chain.proceed();
         Request request = requests.get();
-        if (request == null || request.checked || !enforcing() || request.supervisor != chain.getThisObject()) return result;
+        if (request == null || request.checked || request.supervisor != chain.getThisObject()) return result;
         try {
             var args = chain.getArgs();
             if (args.get(0) != request.intent || args.get(1) != request.info) return result;
             request.checked = true; // Android 16's later creator check is not this primary check.
             if (!Boolean.TRUE.equals(result)) return result;
+            var authorization = PendingIntentDispatchHook.authorization(request.pi);
+            if (authorization != null && authorization.takeActivity(request.info, request.intent)) {
+                request.authorization = authorization;
+            }
+            if (!enforcing()) return result;
             int pid = (int) args.get(4);
             int uid = (int) args.get(5);
             request.caller = caller(request, args.get(10), uid, pid);
-            if (request.info != null && decide(request.info, request.caller)) return false;
+            if (request.info != null && decide(request.info, request.caller, request.authorization)) return false;
         } catch (Throwable ignored) { /* keep the platform permission result */ }
         return result;
     }
@@ -193,7 +209,8 @@ public final class ActivityStartGateHook extends ComponentGateHook {
 
     private Object inner(Chain chain) throws Throwable {
         Request request = requests.get();
-        if (request == null || request.starter != chain.getThisObject() || !enforcing()) return chain.proceed();
+        if (request == null || request.starter != chain.getThisObject()
+                || (!enforcing() && request.authorization == null)) return chain.proceed();
         Object old = request.inner;
         try { request.inner = chain.getArgs().get(0); }
         catch (Throwable ignored) { return chain.proceed(); }
@@ -210,26 +227,34 @@ public final class ActivityStartGateHook extends ComponentGateHook {
     private Object initial(Chain chain) throws Throwable {
         Object result = chain.proceed();
         Request request = requests.get();
-        if (request == null || !request.checked || request.starter != chain.getThisObject() || !enforcing()) return result;
+        if (request == null || !request.checked || request.starter != chain.getThisObject()
+                || (!enforcing() && request.authorization == null)) return result;
         boolean denied = false;
         try {
             Object record = chain.getArgs().get(0);
             if (request.inner == null || request.inner != record) return result;
             ActivityInfo info = (ActivityInfo) CakeReflection.getObjectField(record, "info");
+            if (request.authorization != null) {
+                request.finalAuthorized = request.authorization.matchesActivity(info,
+                        (Intent) CakeReflection.getObjectField(record, "intent"));
+                if (!request.finalAuthorized) request.authorization = null;
+            }
             // A replacement ActivityInfo is evaluated anew; redirect observation is not proof
             // that this is a supported necessary system operation.
             if (request.redirected != null && info != request.redirected) request.redirected = null;
-            denied = decide(info, request.caller);
+            if (enforcing()) denied = decide(info, request.caller, request.authorization);
         } catch (Throwable ignored) { /* unknown final target */ }
         if (denied) throw new Refusal(request);
         return result;
     }
 
-    private static boolean decide(ActivityInfo info, CallerState caller) {
+    private static boolean decide(ActivityInfo info, CallerState caller,
+            HookInteractionService.DispatchAuthorization authorization) {
         if (info == null || info.applicationInfo == null || info.applicationInfo.uid < 0
                 || caller == CallerState.UNKNOWN) return false;
         int user = UserHandle.getUserHandleForUid(info.applicationInfo.uid).hashCode();
-        return BackgroundStartGate.evaluate(info.packageName, user, info.applicationInfo.uid, caller, false)
+        return BackgroundStartGate.evaluate(info.packageName, user, info.applicationInfo.uid, caller,
+                authorization != null)
                 .decision() == Decision.BLOCK;
     }
 
@@ -260,8 +285,9 @@ public final class ActivityStartGateHook extends ComponentGateHook {
         final int uid, pid;
         final IBinder source;
         CallerState caller = CallerState.UNKNOWN;
+        HookInteractionService.DispatchAuthorization authorization;
         Object inner, redirected;
-        boolean checked;
+        boolean checked, finalAuthorized;
 
         Request(Object starter, Object supervisor, Intent intent, ActivityInfo info, int uid, int pid,
                 Object thread, Object pi, IBinder source) {

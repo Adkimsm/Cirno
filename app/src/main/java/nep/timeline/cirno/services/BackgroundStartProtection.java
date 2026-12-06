@@ -43,7 +43,18 @@ public final class BackgroundStartProtection {
                 SystemClock.elapsedRealtime());
     }
 
+    public static Lease acquireForUid(String packageName, int userId, int uid, AppRecord record,
+            AppState appState, long epoch, Kind kind) {
+        if (uid < 0 || (record != null && record.getUid() != uid)) return null;
+        return acquireAt(packageName, userId, uid, record, appState, epoch, kind, SystemClock.elapsedRealtime());
+    }
+
     static Lease acquireAt(String packageName, int userId, AppRecord record,
+            AppState appState, long epoch, Kind kind, long now) {
+        return acquireAt(packageName, userId, record == null ? -1 : record.getUid(), record, appState, epoch, kind, now);
+    }
+
+    private static Lease acquireAt(String packageName, int userId, int expectedUid, AppRecord record,
             AppState appState, long epoch, Kind kind, long now) {
         if (packageName == null || kind == null || epoch != BackgroundStartRuntime.currentEpoch())
             return null;
@@ -58,7 +69,7 @@ public final class BackgroundStartProtection {
             Key key = new Key(packageName, userId, kind);
             if (!ENTRIES.containsKey(key) && ENTRIES.size() >= CAPACITY)
                 return null;
-            Entry entry = new Entry(record, appState, epoch, now + kind.durationMs);
+            Entry entry = new Entry(record, appState, expectedUid, epoch, now + kind.durationMs);
             ENTRIES.put(key, entry);
             return new Lease(key, entry);
         }
@@ -69,6 +80,14 @@ public final class BackgroundStartProtection {
             return;
         synchronized (LOCK) {
             ENTRIES.remove(lease.key, lease.entry);
+        }
+    }
+
+    public static boolean isCurrent(Lease lease) {
+        if (lease == null) return false;
+        synchronized (LOCK) {
+            return ENTRIES.get(lease.key) == lease.entry && lease.entry.epoch == BackgroundStartRuntime.currentEpoch()
+                    && SystemClock.elapsedRealtime() < lease.entry.expiresAt;
         }
     }
 
@@ -113,7 +132,7 @@ public final class BackgroundStartProtection {
             pruneExpired(now, epoch);
             for (Kind kind : Kind.values()) {
                 Entry entry = ENTRIES.get(new Key(packageName, userId, kind));
-                if (entry != null && entry.record == null) {
+                if (entry != null && entry.record == null && (entry.expectedUid < 0 || entry.expectedUid == record.getUid())) {
                     entry.record = record;
                     entry.appState = record.getAppState();
                 }
@@ -158,12 +177,14 @@ public final class BackgroundStartProtection {
     private static final class Entry {
         private AppRecord record;
         private AppState appState;
+        private final int expectedUid;
         private final long epoch;
         private final long expiresAt;
 
-        private Entry(AppRecord record, AppState appState, long epoch, long expiresAt) {
+        private Entry(AppRecord record, AppState appState, int expectedUid, long epoch, long expiresAt) {
             this.record = record;
             this.appState = appState;
+            this.expectedUid = expectedUid;
             this.epoch = epoch;
             this.expiresAt = expiresAt;
         }
