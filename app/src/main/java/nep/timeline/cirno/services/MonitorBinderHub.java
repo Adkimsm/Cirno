@@ -22,6 +22,7 @@ import com.google.gson.Gson;
 
 import nep.timeline.cirno.configs.policy.FreezeExemption;
 import nep.timeline.cirno.binder.CirnoBinderService;
+import nep.timeline.cirno.binder.HookInteractionService;
 import nep.timeline.cirno.entity.AppRecord;
 import nep.timeline.cirno.log.Log;
 import nep.timeline.cirno.provide.ApplicationBinderFacade;
@@ -718,6 +719,11 @@ public final class MonitorBinderHub {
             }
             android.os.Bundle args = new android.os.Bundle();
             args.putBinder("hook_service", CirnoBinderService.getService().asBinder());
+            try {
+                HookInteractionService.appendPublication(context, args);
+            } catch (Throwable e) {
+                Log.w("Interaction channel publication unavailable", e);
+            }
             String snapshot = StatusBinderHub.statusBinder.getStatusSnapshot();
             if (snapshot != null && !snapshot.isBlank()) {
                 args.putString("status_snapshot", snapshot);

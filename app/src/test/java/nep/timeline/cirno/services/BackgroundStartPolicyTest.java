@@ -19,6 +19,9 @@ public class BackgroundStartPolicyTest {
                 BackgroundStartPolicy.evaluate(BackgroundStartPolicy.CallerState.UNKNOWN,
                         false, false, false).decision());
         assertEquals(BackgroundStartPolicy.Decision.UNKNOWN,
+                BackgroundStartPolicy.evaluate(BackgroundStartPolicy.CallerState.UNKNOWN,
+                        false, true, true).decision());
+        assertEquals(BackgroundStartPolicy.Decision.UNKNOWN,
                 BackgroundStartPolicy.evaluate(BackgroundStartPolicy.CallerState.BACKGROUND,
                         false, null, false).decision());
         assertEquals(BackgroundStartPolicy.Decision.BLOCK,

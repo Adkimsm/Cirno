@@ -230,6 +230,12 @@ public final class CakeHooker {
         return requireModule().hook(executable).intercept(new CustomHooker(callback));
     }
 
+    public static XposedInterface.HookHandle hook(Executable executable, ReplacementCallback callback,
+            XposedInterface.ExceptionMode exceptionMode) {
+        return requireModule().hook(executable).setExceptionMode(exceptionMode)
+                .intercept(new CustomHooker(callback));
+    }
+
     public static XposedInterface.HookHandle hook(Executable executable) {
         return requireModule().hook(executable).intercept(chain -> chain.proceed());
     }

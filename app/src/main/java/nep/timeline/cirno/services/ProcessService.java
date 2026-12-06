@@ -41,6 +41,8 @@ public class ProcessService {
             appRecord.getProcessRecords().add(processRecord);
         }
 
+        attachStartProtection(processRecord);
+
         // 被替换的旧记录若仍处于冻结状态且是不同 pid，解冻旧进程避免其永久卡死
         if (oldRecord != null) RecordingEvidence.onProcessRemoved(oldRecord);
         if (oldRecord != null) ServiceExecutionEvidence.onProcessRemoved(oldRecord);
@@ -59,6 +61,19 @@ public class ProcessService {
             RecordingEvidence.onSystemReady();
 
         return processRecord;
+    }
+
+    public static void onPidMapped(Object record) {
+        ProcessRecord process = getProcessRecord(record);
+        if (process != null && process.getSystemRecord() == record) attachStartProtection(process);
+    }
+
+    private static void attachStartProtection(ProcessRecord process) {
+        AppRecord owner = process.peekAppRecord();
+        if (owner != null && process.getPid() > 0 && process.getRunningUid() == owner.getUid()
+                && AppService.peek(owner.getPackageName(), owner.getUserId()) == owner) {
+            BackgroundStartProtection.attach(owner.getPackageName(), owner.getUserId(), owner);
+        }
     }
 
     public static void rebuildFromSystem() {

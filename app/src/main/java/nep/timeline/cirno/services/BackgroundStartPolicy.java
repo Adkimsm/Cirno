@@ -42,6 +42,8 @@ public final class BackgroundStartPolicy {
             return new Result(Decision.ALLOW, Reason.FOREGROUND);
         if (authorizedOperation)
             return new Result(Decision.ALLOW, Reason.AUTHORIZED_OPERATION);
+        if (callerState == CallerState.UNKNOWN)
+            return new Result(Decision.UNKNOWN, Reason.INCOMPLETE_EVIDENCE);
 
         boolean frozenHit = Boolean.TRUE.equals(frozen);
         boolean autostartHit = Boolean.TRUE.equals(autostartBlocked);
@@ -52,7 +54,7 @@ public final class BackgroundStartPolicy {
         if (autostartHit)
             return new Result(Decision.BLOCK, Reason.AUTOSTART_BLOCKED);
 
-        if (callerState == CallerState.UNKNOWN || frozen == null || autostartBlocked == null)
+        if (frozen == null || autostartBlocked == null)
             return new Result(Decision.UNKNOWN, Reason.INCOMPLETE_EVIDENCE);
         return new Result(Decision.ALLOW, Reason.NO_RESTRICTION);
     }

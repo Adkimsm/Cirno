@@ -74,10 +74,18 @@ import nep.timeline.cirno.hooks.android.battery.DeviceIdleBootPhaseHook;
 import nep.timeline.cirno.hooks.android.battery.DeviceIdleWhitelistUpdateHook;
 import nep.timeline.cirno.log.Log;
 import nep.timeline.cirno.utils.SystemChecker;
+import nep.timeline.cirno.binder.HookInteractionService;
+import nep.timeline.cirno.BuildConfig;
+import nep.timeline.cirno.hooks.android.activity.ActivityStartGateHook;
+import nep.timeline.cirno.hooks.android.activity.ServiceStartGateHook;
+import nep.timeline.cirno.hooks.android.intent.PendingIntentDispatchHook;
 
 public class AndroidHooks {
     private static ConfigFileObserver sFileObserver;
     private static ServiceExecutionHook sServiceExecutionHook;
+    private static PendingIntentDispatchHook sPendingIntentDispatchHook;
+    private static ActivityStartGateHook sActivityStartGateHook;
+    private static ServiceStartGateHook sServiceStartGateHook;
 
     public static void start(ClassLoader classLoader) {
         BackgroundStartRuntime.beginInstallation();
@@ -179,6 +187,18 @@ public class AndroidHooks {
         new VpnStateHook(classLoader).install();
         // Intent
         new PendingIntentHook(classLoader).install();
+        if (BuildConfig.DEBUG && Build.VERSION.SDK_INT >= 31 && Build.VERSION.SDK_INT <= 36) {
+            sPendingIntentDispatchHook = new PendingIntentDispatchHook(classLoader);
+            sPendingIntentDispatchHook.install();
+            if (sPendingIntentDispatchHook.isOperational()) {
+                // Installing adapters is not an activation decision. The user interaction and
+                // tile dependencies must be verified before this runtime becomes READY.
+                sActivityStartGateHook = new ActivityStartGateHook(classLoader);
+                sActivityStartGateHook.install();
+                sServiceStartGateHook = new ServiceStartGateHook(classLoader);
+                sServiceStartGateHook.install();
+            }
+        }
         // Notification
         new NotificationHook(classLoader).install();
         MethodHook posted = new registerPostedByAppHook(classLoader);
@@ -204,6 +224,19 @@ public class AndroidHooks {
 
     public static void stopForHotReload() {
         long backgroundStartEpoch = BackgroundStartRuntime.beginStopping();
+        HookInteractionService.stopForHotReload();
+        if (sActivityStartGateHook != null) {
+            sActivityStartGateHook.unhook();
+            sActivityStartGateHook = null;
+        }
+        if (sServiceStartGateHook != null) {
+            sServiceStartGateHook.unhook();
+            sServiceStartGateHook = null;
+        }
+        if (sPendingIntentDispatchHook != null) {
+            sPendingIntentDispatchHook.unhook();
+            sPendingIntentDispatchHook = null;
+        }
         MediaControlRecovery.stopForHotReload();
         LocationEvidence.stopForHotReload();
         nep.timeline.cirno.services.RecordingEvidence.stopForHotReload();

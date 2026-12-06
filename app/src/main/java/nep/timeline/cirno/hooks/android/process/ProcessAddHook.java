@@ -1,5 +1,8 @@
 package nep.timeline.cirno.hooks.android.process;
 
+import android.os.Build;
+
+import nep.timeline.cirno.BuildConfig;
 import nep.timeline.cirno.framework.HookTarget;
 import nep.timeline.cirno.framework.MethodHook;
 import nep.timeline.cirno.reflect.CakeHooker;
@@ -16,8 +19,7 @@ public class ProcessAddHook extends MethodHook {
 
     @Override
     protected HookTarget[] getTargets() {
-        return new HookTarget[] {
-                HookTarget.method("com.android.server.am.ProcessList", "addProcessNameLocked", new Object[]{"com.android.server.am.ProcessRecord"}, new CakeHooker.Callback() {
+        HookTarget addProcessName = HookTarget.method("com.android.server.am.ProcessList", "addProcessNameLocked", new Object[]{"com.android.server.am.ProcessRecord"}, new CakeHooker.Callback() {
             @Override
             public void call(CakeHooker.AfterHookCallback callback) {
                 Object record = callback.getArgs()[0];
@@ -41,7 +43,16 @@ public class ProcessAddHook extends MethodHook {
                         MonitorBinderHub.ensureBinderRegistered("manager process started"), 3000L);
                 }
             }
-        })
+        });
+        if (!BuildConfig.DEBUG || Build.VERSION.SDK_INT < 31 || Build.VERSION.SDK_INT > 36)
+            return new HookTarget[]{addProcessName};
+        return new HookTarget[]{addProcessName,
+                HookTarget.method("com.android.server.am.ActivityManagerService", "addPidLocked",
+                        new Object[]{"com.android.server.am.ProcessRecord"}, new CakeHooker.Callback() {
+                    @Override public void call(CakeHooker.AfterHookCallback callback) {
+                        if (callback.throwable == null) ProcessService.onPidMapped(callback.getArgs()[0]);
+                    }
+                })
         };
     }
 

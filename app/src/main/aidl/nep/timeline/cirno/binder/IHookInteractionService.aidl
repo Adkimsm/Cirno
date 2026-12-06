@@ -1,0 +1,9 @@
+package nep.timeline.cirno.binder;
+
+import android.os.Bundle;
+
+interface IHookInteractionService {
+    Bundle handshake(int protocolVersion, long clientEpoch, IBinder deathToken);
+    Bundle prepare(IBinder session, in Bundle request);
+    void finish(IBinder session, IBinder operation, int outcome);
+}

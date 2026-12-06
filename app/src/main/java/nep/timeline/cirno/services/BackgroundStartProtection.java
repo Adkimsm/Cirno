@@ -102,7 +102,7 @@ public final class BackgroundStartProtection {
         }
     }
 
-    /** Binds a cold-start protection to the first real AppRecord that enters the cache. */
+    /** Binds a cold-start protection when ProcessService observes a live matching process. */
     public static void attach(String packageName, int userId, AppRecord record) {
         if (packageName == null || record == null || !packageName.equals(record.getPackageName())
                 || userId != record.getUserId())

@@ -9,16 +9,17 @@ public final class BackgroundStartGate {
     private BackgroundStartGate() {
     }
 
-    public static BackgroundStartPolicy.Result evaluate(String packageName, int userId,
+    public static BackgroundStartPolicy.Result evaluate(String packageName, int userId, int targetUid,
             BackgroundStartPolicy.CallerState callerState, boolean authorizedOperation) {
-        if (packageName == null || packageName.isEmpty()) {
+        if (packageName == null || packageName.isEmpty() || callerState != BackgroundStartPolicy.CallerState.BACKGROUND
+                || authorizedOperation) {
             return BackgroundStartPolicy.evaluate(callerState, authorizedOperation, null, null);
         }
 
         Boolean frozen;
         try {
             AppRecord record = AppService.peek(packageName, userId);
-            frozen = hasFrozenManagedProcess(record);
+            frozen = frozenState(record, targetUid);
         } catch (Throwable ignored) {
             frozen = null;
         }
@@ -34,11 +35,11 @@ public final class BackgroundStartGate {
                 autostartBlocked);
     }
 
-    private static boolean hasFrozenManagedProcess(AppRecord record) {
+    private static Boolean frozenState(AppRecord record, int targetUid) {
         if (record == null)
             return false;
-        if (record.isFrozen())
-            return true;
+        if (record.getUid() != targetUid)
+            return null;
         for (ProcessRecord process : record.getProcessRecords()) {
             if (process != null && !process.isDeathProcess() && process.isFrozen())
                 return true;

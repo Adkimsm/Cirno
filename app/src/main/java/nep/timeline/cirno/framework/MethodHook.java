@@ -116,6 +116,7 @@ public abstract class MethodHook {
             reportError(getClass().getSimpleName() + " onUnhooked 失败", throwable);
         }
 
+        if (unhookInReverseOrder()) java.util.Collections.reverse(snapshot);
         releaseHandles(snapshot);
     }
 
@@ -151,6 +152,11 @@ public abstract class MethodHook {
 
     protected final XposedInterface.HookHandle registerHook(Object key, Executable executable,
                                                             CakeHooker.Callback callback) {
+        return registerHook(key, executable, callback, null);
+    }
+
+    protected final XposedInterface.HookHandle registerHook(Object key, Executable executable,
+            CakeHooker.Callback callback, XposedInterface.ExceptionMode exceptionMode) {
         if (key == null || executable == null || callback == null)
             return null;
 
@@ -163,7 +169,8 @@ public abstract class MethodHook {
         XposedInterface.HookHandle handle = null;
         try {
             executable.setAccessible(true);
-            handle = CakeHooker.hook(executable, callback);
+            handle = exceptionMode == null ? CakeHooker.hook(executable, callback)
+                    : CakeHooker.hook(executable, (CakeHooker.ReplacementCallback) callback, exceptionMode);
         } catch (Throwable throwable) {
             reportError(getClass().getSimpleName() + " 动态注册失败: " + executable, throwable);
         }
@@ -195,6 +202,8 @@ public abstract class MethodHook {
 
     protected void onUnhooked() {
     }
+
+    protected boolean unhookInReverseOrder() { return false; }
 
     public int getMinVersion() {
         return ANY_VERSION;

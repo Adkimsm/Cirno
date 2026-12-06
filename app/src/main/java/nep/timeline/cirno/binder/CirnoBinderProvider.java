@@ -2,6 +2,8 @@ package nep.timeline.cirno.binder;
 
 import android.content.ContentProvider;
 import android.content.ContentValues;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Binder;
@@ -10,11 +12,16 @@ import android.os.IBinder;
 import android.os.Process;
 import android.os.RemoteException;
 
+import nep.timeline.cirno.BuildConfig;
+
 public class CirnoBinderProvider extends ContentProvider {
     private static final Object lock = new Object();
     private static volatile IBinder cachedBinder;
     private static volatile String cachedStatusSnapshot;
     private static volatile IBinder.DeathRecipient deathRecipient;
+    private static final Object interactionLock = new Object();
+    private static InteractionBinding interactionBinding;
+    private static long interactionPublicationEpoch;
 
     @Override
     public boolean onCreate() {
@@ -32,6 +39,15 @@ public class CirnoBinderProvider extends ContentProvider {
             }
             IBinder binder = extras.getBinder("hook_service");
             String snapshot = extras.getString("status_snapshot");
+            try {
+                if (BuildConfig.DEBUG && extras.containsKey(InteractionProtocol.BINDER_KEY)
+                        && "android".equals(getCallingPackage())) {
+                    publishInteraction(extras.getBinder(InteractionProtocol.BINDER_KEY),
+                            extras.getLong(InteractionProtocol.PUBLICATION_EPOCH));
+                }
+            } catch (RuntimeException ignored) {
+                // Registering the optional channel must not affect the management Binder.
+            }
             synchronized (lock) {
                 clearLocked();
                 if (binder != null) {
@@ -66,7 +82,58 @@ public class CirnoBinderProvider extends ContentProvider {
             }
             return result;
         }
+        if (InteractionProtocol.GET_METHOD.equals(method)) {
+            if (!BuildConfig.DEBUG) return null;
+            int uid = Binder.getCallingUid();
+            InteractionHost host = InteractionHost.fromPackage(getCallingPackage());
+            if (host == null || getContext() == null) throw new SecurityException("unrecognized interaction host");
+            long identity = Binder.clearCallingIdentity();
+            try {
+                ApplicationInfo app = host.installedIdentity(getContext());
+                if (app == null || app.uid != uid) throw new SecurityException("unrecognized interaction UID");
+            } catch (PackageManager.NameNotFoundException ex) {
+                throw new SecurityException("interaction host not installed", ex);
+            } finally {
+                Binder.restoreCallingIdentity(identity);
+            }
+            Bundle result = new Bundle();
+            synchronized (interactionLock) {
+                if (interactionBinding != null && interactionBinding.binder.isBinderAlive()) {
+                    result.putBinder(InteractionProtocol.BINDER_KEY, interactionBinding.binder);
+                }
+            }
+            return result;
+        }
         return null;
+    }
+
+    private static void publishInteraction(IBinder binder, long epoch) {
+        synchronized (interactionLock) {
+            if (binder == null || epoch <= 0 || epoch < interactionPublicationEpoch) return;
+            InteractionBinding old = interactionBinding;
+            if (old != null && (old.binder == binder || epoch == interactionPublicationEpoch)) return;
+            InteractionBinding next = new InteractionBinding(binder);
+            try {
+                binder.linkToDeath(next, 0);
+            } catch (RemoteException ignored) {
+                return;
+            }
+            interactionPublicationEpoch = epoch;
+            interactionBinding = next;
+            if (old != null) old.binder.unlinkToDeath(old, 0);
+        }
+    }
+
+    private static final class InteractionBinding implements IBinder.DeathRecipient {
+        private final IBinder binder;
+
+        private InteractionBinding(IBinder binder) { this.binder = binder; }
+
+        @Override public void binderDied() {
+            synchronized (interactionLock) {
+                if (interactionBinding == this) interactionBinding = null;
+            }
+        }
     }
 
     public static ICirnoService getHookService() {
