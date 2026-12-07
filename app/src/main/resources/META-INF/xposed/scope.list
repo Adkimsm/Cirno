@@ -1,2 +1,4 @@
 system
 com.android.systemui
+android
+com.android.intentresolver

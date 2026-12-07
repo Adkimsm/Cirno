@@ -1,0 +1,230 @@
+package nep.timeline.cirno.hooks.android.activity;
+
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.content.ServiceConnection;
+import android.content.pm.ServiceInfo;
+import android.os.Binder;
+import android.os.Build;
+import android.os.Handler;
+import android.os.IInterface;
+import android.os.Process;
+import android.os.UserHandle;
+
+import java.lang.ref.WeakReference;
+import java.lang.reflect.Method;
+import java.util.Objects;
+import java.util.Set;
+import java.util.concurrent.Executor;
+
+import io.github.libxposed.api.XposedInterface.Chain;
+import nep.timeline.cirno.framework.HookTarget;
+import nep.timeline.cirno.reflect.CakeReflection;
+
+/** Only a real binding from one of the identified platform flows can carry this evidence. */
+public final class NecessaryServiceBindingHook extends ComponentGateHook {
+    private static final String IME = "com.android.server.inputmethod.";
+    private static final String ACCESSIBILITY = "com.android.server.accessibility.AccessibilityServiceConnection";
+    private static final String MANAGED = "com.android.server.notification.ManagedServices";
+    private static final String WALLPAPER = "com.android.server.wallpaper.WallpaperManagerService";
+    private static final String CONNECTION = "android.app.IServiceConnection";
+    private static final String BIND_LISTENER = "android.permission.BIND_NOTIFICATION_LISTENER_SERVICE";
+    private static final String BIND_ASSISTANT = "android.permission.BIND_NOTIFICATION_ASSISTANT_SERVICE";
+    private static final ThreadLocal<Binding> ORIGIN = new ThreadLocal<>();
+    private static final ThreadLocal<Transport> TRANSPORT = new ThreadLocal<>();
+    private Method contextBind, dispatcher;
+    private Class<?> wallpaperConnection;
+
+    public NecessaryServiceBindingHook(ClassLoader loader) { super(loader); }
+
+    @Override protected HookTarget[] getTargets() {
+        int sdk = Build.VERSION.SDK_INT;
+        if (sdk < 31 || sdk > 36) return new HookTarget[0];
+        Method ime = sdk <= 32
+                ? method(IME + "InputMethodManagerService", "bindCurrentInputMethodServiceLocked", boolean.class,
+                        Intent.class, ServiceConnection.class, int.class)
+                : method(IME + "InputMethodBindingController", "bindCurrentInputMethodService", boolean.class,
+                        ServiceConnection.class, int.class);
+        Method access = method(ACCESSIBILITY, "bindLocked", void.class);
+        Method managed = method(MANAGED, "registerServiceLocked", void.class, ComponentName.class, int.class, boolean.class);
+        Method wallpaper = method(WALLPAPER, sdk == 36 ? "bindWallpaperDescriptionLocked" : "bindWallpaperComponentLocked",
+                boolean.class, sdk == 36 ? "android.app.wallpaper.WallpaperDescription" : ComponentName.class,
+                boolean.class, boolean.class, sdk <= 33 ? WALLPAPER + "$WallpaperData" : "com.android.server.wallpaper.WallpaperData",
+                "android.os.IRemoteCallback");
+        wallpaperConnection = CakeReflection.findClass(WALLPAPER + "$WallpaperConnection", classLoader);
+        Class<?> flags = sdk >= 34 ? long.class : int.class;
+        contextBind = method("android.app.ContextImpl", "bindServiceCommon", boolean.class, Intent.class,
+                ServiceConnection.class, flags, String.class, Handler.class, Executor.class, UserHandle.class);
+        dispatcher = method("android.app.LoadedApk", "getServiceDispatcherCommon", CONNECTION,
+                ServiceConnection.class, Context.class, Handler.class, Executor.class, flags);
+        for (Method required : new Method[]{ime, access, managed, wallpaper, contextBind, dispatcher}) deopt(required);
+        for (Class<?> receiver : new Class<?>[]{Handler.class, Executor.class})
+            deopt(method("android.app.LoadedApk", "getServiceDispatcher", CONNECTION, ServiceConnection.class,
+                    Context.class, receiver, flags));
+        deopt(method("android.app.ContextImpl", "bindServiceAsUser", boolean.class,
+                Intent.class, ServiceConnection.class, int.class, UserHandle.class));
+        deopt(method("android.app.ContextImpl", "bindServiceAsUser", boolean.class,
+                Intent.class, ServiceConnection.class, int.class, Handler.class, UserHandle.class));
+        return new HookTarget[]{outer(ime, chain -> source(chain, () -> ime(chain, sdk))),
+                outer(access, chain -> source(chain, () -> accessibility(chain.getThisObject()))),
+                outer(managed, chain -> source(chain, () -> managed(chain))),
+                outer(wallpaper, chain -> source(chain, () -> wallpaper(chain, sdk)))};
+    }
+
+    @Override protected void onHooked() {
+        if (getInstalledHandleCount() == 4)
+            installInner(new Boundary(contextBind, this::transport, false), new Boundary(dispatcher, this::dispatcher, false));
+        else unhook();
+    }
+
+    private Object source(Chain chain, java.util.function.Supplier<Binding> capture) throws Throwable {
+        Binding current = null;
+        if (isOperational()) try { current = capture.get(); }
+        catch (Throwable ignored) { /* no binding evidence */ }
+        Binding previous = ORIGIN.get();
+        set(ORIGIN, current);
+        try { return chain.proceed(); }
+        finally { set(ORIGIN, previous); }
+    }
+
+    private Binding ime(Chain chain, int sdk) {
+        Object owner = chain.getThisObject();
+        Intent intent = (Intent) CakeReflection.getObjectField(owner, "mCurIntent");
+        Object connection = chain.getArgs().get(sdk <= 32 ? 1 : 0);
+        if (intent == null || (sdk <= 32 && chain.getArgs().get(0) != intent)
+                || (connection != (sdk <= 32 ? owner : CakeReflection.getObjectField(owner, "mMainConnection"))
+                        && connection != CakeReflection.getObjectField(owner, "mVisibleConnection"))) return null;
+        int user = sdk >= 35 ? CakeReflection.getIntField(owner, "mUserId")
+                : (int) CakeReflection.callMethod(CakeReflection.getObjectField(owner, "mSettings"), "getCurrentUserId");
+        return new Binding(this, intent.getComponent(), user, "android.permission.BIND_INPUT_METHOD", owner,
+                connection, intent, -1, null);
+    }
+
+    private Binding accessibility(Object owner) {
+        Object state = ((WeakReference<?>) CakeReflection.getObjectField(owner, "mUserStateWeakReference")).get();
+        ComponentName component = (ComponentName) CakeReflection.getObjectField(owner, "mComponentName");
+        if (state == null || !(CakeReflection.callMethod(state, "getEnabledServicesLocked") instanceof Set<?> enabled)
+                || !enabled.contains(component)) return null;
+        var info = (android.accessibilityservice.AccessibilityServiceInfo) CakeReflection.getObjectField(owner, "mAccessibilityServiceInfo");
+        ServiceInfo target = info.getResolveInfo().serviceInfo;
+        return new Binding(this, component, CakeReflection.getIntField(state, "mUserId"),
+                "android.permission.BIND_ACCESSIBILITY_SERVICE", owner, owner,
+                (Intent) CakeReflection.getObjectField(owner, "mIntent"), target.applicationInfo.uid, null);
+    }
+
+    private Binding managed(Chain chain) {
+        var args = chain.getArgs();
+        Object owner = chain.getThisObject();
+        Object config = CakeReflection.getObjectField(owner, "mConfig");
+        String permission = (String) CakeReflection.getObjectField(config, "bindPermission");
+        if (!BIND_LISTENER.equals(permission) && !BIND_ASSISTANT.equals(permission)) return null;
+        ComponentName component = (ComponentName) args.get(0);
+        int user = (int) args.get(1);
+        if ((boolean) args.get(2) || component == null
+                || (!approved(owner, component.flattenToString(), user) && !approved(owner, component.getPackageName(), user)))
+            return null;
+        return new Binding(this, component, user, permission, owner, null, null, -1,
+                (String) CakeReflection.getObjectField(config, "serviceInterface"));
+    }
+
+    private static boolean approved(Object owner, String item, int user) {
+        return Boolean.TRUE.equals(CakeReflection.callMethod(owner, "isPackageOrComponentAllowed", item, user));
+    }
+
+    private Binding wallpaper(Chain chain, int sdk) {
+        var args = chain.getArgs();
+        Object owner = chain.getThisObject();
+        Object data = args.get(3);
+        ComponentName component = sdk == 36 ? (ComponentName) CakeReflection.callMethod(args.get(0), "getComponent")
+                : (ComponentName) args.get(0);
+        if (component == null) component = (ComponentName) CakeReflection.getObjectField(owner, "mDefaultWallpaperComponent");
+        return new Binding(this, component, CakeReflection.getIntField(data, "userId"), "android.permission.BIND_WALLPAPER",
+                owner, null, null, -1, "android.service.wallpaper.WallpaperService", data);
+    }
+
+    private Object transport(Chain chain) throws Throwable {
+        Binding source = ORIGIN.get();
+        Transport current = null;
+        if (source != null && source.hook().isOperational()) try {
+            var args = chain.getArgs();
+            Intent intent = (Intent) args.get(0);
+            Object connection = args.get(1);
+            int user = ((UserHandle) args.get(6)).hashCode();
+            if (args.get(3) == null && source.component() != null && source.user() == user
+                    && source.component().equals(intent.getComponent()) && (source.intent() == null || source.intent() == intent)
+                    && (source.action() == null || source.action().equals(intent.getAction()))) {
+                int uid = source.uid();
+                boolean matches = source.connection() == connection && connection != null;
+                if (source.wallpaperData() != null && wallpaperConnection.isInstance(connection)
+                        && CakeReflection.getSurroundingThis(connection) == source.owner()
+                        && CakeReflection.getObjectField(connection, "mWallpaper") == source.wallpaperData()) {
+                    uid = CakeReflection.getIntField(connection, "mClientUid");
+                    matches = uid >= 0;
+                } else if (source.connection() == null && source.wallpaperData() == null && connection != null) {
+                    matches = CakeReflection.getSurroundingThis(connection) == source.owner();
+                }
+                if (matches) current = new Transport(source, intent, connection, uid);
+            }
+        } catch (Throwable ignored) { /* platform binding remains authoritative */ }
+        Transport previous = TRANSPORT.get();
+        set(TRANSPORT, current);
+        try { return chain.proceed(); }
+        finally { set(TRANSPORT, previous); }
+    }
+
+    private Object dispatcher(Chain chain) throws Throwable {
+        Object result = chain.proceed();
+        Transport current = TRANSPORT.get();
+        if (current != null) try {
+            if (chain.getArgs().get(0) == current.connection && result instanceof IInterface connection)
+                current.dispatcher = connection.asBinder();
+        } catch (Throwable ignored) { /* no transport identity */ }
+        return result;
+    }
+
+    static Transport take(Intent intent, Object connection, int user) {
+        Transport current = TRANSPORT.get();
+        if (current == null || current.used || !current.source.hook().isOperational()
+                || Binder.getCallingPid() != Process.myPid() || Binder.getCallingUid() != Process.SYSTEM_UID
+                || current.intent != intent || user != current.source.user() || current.dispatcher == null
+                || !(connection instanceof IInterface iface) || iface.asBinder() != current.dispatcher) return null;
+        current.used = true;
+        return current;
+    }
+
+    private static <T> void set(ThreadLocal<T> local, T value) {
+        if (value == null) local.remove();
+        else local.set(value);
+    }
+
+    private record Binding(NecessaryServiceBindingHook hook, ComponentName component, int user, String permission,
+                           Object owner, Object connection, Intent intent, int uid, String action, Object wallpaperData) {
+        Binding(NecessaryServiceBindingHook hook, ComponentName component, int user, String permission,
+                Object owner, Object connection, Intent intent, int uid, String action) {
+            this(hook, component, user, permission, owner, connection, intent, uid, action, null);
+        }
+    }
+
+    static final class Transport {
+        private final Binding source;
+        private final Intent intent;
+        private final Object connection;
+        private final int uid;
+        private android.os.IBinder dispatcher;
+        private boolean used;
+
+        Transport(Binding source, Intent intent, Object connection, int uid) {
+            this.source = source;
+            this.intent = intent;
+            this.connection = connection;
+            this.uid = uid;
+        }
+
+        boolean matches(ServiceInfo info, int user) {
+            return source.hook().isOperational() && source.user() == user && info.applicationInfo != null
+                    && (uid < 0 || uid == info.applicationInfo.uid) && Objects.equals(source.permission(), info.permission)
+                    && source.component().equals(new ComponentName(info.packageName, info.name));
+        }
+    }
+}

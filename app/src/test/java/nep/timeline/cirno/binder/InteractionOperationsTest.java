@@ -44,6 +44,7 @@ public class InteractionOperationsTest {
         assertTrue((a == null) != (b == null));
         assertNull(table.candidate(token, session.host(), source, NOW));
         assertTrue((a != null ? a : b).take(FIRST, NOW));
+        assertNull(table.claim(item, NOW));
     }
 
     @Test public void targetMismatchIsTerminalIncludingUserUidAndVersion() {
@@ -60,8 +61,10 @@ public class InteractionOperationsTest {
     @Test public void finishFromClientCannotCancelInFlightSteps() {
         var claim = table.claim(publish(token, session, List.of(FIRST, SECOND)), NOW);
         assertTrue(claim.take(FIRST, NOW));
+        assertTrue(claim.delivered(FIRST, NOW));
         table.cancel(token, session);
         assertTrue(claim.take(SECOND, NOW));
+        assertTrue(claim.delivered(SECOND, NOW));
         assertFalse(claim.take(SECOND, NOW));
         claim.finish(true);
         assertEquals(0, cancelled.get());
@@ -113,6 +116,149 @@ public class InteractionOperationsTest {
         assertNull(table.claim(item, NOW));
         table.expire(NOW + InteractionOperations.CLAIM_WINDOW_MS);
         assertEquals(1, cancelled.get());
+    }
+
+    @Test public void stackCannotAdvanceBeforeActualDelivery() {
+        var claim = table.claim(publish(token, session, List.of(FIRST, SECOND)), NOW);
+        assertEquals(0, claim.nextIndex());
+        assertTrue(claim.take(FIRST, NOW));
+        assertEquals(1, claim.nextIndex());
+        assertFalse(claim.take(SECOND, NOW));
+        assertTrue(claim.delivered(FIRST, NOW));
+        assertTrue(claim.take(SECOND, NOW));
+        assertTrue(claim.delivered(SECOND, NOW));
+        claim.finish(true);
+        assertEquals(0, cancelled.get());
+    }
+
+    @Test public void previouslyTakenTargetCannotAuthorizeNextStackEntry() {
+        var claim = table.claim(publish(token, session, List.of(FIRST, SECOND)), NOW);
+        assertTrue(claim.take(FIRST, NOW));
+        assertTrue(claim.matchesTaken(FIRST, NOW));
+        assertTrue(claim.delivered(FIRST, NOW));
+        assertFalse(claim.matchesTaken(FIRST, NOW));
+        assertTrue(claim.take(SECOND, NOW));
+        assertFalse(claim.matchesTaken(FIRST, NOW));
+        assertTrue(claim.matchesTaken(SECOND, NOW));
+        claim.finish(true);
+        assertEquals(1, cancelled.get()); // A matched but unstarted last Activity is not success.
+    }
+
+    @Test public void failedFinalResolutionMakesWholeClaimUnusable() {
+        var claim = table.claim(publish(token, session, List.of(FIRST, SECOND)), NOW);
+        assertTrue(claim.take(FIRST, NOW));
+        claim.reject();
+        assertFalse(claim.matchesTaken(FIRST, NOW));
+        assertFalse(claim.delivered(FIRST, NOW));
+        assertFalse(claim.take(SECOND, NOW));
+        claim.finish(true);
+        claim.finish(false);
+        assertEquals(1, cancelled.get());
+    }
+
+    @Test public void identicalActivitiesStillRequireSeparateOrderedDeliveries() {
+        var claim = table.claim(publish(token, session, List.of(FIRST, FIRST)), NOW);
+        assertTrue(claim.take(FIRST, NOW));
+        assertFalse(claim.take(FIRST, NOW));
+        assertTrue(claim.delivered(FIRST, NOW));
+        assertTrue(claim.take(FIRST, NOW));
+        assertTrue(claim.delivered(FIRST, NOW));
+        assertFalse(claim.take(FIRST, NOW));
+        claim.finish(true);
+        assertEquals(0, cancelled.get());
+    }
+
+    @Test public void missingOrWrongDeliveryCannotBeTurnedIntoSuccess() {
+        var claim = table.claim(publish(token, session, List.of(FIRST)), NOW);
+        assertFalse(claim.delivered(FIRST, NOW));
+        assertFalse(claim.take(FIRST, NOW));
+        claim.finish(true);
+        var second = table.claim(publish(new Object(), session, List.of(FIRST)), NOW);
+        assertTrue(second.take(FIRST, NOW));
+        assertFalse(second.delivered(SECOND, NOW));
+        second.finish(true);
+        assertEquals(2, cancelled.get());
+    }
+
+    @Test public void expiryReclaimsClaimedCapacityAndCancelsOnlyOnce() {
+        var claim = table.claim(publish(token, session, List.of(FIRST, SECOND)), NOW);
+        assertTrue(claim.take(FIRST, NOW));
+        assertTrue(claim.delivered(FIRST, NOW));
+        table.expire(NOW + InteractionOperations.CLAIM_WINDOW_MS);
+        assertFalse(claim.take(SECOND, NOW));
+        claim.finish(false);
+        table.clear();
+        assertEquals(1, cancelled.get());
+    }
+
+    @Test public void stepLimitRejectsOversizedStackWithoutEvictingExistingOperation() {
+        var item = publish(token, session, List.of(FIRST));
+        assertNull(publish(new Object(), session, java.util.Collections.nCopies(
+                InteractionOperations.MAX_STEPS + 1, FIRST)));
+        assertSame(item, table.candidate(token, session.host(), source, NOW));
+        assertNotNull(publish(new Object(), session, java.util.Collections.nCopies(
+                InteractionOperations.MAX_STEPS, FIRST)));
+    }
+
+    @Test public void broadcastReceiversCanQueueInPlatformOrderOnlyOnceEach() {
+        var claim = table.claim(publish(token, session, List.of(FIRST, SECOND)), NOW);
+        assertTrue(claim.enqueueBroadcast(1, SECOND, NOW));
+        assertFalse(claim.canEnqueueBroadcast(1, NOW));
+        assertFalse(claim.enqueueBroadcast(1, SECOND, NOW));
+        assertTrue(claim.canEnqueueBroadcast(0, NOW));
+        assertTrue(claim.enqueueBroadcast(0, FIRST, NOW));
+        claim.finishBroadcast(true);
+        assertEquals(0, cancelled.get());
+        assertFalse(claim.enqueueBroadcast(0, FIRST, NOW));
+    }
+
+    @Test public void broadcastCandidateFilteringDoesNotRequireDispatchingRejectedTargets() {
+        var claim = table.claim(publish(token, session, List.of(FIRST, SECOND)), NOW);
+        assertFalse(claim.enqueueBroadcast(-1, FIRST, NOW));
+        assertFalse(claim.enqueueBroadcast(0, SECOND, NOW));
+        assertFalse(claim.enqueueBroadcast(2, SECOND, NOW));
+        assertTrue(claim.enqueueBroadcast(1, SECOND, NOW));
+        claim.finishBroadcast(true);
+        assertEquals(0, cancelled.get());
+    }
+
+    @Test public void emptyFailedExpiredAndInvalidatedBroadcastsCancelRecovery() {
+        var empty = table.claim(publish(token, session, List.of(FIRST)), NOW);
+        empty.finishBroadcast(true);
+        var failed = table.claim(publish(new Object(), session, List.of(FIRST)), NOW);
+        assertTrue(failed.enqueueBroadcast(0, FIRST, NOW));
+        failed.finishBroadcast(false);
+        var expired = table.claim(publish(new Object(), session, List.of(FIRST)), NOW);
+        assertFalse(expired.enqueueBroadcast(0, FIRST, NOW + InteractionOperations.CLAIM_WINDOW_MS));
+        expired.finishBroadcast(true);
+        var stale = table.claim(publish(new Object(), session, List.of(FIRST)), NOW);
+        table.invalidate(session);
+        assertFalse(stale.enqueueBroadcast(0, FIRST, NOW));
+        stale.finishBroadcast(true);
+        assertEquals(4, cancelled.get());
+    }
+
+    @Test public void equalDynamicReceiverOwnersStillUseIndependentPreparedIndices() {
+        var claim = table.claim(publish(token, session, List.of(FIRST, FIRST)), NOW);
+        assertTrue(claim.enqueueBroadcast(0, FIRST, NOW));
+        assertFalse(claim.enqueueBroadcast(0, FIRST, NOW));
+        assertTrue(claim.enqueueBroadcast(1, FIRST, NOW));
+        table.cancel(token, session);
+        claim.finishBroadcast(true);
+        assertEquals(0, cancelled.get());
+    }
+
+    @Test public void broadcastAndOrderedActivityStagesCannotBeMixed() {
+        var broadcast = table.claim(publish(token, session, List.of(FIRST, SECOND)), NOW);
+        assertTrue(broadcast.enqueueBroadcast(0, FIRST, NOW));
+        assertFalse(broadcast.take(FIRST, NOW));
+        broadcast.finish(true);
+        var activities = table.claim(publish(new Object(), session, List.of(FIRST, SECOND)), NOW);
+        assertTrue(activities.take(FIRST, NOW));
+        assertTrue(activities.delivered(FIRST, NOW));
+        assertFalse(activities.enqueueBroadcast(1, SECOND, NOW));
+        activities.finishBroadcast(true);
+        assertEquals(2, cancelled.get());
     }
 
     private InteractionOperations.Prepared publish(Object key, InteractionSessions.Session owner,

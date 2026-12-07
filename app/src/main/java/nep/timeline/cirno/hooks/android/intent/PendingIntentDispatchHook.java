@@ -1,6 +1,8 @@
 package nep.timeline.cirno.hooks.android.intent;
 
 import android.app.ActivityManager;
+import android.content.ComponentName;
+import android.content.pm.ComponentInfo;
 import android.content.Intent;
 import android.os.Binder;
 import android.os.Build;
@@ -17,9 +19,13 @@ import io.github.libxposed.api.XposedInterface.Chain;
 import nep.timeline.cirno.framework.HookTarget;
 import nep.timeline.cirno.framework.MethodHook;
 import nep.timeline.cirno.framework.XposedInstance;
+import nep.timeline.cirno.hooks.android.audio.SendMediaButtonHook;
+import nep.timeline.cirno.hooks.android.activity.ActivityStartGateHook;
 import nep.timeline.cirno.reflect.CakeHooker;
 import nep.timeline.cirno.reflect.CakeReflection;
 import nep.timeline.cirno.services.BackgroundStartRuntime;
+import nep.timeline.cirno.services.MediaActivitySequence;
+import nep.timeline.cirno.binder.NotificationIntents;
 import nep.timeline.cirno.binder.HookInteractionService;
 import nep.timeline.cirno.binder.InteractionProtocol;
 
@@ -37,17 +43,78 @@ public final class PendingIntentDispatchHook extends MethodHook {
     private static final ThreadLocal<Dispatch> DISPATCHES = new ThreadLocal<>();
     private static final ThreadLocal<HookInteractionService.DispatchAuthorization> AUTHORIZATION = new ThreadLocal<>();
     private static final ThreadLocal<Entry> ENTRIES = new ThreadLocal<>();
+    private static final ThreadLocal<Media> MEDIA = new ThreadLocal<>();
+    private static final ThreadLocal<MediaBatch> MEDIA_BATCH = new ThreadLocal<>();
+    private static final ThreadLocal<Continuation> CONTINUATION = new ThreadLocal<>();
+    private static final ThreadLocal<Boolean> AUTOMATIC = new ThreadLocal<>();
     private volatile boolean observing;
-    private int serviceType;
+    private int activityType, serviceType, foregroundServiceType, broadcastType;
+
+    private static final class Media {
+        final SendMediaButtonHook.MediaReceiver receiver;
+        final ComponentName component;
+        final boolean activity;
+        final int count;
+        MediaActivitySequence steps;
+        boolean batching;
+        int built;
+        Intent requestIntent;
+        ComponentName resolved;
+        Object request;
+        int uid = -1;
+        long version;
+
+        Media(SendMediaButtonHook.MediaReceiver receiver, ComponentName component, boolean activity, int count) {
+            this.receiver = receiver;
+            this.component = component;
+            this.activity = activity;
+            this.count = count;
+        }
+
+        boolean matches(ComponentInfo info, Intent intent, int user) {
+            if (info == null || info.applicationInfo == null || intent == null || info.applicationInfo.uid < 0
+                    || user != UserHandle.getUserHandleForUid(info.applicationInfo.uid).hashCode()
+                    || !receiver.matchesReceiver(info, user) || !receiver.canRecover()) return false;
+            var actual = new ComponentName(info.packageName, info.name);
+            if (component != null && !component.equals(actual)) return false;
+            if (intent.getComponent() != null && !intent.getComponent().equals(actual)) return false;
+            long actualVersion = CakeReflection.getLongField(info.applicationInfo, "longVersionCode");
+            if (resolved == null) {
+                resolved = actual;
+                uid = info.applicationInfo.uid;
+                version = actualVersion;
+            }
+            return resolved.equals(actual) && uid == info.applicationInfo.uid && version == actualVersion;
+        }
+    }
+
+    private record MediaBatch(Object controller, Media media, Intent[] intents, MediaActivitySequence steps) {}
+    private static final class Continuation {
+        final ActivityStartGateHook.ContinuationTarget target;
+        boolean used;
+        Continuation(ActivityStartGateHook.ContinuationTarget target) { this.target = target; }
+    }
+
+    public static ActivityStartGateHook.ContinuationTarget takeContinuation(Dispatch dispatch, android.content.pm.ActivityInfo info, Intent intent) {
+        var continuation = CONTINUATION.get();
+        if (dispatch == null || current() != dispatch || continuation == null || continuation.used
+                || !continuation.target.matches(info, intent)) return null;
+        continuation.used = true;
+        return continuation.target.bind(info, intent);
+    }
 
     public record Dispatch(Object original, Object actual, int uid, int pid, Object appThread, long epoch,
-            int creatorUid, String creatorPackage, boolean ordinaryService) {
+            int creatorUid, String creatorPackage, boolean ordinaryService, boolean broadcast, boolean foregroundService) {
         public boolean matches(Object record) {
             return record == actual && epoch == BackgroundStartRuntime.currentEpoch();
         }
 
         public boolean isOrdinaryService(int callingUid, Object callingPackage) {
-            return ordinaryService && creatorUid == callingUid && creatorPackage != null
+            return isService(callingUid, callingPackage, false);
+        }
+
+        public boolean isService(int callingUid, Object callingPackage, boolean foreground) {
+            return (foreground ? foregroundService : ordinaryService) && creatorUid == callingUid && creatorPackage != null
                     && Objects.equals(creatorPackage, callingPackage);
         }
     }
@@ -60,6 +127,8 @@ public final class PendingIntentDispatchHook extends MethodHook {
         final long epoch;
         Object derived;
         HookInteractionService.DispatchAuthorization authorization;
+        ActivityStartGateHook.ContinuationTarget continuation;
+        boolean automatic;
 
         Entry(Object original, int uid, int pid, Object appThread, long epoch) {
             this.original = original;
@@ -79,16 +148,62 @@ public final class PendingIntentDispatchHook extends MethodHook {
         return dispatch != null && dispatch.epoch == BackgroundStartRuntime.currentEpoch() ? dispatch : null;
     }
 
+    public static boolean automatic(Dispatch dispatch) {
+        return dispatch != null && current() == dispatch && Boolean.TRUE.equals(AUTOMATIC.get());
+    }
+
     public static HookInteractionService.DispatchAuthorization authorization(Object record) {
         Dispatch dispatch = current();
         return dispatch != null && dispatch.matches(record) ? AUTHORIZATION.get() : null;
     }
 
-    static boolean hasPreparedRecovery(Object record) {
-        Entry entry = ENTRIES.get();
-        return entry != null && entry.authorization != null && entry.epoch == BackgroundStartRuntime.currentEpoch()
-                && (entry.original == record || entry.derived == record)
-                && entry.uid == Binder.getCallingUid() && entry.pid == Binder.getCallingPid();
+    public static SendMediaButtonHook.MediaReceiver mediaBroadcast() {
+        var dispatch = current();
+        var media = MEDIA.get();
+        return dispatch != null && dispatch.broadcast && media != null ? media.receiver : null;
+    }
+
+    public static boolean matchesMediaComponent(Dispatch dispatch, ComponentInfo info, Intent intent, int user, boolean activity) {
+        var media = MEDIA.get();
+        return dispatch != null && current() == dispatch && media != null && media.activity == activity
+                && (activity || dispatch.ordinaryService || dispatch.foregroundService)
+                && (!activity || media.count == 1)
+                && media.matches(info, intent, user);
+    }
+
+    public static boolean claimMediaActivity(Dispatch dispatch, Object starter, Object request, ComponentInfo info, Intent intent, int user) {
+        var media = MEDIA.get();
+        if (dispatch != null && current() == dispatch && media != null && media.activity && media.count > 1) {
+            if (!media.receiver.canRecover() || media.steps == null || !media.steps.take(starter, request, mediaTarget(info, user))) return false;
+            media.requestIntent = NotificationIntents.routingCopy(intent);
+            return true;
+        }
+        if (!matchesMediaComponent(dispatch, info, intent, user, true) || request == null
+                || (media.request != null && media.request != request)) return false;
+        media.request = request;
+        media.requestIntent = NotificationIntents.routingCopy(intent);
+        return true;
+    }
+
+    public static boolean matchesMediaActivity(Dispatch dispatch, Object request, ComponentInfo info, Intent intent, int user) {
+        var media = MEDIA.get();
+        if (dispatch == null || current() != dispatch || media == null || !media.activity || !media.receiver.canRecover()) return false;
+        return media.count > 1 ? media.steps != null && media.steps.matches(request, mediaTarget(info, user))
+                    && NotificationIntents.sameResolvedFilter(media.requestIntent, intent)
+                : media.request == request && media.matches(info, intent, user)
+                        && NotificationIntents.sameResolvedFilter(media.requestIntent, intent);
+    }
+
+    public static void finishMediaActivity(Dispatch dispatch, Object request, boolean success) {
+        var media = MEDIA.get();
+        if (dispatch != null && current() == dispatch && media != null && media.steps != null) media.steps.finish(request, success);
+    }
+
+    private static MediaActivitySequence.Target mediaTarget(ComponentInfo info, int user) {
+        if (info == null || info.applicationInfo == null || info.applicationInfo.uid < 0
+                || user != UserHandle.getUserHandleForUid(info.applicationInfo.uid).hashCode()) return null;
+        return new MediaActivitySequence.Target(info.packageName, info.name, info.applicationInfo.uid, user,
+                CakeReflection.getLongField(info.applicationInfo, "longVersionCode"));
     }
 
     @Override protected HookTarget[] getTargets() throws Throwable {
@@ -97,7 +212,10 @@ public final class PendingIntentDispatchHook extends MethodHook {
         boolean hasThread = sdk >= 34;
         Class<?> ams = Class.forName(AMS, false, classLoader);
         Class<?> record = Class.forName(RECORD, false, classLoader);
+        activityType = (int) CakeReflection.getStaticObjectField(ActivityManager.class, "INTENT_SENDER_ACTIVITY");
         serviceType = (int) CakeReflection.getStaticObjectField(ActivityManager.class, "INTENT_SENDER_SERVICE");
+        foregroundServiceType = (int) CakeReflection.getStaticObjectField(ActivityManager.class, "INTENT_SENDER_FOREGROUND_SERVICE");
+        broadcastType = (int) CakeReflection.getStaticObjectField(ActivityManager.class, "INTENT_SENDER_BROADCAST");
         Method entry = require(ams, "sendIntentSender", hasThread,
                 SENDER, IBinder.class, int.class, Intent.class, String.class, RECEIVER, String.class, Bundle.class);
         Method sendInner = require(record, "sendInner", hasThread,
@@ -105,7 +223,8 @@ public final class PendingIntentDispatchHook extends MethodHook {
                 IBinder.class, String.class, int.class, int.class, int.class, Bundle.class);
         Method forward = require(record, "sendWithResult", hasThread,
                 int.class, Intent.class, String.class, IBinder.class, RECEIVER, String.class, Bundle.class);
-        if (!XposedInstance.deoptimize(forward)) throw new IllegalStateException("PendingIntent forward deopt");
+        if (!XposedInstance.deoptimize(entry) || !XposedInstance.deoptimize(sendInner) || !XposedInstance.deoptimize(forward))
+            throw new IllegalStateException("PendingIntent dispatch deopt");
         Method activitySender = CakeReflection.findMethodExact(Class.forName(ATMS, false, classLoader),
                 "startActivityIntentSender", activitySenderArgs());
         if (activitySender.getReturnType() != int.class || !XposedInstance.deoptimize(activitySender))
@@ -114,8 +233,19 @@ public final class PendingIntentDispatchHook extends MethodHook {
                 hasThread, false));
         HookTarget atms = target(activitySender, chain -> captureEntry(chain, record, 1, 3, hasThread, true));
         HookTarget inner = target(sendInner, chain -> captureInner(chain, hasThread));
-        required = hasThread ? 4 : 3;
-        if (!hasThread) return new HookTarget[] {outer, atms, inner};
+        Method batch = CakeReflection.findMethodExact("com.android.server.wm.ActivityStartController", classLoader,
+                "startActivities", activityBatchArgs(sdk));
+        Method info = CakeReflection.findMethodExact("com.android.server.wm.ActivityStarter", classLoader,
+                "setActivityInfo", android.content.pm.ActivityInfo.class);
+        CakeReflection.findField(CakeReflection.findClass("com.android.server.wm.ActivityStarter", classLoader), "mController");
+        CakeReflection.findField(CakeReflection.findClass("com.android.server.wm.ActivityStarter", classLoader), "mRequest");
+        if (batch.getReturnType() != int.class || !info.getReturnType().getName().equals("com.android.server.wm.ActivityStarter")
+                || !XposedInstance.deoptimize(batch) || !XposedInstance.deoptimize(info))
+            throw new IllegalStateException("Media Activity stack contract");
+        HookTarget mediaBatch = target(batch, this::captureMediaBatch);
+        HookTarget mediaInfo = target(info, this::captureMediaInfo);
+        required = hasThread ? 6 : 5;
+        if (!hasThread) return new HookTarget[] {outer, atms, inner, mediaBatch, mediaInfo};
         Constructor<?> constructor = CakeReflection.findConstructorExact(record,
                 "com.android.server.am.PendingIntentController", RECORD + "$Key", int.class);
         if (!XposedInstance.deoptimize(entry)) throw new IllegalStateException("PendingIntent redirect deopt");
@@ -125,8 +255,74 @@ public final class PendingIntentDispatchHook extends MethodHook {
                         if (callback.throwable == null && observing) captureDerived(callback.getThisObject());
                     }
                 });
-        return new HookTarget[] {outer, atms, derived, inner};
+        return new HookTarget[] {outer, atms, derived, inner, mediaBatch, mediaInfo};
     }
+
+    public static Object[] activityBatchArgs(int sdk) {
+        return new Object[]{THREAD, int.class, int.class, int.class, String.class, String.class,
+                Intent[].class, String[].class, IBinder.class, "com.android.server.wm.SafeActivityOptions", int.class,
+                String.class, RECORD, sdk == 34 || sdk == 35 ? "android.app.BackgroundStartPrivileges" : boolean.class};
+    }
+
+    private Object captureMediaBatch(Chain chain) throws Throwable {
+        MediaBatch next = null;
+        var media = MEDIA.get();
+        var dispatch = current();
+        if (observing && dispatch != null && media != null && media.activity && media.count > 1 && !media.batching) try {
+            var args = chain.getArgs();
+            var intents = (Intent[]) args.get(6);
+            var types = (String[]) args.get(7);
+            if (args.get(0) == null && args.get(12) == dispatch.actual() && (int) args.get(1) == dispatch.creatorUid()
+                    && (int) args.get(2) == dispatch.pid() && (int) args.get(3) == dispatch.uid()
+                    && Objects.equals(args.get(4), dispatch.creatorPackage()) && intents.length == media.count
+                    && types.length == intents.length && media.receiver.matchesUser((int) args.get(10))) {
+                Intent[] copies = new Intent[intents.length];
+                for (int i = 0; i < copies.length; i++) copies[i] = NotificationIntents.routingCopy(Objects.requireNonNull(intents[i]));
+                media.batching = true;
+                media.steps = new MediaActivitySequence(copies.length);
+                next = new MediaBatch(chain.getThisObject(), media, copies, media.steps);
+            }
+        } catch (Throwable ignored) { /* an unverified stack has no hardware authorization */ }
+        var previous = MEDIA_BATCH.get();
+        if (next == null) MEDIA_BATCH.remove();
+        else MEDIA_BATCH.set(next);
+        try { return chain.proceed(); }
+        finally {
+            if (next != null) next.steps().reject();
+            if (previous == null) MEDIA_BATCH.remove();
+            else MEDIA_BATCH.set(previous);
+        }
+    }
+
+    private Object captureMediaInfo(Chain chain) throws Throwable {
+        Object result = chain.proceed();
+        var batch = MEDIA_BATCH.get();
+        if (batch == null || batch.media() != MEDIA.get()) return result;
+        try {
+            if (CakeReflection.getObjectField(chain.getThisObject(), "mController") != batch.controller()) return result;
+            Object request = CakeReflection.getObjectField(chain.getThisObject(), "mRequest");
+            var intent = (Intent) CakeReflection.getObjectField(request, "intent");
+            var info = (ComponentInfo) chain.getArgs().get(0);
+            int index = batchIndex(batch);
+            if (index < 0 || info == null || !batch.media().receiver.matchesUser(UserHandle.getUserHandleForUid(info.applicationInfo.uid).hashCode())) {
+                batch.steps().reject();
+                return result;
+            }
+            var expected = NotificationIntents.routingCopy(batch.intents()[index]);
+            if (expected.getComponent() != null && !expected.getComponent().equals(new ComponentName(info.packageName, info.name))) {
+                batch.steps().reject();
+                return result;
+            }
+            expected.setComponent(new ComponentName(info.packageName, info.name));
+            if (!NotificationIntents.sameResolvedFilter(expected, intent)
+                    || !batch.steps().add(chain.getThisObject(), mediaTarget(info, UserHandle.getUserHandleForUid(info.applicationInfo.uid).hashCode())))
+                batch.steps().reject();
+            else batch.media().built++;
+        } catch (Throwable ignored) { batch.steps().reject(); }
+        return result;
+    }
+
+    private static int batchIndex(MediaBatch batch) { return batch.media().built < batch.intents().length ? batch.media().built : -1; }
 
     public static Object[] activitySenderArgs() {
         return new Object[]{THREAD, SENDER, IBinder.class, Intent.class, String.class, IBinder.class,
@@ -190,22 +386,33 @@ public final class PendingIntentDispatchHook extends MethodHook {
             if (record.isInstance(original)) {
                 next = new Entry(original, Binder.getCallingUid(), Binder.getCallingPid(),
                         hasThread ? args.get(0) : null, BackgroundStartRuntime.currentEpoch());
+                next.continuation = ActivityStartGateHook.takeContinuation(original, next.uid, next.pid);
             }
             int optionsIndex = args.size() - 1;
-            if (args.get(optionsIndex) instanceof Bundle options && options.containsKey(InteractionProtocol.SEND_MARKER)) {
+            if (args.get(optionsIndex) instanceof Bundle options && (options.containsKey(InteractionProtocol.SEND_MARKER)
+                    || options.containsKey(InteractionProtocol.NULL_SEND_OPTIONS))) {
                 Bundle clean = new Bundle(options);
                 forwarded = args.toArray();
                 forwarded[optionsIndex] = clean;
                 IBinder token;
-                try { token = clean.getBinder(InteractionProtocol.SEND_MARKER); }
-                finally { clean.remove(InteractionProtocol.SEND_MARKER); }
+                boolean wasNull;
+                try {
+                    token = clean.getBinder(InteractionProtocol.SEND_MARKER);
+                    wasNull = clean.getBoolean(InteractionProtocol.NULL_SEND_OPTIONS);
+                } finally {
+                    clean.remove(InteractionProtocol.SEND_MARKER);
+                    clean.remove(InteractionProtocol.NULL_SEND_OPTIONS);
+                }
                 if (next != null && token != null && original instanceof IBinder sender
                         && (!remoteViewTransport || ((int) args.get(8) == 0 && (int) args.get(9) == 0))) {
                     next.authorization = HookInteractionService.claimNotification(token, sender, next.uid, next.pid,
                             (Intent) args.get(fillIndex), (String) args.get(fillIndex + 1),
                             InteractionProtocol.launchFlags(clean), remoteViewTransport);
                 }
+                if (wasNull && clean.isEmpty()) forwarded[optionsIndex] = null;
             }
+            if (next != null && next.authorization == null && next.original instanceof IBinder sender)
+                next.automatic = HookInteractionService.isAutomaticFullScreen(sender, next.uid, next.pid);
         } catch (Throwable ignored) { /* missing evidence does not change the send */ }
         Entry previous = ENTRIES.get();
         if (next == null) ENTRIES.remove();
@@ -218,7 +425,8 @@ public final class PendingIntentDispatchHook extends MethodHook {
         } finally {
             if (previous == null) ENTRIES.remove();
             else ENTRIES.set(previous);
-            if (next != null && next.authorization != null) next.authorization.finish(success);
+            if (next != null && next.authorization != null) try { next.authorization.finish(success); }
+            catch (Throwable ignored) { /* preserve the platform return or exception */ }
         }
     }
 
@@ -227,6 +435,8 @@ public final class PendingIntentDispatchHook extends MethodHook {
         if (!observing) return chain.proceed();
         Dispatch next = null;
         HookInteractionService.DispatchAuthorization authorization = null;
+        Media media = null;
+        Continuation continuation = null;
         try {
             Object actual = chain.getThisObject();
             int uid = Binder.getCallingUid();
@@ -239,13 +449,46 @@ public final class PendingIntentDispatchHook extends MethodHook {
             Object original = entry != null && (entry.original == actual || entry.derived == actual) && entry.uid == uid
                     && entry.pid == pid && entry.appThread == thread && entry.epoch == epoch ? entry.original : null;
             Object key = CakeReflection.getObjectField(actual, "key");
+            int type = CakeReflection.getIntField(key, "type");
             next = new Dispatch(original, actual, uid, pid, thread, epoch,
                     CakeReflection.getIntField(actual, "uid"), (String) CakeReflection.getObjectField(key, "packageName"),
-                    CakeReflection.getIntField(key, "type") == serviceType);
+                    type == serviceType, type == broadcastType, type == foregroundServiceType);
             if (original != null && entry.authorization != null) authorization = entry.authorization;
+            if (type == activityType && original != null && entry.continuation != null)
+                continuation = new Continuation(entry.continuation);
+            if (authorization == null && (type == activityType || type == serviceType || type == foregroundServiceType || type == broadcastType)) {
+                var receiver = SendMediaButtonHook.takeReceiver(original == null ? actual : original,
+                        (Intent) chain.getArgs().get(hasThread ? 2 : 1), uid, pid, -1);
+                if (receiver != null) {
+                    ComponentName component = null;
+                    int count = type == broadcastType ? 1 : 0;
+                    if (type != broadcastType) {
+                        var lock = CakeReflection.getObjectField(CakeReflection.getObjectField(actual, "controller"), "mLock");
+                        synchronized (lock) {
+                            var stack = (Intent[]) CakeReflection.getObjectField(key, "allIntents");
+                            var saved = (Intent) CakeReflection.getObjectField(key, "requestIntent");
+                            if (saved != null && (stack == null || stack.length >= 1 && stack.length <= 32)) {
+                                count = type == activityType && stack != null ? stack.length : 1;
+                                component = saved.getComponent();
+                            }
+                        }
+                    }
+                    if (count > 0) media = new Media(receiver, component, type == activityType, count);
+                }
+            }
         } catch (Throwable ignored) { /* missing evidence does not change the send */ }
         Dispatch previous = DISPATCHES.get();
         var previousAuthorization = AUTHORIZATION.get();
+        var previousMedia = MEDIA.get();
+        var previousContinuation = CONTINUATION.get();
+        var previousAutomatic = AUTOMATIC.get();
+        Entry entry = ENTRIES.get();
+        AUTOMATIC.set(next != null && next.original() != null && entry != null
+                && next.original() == entry.original && entry.epoch == next.epoch() && entry.automatic);
+        if (continuation == null) CONTINUATION.remove();
+        else CONTINUATION.set(continuation);
+        if (media == null) MEDIA.remove();
+        else MEDIA.set(media);
         if (authorization == null) AUTHORIZATION.remove();
         else AUTHORIZATION.set(authorization);
         if (next == null) DISPATCHES.remove();
@@ -257,6 +500,12 @@ public final class PendingIntentDispatchHook extends MethodHook {
             else DISPATCHES.set(previous);
             if (previousAuthorization == null) AUTHORIZATION.remove();
             else AUTHORIZATION.set(previousAuthorization);
+            if (previousMedia == null) MEDIA.remove();
+            else MEDIA.set(previousMedia);
+            if (previousContinuation == null) CONTINUATION.remove();
+            else CONTINUATION.set(previousContinuation);
+            if (previousAutomatic == null) AUTOMATIC.remove();
+            else AUTOMATIC.set(previousAutomatic);
         }
     }
 }

@@ -1,6 +1,14 @@
 package nep.timeline.cirno.hooks.android.audio;
 
+import android.app.PendingIntent;
+import android.content.ComponentName;
+import android.content.Intent;
+import android.content.pm.ActivityInfo;
+import android.content.pm.ComponentInfo;
 import android.os.Build;
+import android.os.Binder;
+import android.os.IBinder;
+import android.os.IInterface;
 import android.os.SystemClock;
 import android.view.KeyEvent;
 
@@ -9,6 +17,7 @@ import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
 
+import nep.timeline.cirno.BuildConfig;
 import nep.timeline.cirno.framework.HookTarget;
 import nep.timeline.cirno.framework.MethodHook;
 import nep.timeline.cirno.framework.XposedInstance;
@@ -25,6 +34,20 @@ public class SendMediaButtonHook extends MethodHook {
     private static final String SESSION_CB = RECORD + "$SessionCb";
     private static final String DISPATCH = "com.android.server.media.MediaSessionService$SessionManagerImpl";
     private static final String HOLDER = "com.android.server.media.MediaButtonReceiverHolder";
+    private static final String POLICY = "com.android.server.policy.PhoneWindowManager";
+    private static final ThreadLocal<MediaActivity> ACTIVITY = new ThreadLocal<>();
+    private static final ThreadLocal<MediaReceiver> RECEIVER = new ThreadLocal<>();
+    private static final ThreadLocal<MediaVoice> VOICE = new ThreadLocal<>();
+    private final HardwareMediaKeys hardwareKeys = new HardwareMediaKeys();
+    private final ThreadLocal<HardwareMediaKeys.Event> repeating = new ThreadLocal<>();
+    private final ThreadLocal<Transform> transforming = new ThreadLocal<>();
+    private final ThreadLocal<Boolean> trustedHandler = new ThreadLocal<>();
+    private Method eventId, mediaKey, observeKey, forwardKey, repeatKey, bluetoothEntry;
+    private Method handlerKey, transformKey, voiceStart;
+    private Method dispatchMethod, holderMethod;
+    private int expectedHandles;
+    private volatile boolean hardwareReady, bluetoothReady;
+    private int trustedPolicyFlag, rejectedPolicyFlags, activityType, broadcastType, serviceType;
     private static final List<String> LEGACY_SAMSUNG_CONTROLS = List.of(
             "sendMediaButton", "play", "playFromMediaId", "playFromSearch",
             "playFromUri", "next", "previous", "seekTo");
@@ -64,14 +87,79 @@ public class SendMediaButtonHook extends MethodHook {
         if (Build.VERSION.SDK_INT >= 31 && Build.VERSION.SDK_INT <= 36) {
             targets.add(HookTarget.resolve(DISPATCH + "#dispatchMediaKeyEventLocked",
                     loader -> resolveMethods(DISPATCH, loader, MediaHookSignatures::isDispatch),
-                    method -> XposedInstance.deoptimize(method) ? dispatchCallback() : null));
+                    method -> {
+                        if (!XposedInstance.deoptimize(method)) return null;
+                        dispatchMethod = (Method) method;
+                        expectedHandles++;
+                        return dispatchCallback();
+                    }));
             targets.add(HookTarget.resolve(HOLDER + "#send",
                     loader -> resolveMethods(HOLDER, loader, MediaHookSignatures::isHolderSend),
-                    method -> XposedInstance.deoptimize(method) ? holderCallback() : null));
+                    method -> {
+                        if (!XposedInstance.deoptimize(method)) return null;
+                        holderMethod = (Method) method;
+                        expectedHandles++;
+                        return holderCallback();
+                    }));
+            if (BuildConfig.DEBUG) try {
+                eventId = CakeReflection.findMethodExact(KeyEvent.class, "getId");
+                mediaKey = CakeReflection.findMethodExact(KeyEvent.class, "isMediaSessionKey", int.class);
+                if (eventId.getReturnType() != int.class || mediaKey.getReturnType() != boolean.class)
+                    throw new IllegalStateException("Media event identity contract");
+                var keyHandler = DISPATCH + "$KeyEventHandler";
+                handlerKey = requireMediaMethod(keyHandler, "handleMediaKeyEventLocked", String.class, int.class, int.class,
+                        boolean.class, KeyEvent.class, boolean.class);
+                transformKey = requireMediaMethod(keyHandler, "dispatchDownAndUpKeyEventsLocked", String.class, int.class, int.class,
+                        boolean.class, KeyEvent.class, boolean.class, String.class, int.class, boolean.class);
+                voiceStart = requireMediaMethod(DISPATCH, "startVoiceInput", boolean.class);
+                requireMediaMethod(keyHandler, "handleKeyEventLocked", String.class, int.class, int.class,
+                        boolean.class, KeyEvent.class, boolean.class, String.class, int.class, boolean.class);
+                requireMediaMethod(keyHandler, "handleLongPressLocked", KeyEvent.class, boolean.class, int.class);
+                Class<?> holder = CakeReflection.findClass(HOLDER, classLoader);
+                activityType = CakeReflection.getStaticIntField(holder, "COMPONENT_TYPE_ACTIVITY");
+                broadcastType = CakeReflection.getStaticIntField(holder, "COMPONENT_TYPE_BROADCAST");
+                serviceType = CakeReflection.getStaticIntField(holder, "COMPONENT_TYPE_SERVICE");
+                for (String field : new String[]{"mPendingIntent", "mComponentName", "mUserId", "mComponentType"})
+                    CakeReflection.findField(holder, field);
+                var bluetooth = CakeReflection.findMethodExact(DISPATCH, classLoader, "dispatchMediaKeyEvent",
+                        String.class, boolean.class, KeyEvent.class, boolean.class);
+                if (bluetooth.getReturnType() == void.class && XposedInstance.deoptimize(bluetooth))
+                    bluetoothEntry = bluetooth;
+                Class<?> policy = CakeReflection.findClass(POLICY, classLoader);
+                Class<?> constants = CakeReflection.findClass("android.view.WindowManagerPolicyConstants", classLoader);
+                var observe = CakeReflection.findMethodExact(policy, "interceptKeyBeforeQueueing", KeyEvent.class, int.class);
+                var forward = CakeReflection.findMethodExact(policy, "dispatchMediaKeyWithWakeLockToAudioService", KeyEvent.class);
+                var repeat = CakeReflection.findMethodExact(policy, "dispatchMediaKeyRepeatWithWakeLock", KeyEvent.class);
+                trustedPolicyFlag = CakeReflection.getStaticIntField(constants, "FLAG_TRUSTED");
+                for (String flag : new String[]{"FLAG_INJECTED", "FLAG_FILTERED", "FLAG_VIRTUAL", "FLAG_INJECTED_FROM_ACCESSIBILITY"})
+                    rejectedPolicyFlags |= CakeReflection.getStaticIntField(constants, flag);
+                if (Build.VERSION.SDK_INT == 36)
+                    rejectedPolicyFlags |= CakeReflection.getStaticIntField(constants, "FLAG_INJECTED_FROM_ACCESSIBILITY_TOOL");
+                if (observe.getReturnType() == int.class && forward.getReturnType() == void.class && repeat.getReturnType() == void.class
+                        && eventId.getReturnType() == int.class && mediaKey.getReturnType() == boolean.class
+                        && XposedInstance.deoptimize(observe) && XposedInstance.deoptimize(forward) && XposedInstance.deoptimize(repeat)) {
+                    var dispatch = CakeReflection.findMethodExact(policy, "dispatchMediaKeyWithWakeLock", KeyEvent.class);
+                    var handler = CakeReflection.findMethodExact(POLICY + "$PolicyHandler", classLoader,
+                            "handleMessage", android.os.Message.class);
+                    if (dispatch.getReturnType() == void.class && handler.getReturnType() == void.class
+                            && XposedInstance.deoptimize(dispatch) && XposedInstance.deoptimize(handler)) {
+                        observeKey = observe;
+                        forwardKey = forward;
+                        repeatKey = repeat;
+                    }
+                }
+            } catch (Throwable error) { Log.w("Hardware media key evidence unavailable", error); }
         } else {
             Log.w("媒体 dispatch/receiver 新入口 UNVERIFIED，保留既有控制恢复");
         }
         return targets.toArray(new HookTarget[0]);
+    }
+
+    private Method requireMediaMethod(String owner, String name, Object... args) {
+        var method = CakeReflection.findMethodExact(owner, classLoader, name, args);
+        if (method.getReturnType() != void.class || !XposedInstance.deoptimize(method))
+            throw new IllegalStateException("Media event handler contract: " + name);
+        return method;
     }
 
     private HookTarget controlTarget(String className, String ownerField, boolean controller) {
@@ -86,7 +174,10 @@ public class SendMediaButtonHook extends MethodHook {
                     // Preserve the pre-existing OEM method family, not a new signature claim.
                     : controller ? LEGACY_SAMSUNG_CONTROLS.contains(method.getName())
                             : MediaHookSignatures.isControl(method, false));
-        }, method -> controlCallback(ownerField));
+        }, method -> {
+            expectedHandles++;
+            return controlCallback(ownerField);
+        });
     }
 
     private static List<Method> resolveMethods(String name, ClassLoader loader,
@@ -132,7 +223,180 @@ public class SendMediaButtonHook extends MethodHook {
         };
     }
 
-    private static CakeHooker.ReplacementCallback dispatchCallback() {
+    @Override protected void onHooked() {
+        if (dispatchMethod == null || holderMethod == null || getInstalledHandleCount() != expectedHandles)
+            return;
+        if (observeKey != null && forwardKey != null && repeatKey != null) {
+            var input = registerHook(observeKey, observeKey, hardwareInput(false));
+            hardwareReady = input != null && registerHook(forwardKey, forwardKey, hardwareInput(true)) != null
+                    && registerHook(repeatKey, repeatKey, repeatInput()) != null && isActive();
+        }
+        if (bluetoothEntry != null && eventId != null && mediaKey != null)
+            bluetoothReady = registerHook(bluetoothEntry, bluetoothEntry, bluetoothInput()) != null && isActive();
+        if ((hardwareReady || bluetoothReady) && (handlerKey == null || transformKey == null || voiceStart == null
+                || registerHook(handlerKey, handlerKey, handlerInput()) == null
+                || registerHook(transformKey, transformKey, transformInput()) == null
+                || registerHook(voiceStart, voiceStart, voiceInput()) == null)) {
+            hardwareReady = false;
+            bluetoothReady = false;
+        }
+    }
+
+    @Override protected void onUnhooked() {
+        hardwareReady = false;
+        bluetoothReady = false;
+        hardwareKeys.clear();
+        BluetoothMediaSource.invalidate();
+    }
+
+    private CakeHooker.ReplacementCallback bluetoothInput() {
+        return chain -> {
+            if (bluetoothReady && isActive()) try {
+                var key = (KeyEvent) chain.getArgs().get(2);
+                var caller = BluetoothMediaSource.capture(Binder.getCallingUid(), Binder.getCallingPid());
+                if (caller != null && key != null && "com.android.bluetooth".equals(chain.getArgs().get(0))
+                        && (key.getFlags() & (KeyEvent.FLAG_FALLBACK | KeyEvent.FLAG_CANCELED)) == 0
+                        && Boolean.TRUE.equals(mediaKey.invoke(null, key.getKeyCode())))
+                    hardwareKeys.observeBluetooth(event(key), caller, BackgroundStartRuntime.currentEpoch(), SystemClock.uptimeMillis());
+            } catch (Throwable ignored) { /* no authenticated Bluetooth event */ }
+            return chain.proceed();
+        };
+    }
+
+    private boolean trustedEvent(KeyEvent key, int uid, int pid) throws ReflectiveOperationException {
+        var event = event(key);
+        long epoch = BackgroundStartRuntime.currentEpoch(), now = SystemClock.uptimeMillis();
+        if (hardwareReady && hardwareKeys.take(event, epoch, now, uid, pid, android.os.Process.myPid())) return true;
+        Object origin = hardwareKeys.bluetoothOrigin(event, epoch, now);
+        return bluetoothReady && origin instanceof BluetoothMediaSource.Caller caller
+                && BluetoothMediaSource.current(caller, uid, pid) && hardwareKeys.takeBluetooth(event, origin, epoch, now);
+    }
+
+    private boolean dispatchedEvent(KeyEvent key, int uid, int pid) throws ReflectiveOperationException {
+        var current = event(key);
+        long epoch = BackgroundStartRuntime.currentEpoch(), now = SystemClock.uptimeMillis();
+        var transform = transforming.get();
+        if (transform != null) return transform.take(current, uid, pid, epoch);
+        // Usually authenticated at KeyEventHandler, before voice/tap conversion can replace IDs.
+        Object origin = hardwareKeys.authenticatedOrigin(current, epoch, now);
+        boolean caller = origin == null ? hardwareReady && uid == android.os.Process.SYSTEM_UID && pid == android.os.Process.myPid()
+                : bluetoothReady && origin instanceof BluetoothMediaSource.Caller source && BluetoothMediaSource.current(source, uid, pid);
+        return caller && (hardwareKeys.takeDispatch(current, origin, epoch, now)
+                || trustedEvent(key, uid, pid) && hardwareKeys.takeDispatch(current, origin, epoch, now));
+    }
+
+    private CakeHooker.ReplacementCallback handlerInput() {
+        return chain -> {
+            boolean trusted = false;
+            if (hardwareReady || bluetoothReady) try {
+                trusted = trustedEvent((KeyEvent) chain.getArgs().get(4), (int) chain.getArgs().get(2), (int) chain.getArgs().get(1));
+            } catch (Throwable ignored) { /* preserve original media handling */ }
+            var previous = trustedHandler.get();
+            trustedHandler.set(trusted);
+            try { return chain.proceed(); }
+            finally {
+                if (previous == null) trustedHandler.remove();
+                else trustedHandler.set(previous);
+            }
+        };
+    }
+
+    private CakeHooker.ReplacementCallback transformInput() {
+        return chain -> {
+            Transform next = null;
+            if (hardwareReady || bluetoothReady) try {
+                var key = (KeyEvent) chain.getArgs().get(4);
+                var actual = event(key);
+                int uid = (int) chain.getArgs().get(2), pid = (int) chain.getArgs().get(1);
+                long epoch = BackgroundStartRuntime.currentEpoch(), now = SystemClock.uptimeMillis();
+                Object origin = hardwareKeys.authenticatedOrigin(actual, epoch, now);
+                boolean caller = origin == null ? hardwareReady && uid == android.os.Process.SYSTEM_UID && pid == android.os.Process.myPid()
+                        : bluetoothReady && origin instanceof BluetoothMediaSource.Caller source && BluetoothMediaSource.current(source, uid, pid);
+                if (caller && hardwareKeys.takeTransformation(actual, origin, epoch, now)) next = new Transform(actual, uid, pid, epoch);
+            } catch (Throwable ignored) { /* no tap transformation authority */ }
+            var previous = transforming.get();
+            if (next == null) transforming.remove();
+            else transforming.set(next);
+            try { return chain.proceed(); }
+            finally {
+                if (previous == null) transforming.remove();
+                else transforming.set(previous);
+            }
+        };
+    }
+
+    private CakeHooker.ReplacementCallback voiceInput() {
+        return chain -> {
+            var previous = VOICE.get();
+            if (Boolean.TRUE.equals(trustedHandler.get())) VOICE.set(new MediaVoice(BackgroundStartRuntime.currentEpoch()));
+            else VOICE.remove();
+            try { return chain.proceed(); }
+            finally {
+                if (previous == null) VOICE.remove();
+                else VOICE.set(previous);
+            }
+        };
+    }
+
+    static final class Transform {
+        final HardwareMediaKeys.Event up;
+        final int uid, pid;
+        final long epoch;
+        int next;
+        Transform(HardwareMediaKeys.Event up, int uid, int pid, long epoch) { this.up = up; this.uid = uid; this.pid = pid; this.epoch = epoch; }
+        boolean take(HardwareMediaKeys.Event event, int uid, int pid, long epoch) {
+            boolean matched = this.uid == uid && this.pid == pid && this.epoch == epoch && next < 2 && event.repeat() == 0
+                    && event.action() == (next == 0 ? KeyEvent.ACTION_DOWN : KeyEvent.ACTION_UP)
+                    && event.code() == up.code() && event.device() == up.device() && event.down() == up.down() && event.time() == up.time();
+            next = matched ? next + 1 : 2;
+            return matched;
+        }
+    }
+
+    private CakeHooker.ReplacementCallback hardwareInput(boolean forward) {
+        return chain -> {
+            if (!hardwareReady || !isActive()) return chain.proceed();
+            try {
+                var key = (KeyEvent) chain.getArgs().get(0);
+                if (forward) {
+                    var original = repeating.get();
+                    if (original != null) hardwareKeys.armRepeat(original, event(key), BackgroundStartRuntime.currentEpoch(), SystemClock.uptimeMillis());
+                    else hardwareKeys.arm(event(key), BackgroundStartRuntime.currentEpoch(), SystemClock.uptimeMillis());
+                }
+                else {
+                    int flags = (int) chain.getArgs().get(1);
+                    if ((flags & trustedPolicyFlag) != 0 && (flags & rejectedPolicyFlags) == 0
+                            && (key.getFlags() & (KeyEvent.FLAG_FALLBACK | KeyEvent.FLAG_CANCELED)) == 0
+                            && Boolean.TRUE.equals(mediaKey.invoke(null, key.getKeyCode())))
+                        hardwareKeys.observe(event(key), BackgroundStartRuntime.currentEpoch(), SystemClock.uptimeMillis());
+                }
+            } catch (Throwable ignored) { /* no hardware evidence for this event */ }
+            return chain.proceed();
+        };
+    }
+
+    private CakeHooker.ReplacementCallback repeatInput() {
+        return chain -> {
+            HardwareMediaKeys.Event next = null;
+            if (hardwareReady && isActive()) try { next = event((KeyEvent) chain.getArgs().get(0)); }
+            catch (Throwable ignored) { /* no saved physical DOWN */ }
+            var previous = repeating.get();
+            if (next == null) repeating.remove();
+            else repeating.set(next);
+            try { return chain.proceed(); }
+            finally {
+                if (previous == null) repeating.remove();
+                else repeating.set(previous);
+            }
+        };
+    }
+
+    private HardwareMediaKeys.Event event(KeyEvent event) throws ReflectiveOperationException {
+        return new HardwareMediaKeys.Event((int) eventId.invoke(event), event.getDeviceId(), event.getKeyCode(), event.getAction(),
+                event.getRepeatCount(), event.getDownTime(), event.getEventTime());
+    }
+
+    private CakeHooker.ReplacementCallback dispatchCallback() {
         return chain -> {
             MediaDispatchScope scope = null;
             try {
@@ -142,10 +406,12 @@ public class SendMediaButtonHook extends MethodHook {
                 scope = MediaDispatchScope.dispatch(new MediaDispatchScope.Input(
                         (int) args.get(2), (int) args.get(1), event.getDownTime(),
                         event.getEventTime(), event.getAction(), event.getKeyCode(),
-                        event.getRepeatCount(), event.getDeviceId(), BackgroundStartRuntime.currentEpoch()));
+                        event.getRepeatCount(), event.getDeviceId(), BackgroundStartRuntime.currentEpoch()),
+                         (hardwareReady || bluetoothReady) && dispatchedEvent(event, (int) args.get(2), (int) args.get(1)));
             } catch (Throwable error) {
                 MediaControlRecovery.warn("媒体 dispatch 证据不可读，未建立来源关联");
             }
+            if (scope == null) scope = MediaDispatchScope.dispatch(null, false);
             try {
                 return chain.proceed();
             } finally {
@@ -155,43 +421,174 @@ public class SendMediaButtonHook extends MethodHook {
         };
     }
 
-    private static CakeHooker.Callback holderCallback() {
-        return new CakeHooker.Callback() {
-            @Override
-            public void call(CakeHooker.BeforeHookCallback callback) {
+    private CakeHooker.ReplacementCallback holderCallback() {
+        return chain -> {
+            MediaActivity next = null;
+            MediaReceiver receiver = null;
+            try {
                 MediaDispatchScope scope = MediaDispatchScope.current();
-                // Observation only: neither holder metadata nor caller flags prove hardware input.
-                if (scope == null || scope.input() == null) {
-                    MediaControlRecovery.warn("媒体 receiver 未关联实际 dispatch，未覆盖");
-                    return;
+                var event = (KeyEvent) chain.getArgs().get(1);
+                Object holder = chain.getThisObject();
+                if (scope != null && scope.hardware() && scope.input().matches(event.getDownTime(), event.getEventTime(),
+                        event.getAction(), event.getKeyCode(), event.getRepeatCount(), event.getDeviceId(),
+                        BackgroundStartRuntime.currentEpoch(), SystemClock.uptimeMillis()) && scope.claimTarget(holder)) {
+                    var pending = (PendingIntent) CakeReflection.getObjectField(holder, "mPendingIntent");
+                    var component = (ComponentName) CakeReflection.getObjectField(holder, "mComponentName");
+                    int user = CakeReflection.getIntField(holder, "mUserId");
+                    int type = CakeReflection.getIntField(holder, "mComponentType");
+                    if (user >= 0 && pending != null) {
+                        IBinder target = ((IInterface) CakeReflection.callMethod(pending, "getTarget")).asBinder();
+                        if (target != null) receiver = new MediaReceiver(component, user, event, scope, target);
+                    } else if (user >= 0 && pending == null && component != null) {
+                        if (type == activityType) next = new MediaActivity(component, user, event, scope.input().epoch());
+                        else if (type == broadcastType || type == serviceType || type == 0)
+                            receiver = new MediaReceiver(component, user, event, scope, null);
+                    }
+                    if (next == null && receiver == null) MediaControlRecovery.warn("媒体 receiver 派发类型未覆盖");
                 }
-                KeyEvent event = (KeyEvent) callback.getArgs()[1];
-                if (event == null || !scope.input().matches(event.getDownTime(), event.getEventTime(),
-                        event.getAction(), event.getKeyCode(), event.getRepeatCount(),
-                        event.getDeviceId(), BackgroundStartRuntime.currentEpoch(), SystemClock.uptimeMillis())) {
-                    MediaControlRecovery.warn("媒体 receiver 事件不匹配或过期，未覆盖");
-                    return;
-                }
-                Object holder = callback.getThisObject();
-                Object pendingIntent = CakeReflection.getObjectField(holder, "mPendingIntent");
-                Object component = CakeReflection.getObjectField(holder, "mComponentName");
-                int userId = CakeReflection.getIntField(holder, "mUserId");
-                if (userId < 0) {
-                    MediaControlRecovery.warn("媒体 receiver user 未解析，未覆盖");
-                    return;
-                }
-                MediaControlRecovery.warn(pendingIntent != null
-                        ? "媒体 receiver PI 已观察：最终目标核验及授权待阶段 6A"
-                        : component != null
-                                ? "媒体显式 receiver 已观察：投递贯通待阶段 6A"
-                                : "媒体 receiver 无精确组件，未覆盖");
-            }
-
-            @Override
-            public void call(CakeHooker.AfterHookCallback callback) {
-                if (callback.throwable != null || Boolean.FALSE.equals(callback.result))
-                    MediaControlRecovery.warn("媒体 receiver 原派发失败，未补发按键或回执");
+            } catch (Throwable ignored) { /* keep original dispatch */ }
+            var previous = ACTIVITY.get();
+            var priorReceiver = RECEIVER.get();
+            setMediaActivity(next);
+            setMediaReceiver(receiver);
+            try { return chain.proceed(); }
+            finally {
+                setMediaActivity(previous);
+                setMediaReceiver(priorReceiver);
             }
         };
+    }
+
+    private static void setMediaActivity(MediaActivity current) {
+        if (current == null) ACTIVITY.remove();
+        else ACTIVITY.set(current);
+    }
+
+    private static void setMediaReceiver(MediaReceiver current) {
+        if (current == null) RECEIVER.remove();
+        else RECEIVER.set(current);
+    }
+
+    /** Correlation at the actual AMS send, not a grant to the holder or PI creator package. */
+    public static MediaReceiver takeReceiver(Object sender, Intent intent, int uid, int pid, int user) {
+        var current = RECEIVER.get();
+        if (current == null || current.used || current.sender != sender || !current.inScope()
+                || uid != android.os.Process.SYSTEM_UID || pid != android.os.Process.myPid()
+                || intent == null || !Intent.ACTION_MEDIA_BUTTON.equals(intent.getAction())
+                || intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT) != current.event
+                || (sender == null && (user != current.user || !current.component.equals(intent.getComponent())))) return null;
+        current.used = true;
+        return current;
+    }
+
+    public static final class MediaReceiver {
+        private final ComponentName component;
+        private final int user;
+        private final KeyEvent event;
+        private final MediaDispatchScope scope;
+        private final IBinder sender;
+        private final long receivedAt = SystemClock.elapsedRealtime();
+        private boolean used;
+
+        private MediaReceiver(ComponentName component, int user, KeyEvent event, MediaDispatchScope scope, IBinder sender) {
+            this.component = component;
+            this.user = user;
+            this.event = event;
+            this.scope = scope;
+            this.sender = sender;
+        }
+
+        private boolean inScope() {
+            return RECEIVER.get() == this && MediaDispatchScope.current() == scope && isCurrent();
+        }
+
+        public boolean isCurrent() { return scope.input().epoch() == BackgroundStartRuntime.currentEpoch(); }
+
+        public boolean canRecover() { return isCurrent() && SystemClock.elapsedRealtime() - receivedAt < 3_000L; }
+
+        public long recoveryDeadline() { return receivedAt + 3_000L; }
+
+        public boolean matchesDispatch(Intent intent, int user) {
+            return used && inScope() && canRecover() && user == this.user && intent != null
+                     && Intent.ACTION_MEDIA_BUTTON.equals(intent.getAction())
+                    && (component == null || intent.getComponent() == null || component.equals(intent.getComponent()));
+        }
+
+        public boolean matchesReceiver(android.content.pm.ComponentInfo info, int user) {
+            return isCurrent() && this.user == user && info != null
+                    && (component == null || component.equals(new ComponentName(info.packageName, info.name)));
+        }
+
+        public boolean allowsRegisteredReceiver() { return component == null && isCurrent(); }
+
+        public boolean matchesUser(int user) { return this.user == user && inScope() && canRecover(); }
+
+        public boolean matchesComponent(ComponentName expected, ComponentInfo info, Intent intent, int user) {
+            return used && inScope() && canRecover() && this.user == user && expected != null && info != null && intent != null
+                    && expected.equals(intent.getComponent()) && intent.getSelector() == null
+                    && expected.getPackageName().equals(info.packageName) && expected.getClassName().equals(info.name)
+                    && (component == null || component.equals(expected));
+        }
+    }
+
+    public static MediaActivity takeActivity(ActivityInfo info, Intent intent, int uid, int pid) {
+        var current = ACTIVITY.get();
+        if (current == null || current.used || uid != android.os.Process.SYSTEM_UID
+                || pid != android.os.Process.myPid() || !current.matches(info, intent)) return null;
+        current.used = true;
+        return current;
+    }
+
+    public static MediaVoice takeVoice(ActivityInfo info, Intent intent, int uid, int pid) {
+        var voice = VOICE.get();
+        if (voice == null || voice.used || uid != android.os.Process.SYSTEM_UID || pid != android.os.Process.myPid()
+                || !voice.matches(info, intent)) return null;
+        voice.component = new ComponentName(info.packageName, info.name);
+        voice.uid = info.applicationInfo.uid;
+        voice.version = CakeReflection.getLongField(info.applicationInfo, "longVersionCode");
+        voice.intent = nep.timeline.cirno.binder.NotificationIntents.routingCopy(intent);
+        voice.used = true;
+        return voice;
+    }
+
+    public static final class MediaVoice {
+        final long epoch;
+        ComponentName component;
+        Intent intent;
+        int uid;
+        long version;
+        boolean used;
+        MediaVoice(long epoch) { this.epoch = epoch; }
+        public boolean matches(ActivityInfo info, Intent intent) {
+            return epoch == BackgroundStartRuntime.currentEpoch() && info != null && info.applicationInfo != null && intent != null
+                    && ("android.speech.action.WEB_SEARCH".equals(intent.getAction())
+                            || "android.speech.action.VOICE_SEARCH_HANDS_FREE".equals(intent.getAction()))
+                    && (!used || uid == info.applicationInfo.uid && component.equals(new ComponentName(info.packageName, info.name))
+                            && version == CakeReflection.getLongField(info.applicationInfo, "longVersionCode")
+                            && nep.timeline.cirno.binder.NotificationIntents.sameResolvedFilter(this.intent, intent));
+        }
+    }
+
+    public static final class MediaActivity {
+        private final ComponentName component;
+        private final int user;
+        private final KeyEvent event;
+        private final long epoch;
+        private boolean used;
+
+        private MediaActivity(ComponentName component, int user, KeyEvent event, long epoch) {
+            this.component = component;
+            this.user = user;
+            this.event = event;
+            this.epoch = epoch;
+        }
+
+        public boolean matches(ActivityInfo info, Intent intent) {
+            return epoch == BackgroundStartRuntime.currentEpoch() && info != null && info.applicationInfo != null
+                    && user == android.os.UserHandle.getUserHandleForUid(info.applicationInfo.uid).hashCode()
+                    && intent != null && Intent.ACTION_MEDIA_BUTTON.equals(intent.getAction())
+                    && component.equals(intent.getComponent()) && component.equals(new ComponentName(info.packageName, info.name))
+                    && intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT) == event;
+        }
     }
 }

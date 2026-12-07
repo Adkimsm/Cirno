@@ -101,6 +101,24 @@ public class ComponentGateHookTest {
         }
     }
 
+    @Test public void profileForwardingUsesOnlyFixedFrameworkAliases() {
+        assertTrue(ActivityStartGateHook.isProfileForwarder("com.android.internal.app.ForwardIntentToParent"));
+        assertTrue(ActivityStartGateHook.isProfileForwarder("com.android.internal.app.ForwardIntentToManagedProfile"));
+        assertFalse(ActivityStartGateHook.isProfileForwarder("com.android.internal.app.IntentForwarderActivity"));
+        assertFalse(ActivityStartGateHook.isProfileForwarder("fake.ForwardIntentToManagedProfile"));
+        assertFalse(ActivityStartGateHook.isProfileForwarder("com.android.internal.app.ChooserActivity"));
+        assertFalse(ActivityStartGateHook.isProfileForwarder(null));
+    }
+
+    @Test public void resolverAsUserTransportPreservesSourceAndOptionsArgumentPositions() {
+        var user = ShareActivityDispatchHook.userSenderArgs();
+        assertEquals(12, user.length);
+        assertSame(Intent.class, user[3]);
+        assertSame(String.class, user[4]);
+        assertSame(android.os.Bundle.class, user[10]);
+        assertSame(int.class, user[11]);
+    }
+
     private static final class AssertNever {
         static Object refused() { fail("not a module refusal"); return null; }
     }

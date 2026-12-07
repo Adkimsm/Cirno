@@ -128,6 +128,8 @@ public class BroadcastSkipHook extends MethodHook {
                         return;
                     }
 
+                    if (InteractionBroadcastHook.allowsRegisteredDelivery(record, filter, app, -1, false)) return;
+
                     ProcessRecord processRecord = ProcessService.getProcessRecord(app);
                     if (processRecord == null) {
                         return;

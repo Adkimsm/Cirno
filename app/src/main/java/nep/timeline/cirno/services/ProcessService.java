@@ -4,6 +4,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 import nep.timeline.cirno.entity.AppRecord;
+import nep.timeline.cirno.hooks.android.broadcast.InteractionBroadcastHook;
 import nep.timeline.cirno.log.Log;
 import nep.timeline.cirno.reflect.CakeReflection;
 import nep.timeline.cirno.threads.FreezerHandler;
@@ -46,6 +47,8 @@ public class ProcessService {
         // 被替换的旧记录若仍处于冻结状态且是不同 pid，解冻旧进程避免其永久卡死
         if (oldRecord != null) RecordingEvidence.onProcessRemoved(oldRecord);
         if (oldRecord != null) ServiceExecutionEvidence.onProcessRemoved(oldRecord);
+        if (oldRecord != null && oldRecord.getSystemRecord() != record)
+            InteractionBroadcastHook.onProcessRemoved(oldRecord.getSystemRecord());
         if (oldRecord != null && oldRecord.isFrozen()) {
             int oldPid = oldRecord.getPid();
             if (oldPid > 0 && oldPid != processRecord.getPid())
@@ -183,6 +186,7 @@ public class ProcessService {
                 RecordingEvidence.onProcessRemoved(processRecord);
                 ServiceExecutionEvidence.onProcessRemoved(processRecord);
                 if (appRecord.getProcessRecords().isEmpty()) {
+                    BackgroundStartProtection.onLastProcessRemoved(appRecord, appRecord.getAppState());
                     appRecord.reset();
                     AudioPlaybackEvidence.forget(appRecord);
                 } else {
@@ -190,6 +194,7 @@ public class ProcessService {
                 }
             }
         }
+        InteractionBroadcastHook.onProcessRemoved(processRecord.getSystemRecord());
         if (thawOnRemove && shouldThaw)
             FrozenRW.thaw(thawUid, thawPid);
         else if (!thawOnRemove && thawPid > 0)

@@ -89,10 +89,15 @@ public class CirnoBinderProvider extends ContentProvider {
             if (host == null || getContext() == null) throw new SecurityException("unrecognized interaction host");
             long identity = Binder.clearCallingIdentity();
             try {
-                ApplicationInfo app = host.installedIdentity(getContext());
-                if (app == null || app.uid != uid) throw new SecurityException("unrecognized interaction UID");
-            } catch (PackageManager.NameNotFoundException ex) {
-                throw new SecurityException("interaction host not installed", ex);
+                boolean installed = false;
+                for (var candidate : InteractionHost.values()) {
+                    if (!candidate.packageName.equals(host.packageName)) continue;
+                    try {
+                        ApplicationInfo app = candidate.installedIdentity(getContext());
+                        if (app != null && app.uid == uid) { installed = true; break; }
+                    } catch (PackageManager.NameNotFoundException ignored) { /* another fixed host may be installed */ }
+                }
+                if (!installed) throw new SecurityException("unrecognized interaction UID");
             } finally {
                 Binder.restoreCallingIdentity(identity);
             }

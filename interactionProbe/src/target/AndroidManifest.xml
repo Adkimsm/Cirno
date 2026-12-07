@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application android:label="Cirno target probe">
+        <activity android:name="nep.timeline.cirno.probe.TargetActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="nep.timeline.cirno.probe.OPEN" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+        <activity android:name="nep.timeline.cirno.probe.SecondActivity" android:exported="true" />
+        <service android:name="nep.timeline.cirno.probe.TargetService" android:exported="true" />
+        <receiver android:name="nep.timeline.cirno.probe.TargetReceiver" android:exported="true">
+            <intent-filter><action android:name="nep.timeline.cirno.probe.RECEIVE" /></intent-filter>
+        </receiver>
+        <receiver android:name="nep.timeline.cirno.probe.SecondReceiver" android:exported="true">
+            <intent-filter><action android:name="nep.timeline.cirno.probe.RECEIVE" /></intent-filter>
+        </receiver>
+    </application>
+</manifest>

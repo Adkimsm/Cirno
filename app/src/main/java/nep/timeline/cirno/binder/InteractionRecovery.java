@@ -3,12 +3,16 @@ package nep.timeline.cirno.binder;
 import android.os.SystemClock;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 
 import nep.timeline.cirno.services.AppService;
+import nep.timeline.cirno.entity.AppRecord;
+import nep.timeline.cirno.entity.AppState;
 import nep.timeline.cirno.services.BackgroundStartProtection;
 import nep.timeline.cirno.services.FreezerService;
 import nep.timeline.cirno.services.ProcessService;
@@ -21,53 +25,110 @@ final class InteractionRecovery {
         private Result(int status) { this(status, null, null); }
     }
     private record Process(ProcessRecord record, int pid) {}
+    private record Owner(String packageName, int userId) {}
+    private record Recovery(InteractionOperations.Target target, AppRecord record, AppState state,
+                            BackgroundStartProtection.Lease lease, List<Process> processes) {
+        boolean current() {
+            return BackgroundStartProtection.isCurrent(lease) && (record == null
+                    || (AppService.peek(target.packageName(), target.userId()) == record && record.getAppState() == state));
+        }
+
+        boolean operationCurrent() {
+            return BackgroundStartProtection.isOperationCurrent(lease) && (record == null
+                    || (AppService.peek(target.packageName(), target.userId()) == record && record.getAppState() == state));
+        }
+
+        void cancel() {
+            try { nep.timeline.cirno.services.ComponentStartRecovery.cancel(lease); }
+            catch (Throwable ignored) { /* normal freeze scheduling remains available */ }
+        }
+    }
+
+    static final class Cancellation implements Runnable {
+        private final List<Recovery> recoveries;
+
+        Cancellation(List<Recovery> recoveries) { this.recoveries = recoveries; }
+
+        @Override public void run() { recoveries.forEach(Recovery::cancel); }
+
+        void owner(String pkg, int user) {
+            for (var recovery : recoveries)
+                if (recovery.target().userId() == user && recovery.target().packageName().equals(pkg)) recovery.cancel();
+        }
+    }
 
     private InteractionRecovery() {}
 
-    static Result prepare(InteractionOperations.Target target, long epoch, long deadline) {
+    static Result prepare(List<InteractionOperations.Target> targets, long epoch, long deadline) {
+        return prepare(targets, epoch, deadline, BackgroundStartProtection.Kind.ACTIVITY);
+    }
+
+    static Result prepare(List<InteractionOperations.Target> targets, long epoch, long deadline,
+            BackgroundStartProtection.Kind kind) {
         long remaining = deadline - SystemClock.elapsedRealtime();
         if (remaining <= 0) return new Result(InteractionProtocol.TIMEOUT);
-        var record = AppService.peek(target.packageName(), target.userId());
-        if (record != null && record.getUid() != target.uid()) return new Result(InteractionProtocol.INVALID);
-        var state = record == null ? null : record.getAppState();
-        var lease = BackgroundStartProtection.acquireForUid(target.packageName(), target.userId(), target.uid(), record, state,
-                epoch, BackgroundStartProtection.Kind.ACTIVITY);
-        if (lease == null) return new Result(InteractionProtocol.CAPACITY);
-        Runnable cancel = () -> BackgroundStartProtection.cancel(lease);
-        BooleanSupplier current = () -> BackgroundStartProtection.isCurrent(lease)
-                && (record == null || (AppService.peek(target.packageName(), target.userId()) == record
-                && record.getAppState() == state));
-        if (record == null) return new Result(InteractionProtocol.READY, cancel, current);
-
+        if (targets.isEmpty() || targets.size() > InteractionOperations.MAX_STEPS) return new Result(InteractionProtocol.INVALID);
+        var owners = new LinkedHashMap<Owner, InteractionOperations.Target>();
+        for (var target : targets) {
+            var previous = owners.putIfAbsent(new Owner(target.packageName(), target.userId()), target);
+            if (previous != null && (previous.uid() != target.uid() || previous.version() != target.version()))
+                return new Result(InteractionProtocol.INVALID);
+        }
+        var recoveries = new ArrayList<Recovery>();
+        Runnable cancel = new Cancellation(recoveries);
+        BooleanSupplier current = () -> recoveries.stream().allMatch(Recovery::current);
         var done = new CountDownLatch(1);
         var recovered = new AtomicBoolean();
-        var processes = new ArrayList<Process>();
         try {
-            for (ProcessRecord process : record.getProcessRecords()) {
-                int pid = process.getPid();
-                if (pid > 0) processes.add(new Process(process, pid));
+            // Acquire once per owner: repeated Activities in a stack must not replace their own lease.
+            for (var target : owners.values()) {
+                var record = AppService.peek(target.packageName(), target.userId());
+                if (record != null && record.getUid() != target.uid()) {
+                    cancel.run();
+                    return new Result(InteractionProtocol.INVALID);
+                }
+                var state = record == null ? null : record.getAppState();
+                var lease = BackgroundStartProtection.acquireForUid(target.packageName(), target.userId(), target.uid(), record, state,
+                        epoch, kind);
+                if (lease == null) {
+                    cancel.run();
+                    return new Result(InteractionProtocol.CAPACITY);
+                }
+                var processes = new ArrayList<Process>();
+                recoveries.add(new Recovery(target, record, state, lease, processes));
+                if (record != null) for (ProcessRecord process : record.getProcessRecords()) {
+                    int pid = process.getPid();
+                    if (pid > 0) processes.add(new Process(process, pid));
+                }
             }
+            // One worker task and one total deadline for the complete ordered operation.
             boolean posted = FreezerHandler.handler.post(() -> {
                 try {
-                    synchronized (record) {
-                        if (SystemClock.elapsedRealtime() >= deadline || !current.getAsBoolean()) return;
-                        for (ProcessRecord actual : record.getProcessRecords()) {
-                            int pid = actual.getPid();
-                            if (pid > 0 && (ProcessService.getProcessRecord(actual.getProcessName(),
-                                    actual.getRunningUid()) != actual || processes.stream().noneMatch(
-                                    process -> process.record() == actual && process.pid() == pid))) return;
-                        }
-                        if (record.isFrozen()) {
-                            try { FreezerService.thaw(record); }
-                            finally {
-                                FreezerHandler.sendTemporaryFreezeMessage(record,
-                                        lease.expiresAt() - SystemClock.elapsedRealtime());
+                    for (var recovery : recoveries) {
+                        var record = recovery.record();
+                        if (record == null) continue;
+                        synchronized (record) {
+                            if (SystemClock.elapsedRealtime() >= deadline || !current.getAsBoolean()) return;
+                            for (ProcessRecord actual : record.getProcessRecords()) {
+                                int pid = actual.getPid();
+                                if (pid > 0 && (ProcessService.getProcessRecord(actual.getProcessName(),
+                                        actual.getRunningUid()) != actual || recovery.processes().stream().noneMatch(
+                                        process -> process.record() == actual && process.pid() == pid))) return;
                             }
+                            if (record.getProcessRecords().stream().anyMatch(process -> !process.isDeathProcess() && process.isFrozen())) {
+                                record.setFrozen(true);
+                                try { FreezerService.thaw(record); }
+                                finally {
+                                    FreezerHandler.sendTemporaryFreezeMessage(record,
+                                            recovery.lease().expiresAt() - SystemClock.elapsedRealtime());
+                                }
+                            }
+                            if (record.getProcessRecords().stream().anyMatch(
+                                    process -> !process.isDeathProcess() && process.isFrozen())) return;
                         }
-                        recovered.set(record.getProcessRecords().stream().noneMatch(
-                                process -> !process.isDeathProcess() && process.isFrozen()));
                     }
-                } catch (RuntimeException | LinkageError ignored) {
+                    recovered.set(current.getAsBoolean());
+                } catch (Throwable ignored) {
                     // Recovery failure must neither authorize the dispatch nor kill the freezer worker.
                 } finally { done.countDown(); }
             });
@@ -77,13 +138,14 @@ final class InteractionRecovery {
             }
             remaining = deadline - SystemClock.elapsedRealtime();
             if (remaining > 0 && done.await(remaining, TimeUnit.MILLISECONDS) && SystemClock.elapsedRealtime() < deadline) {
-                if (recovered.get() && current.getAsBoolean()) return new Result(InteractionProtocol.READY, cancel, current);
+                if (recovered.get() && current.getAsBoolean()) return new Result(InteractionProtocol.READY, cancel,
+                        () -> recoveries.stream().allMatch(Recovery::operationCurrent));
                 cancel.run();
                 return new Result(InteractionProtocol.NOT_READY);
             }
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
-        } catch (RuntimeException | LinkageError rejected) {
+        } catch (Throwable rejected) {
             cancel.run();
             return new Result(InteractionProtocol.INVALID);
         }

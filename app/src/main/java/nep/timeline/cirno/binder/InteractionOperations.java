@@ -81,6 +81,7 @@ final class InteractionOperations {
 
     private void prune(long now) {
         entries.values().removeIf(item -> now >= item.expiresAt() && cancel(item));
+        claimed.keySet().removeIf(item -> now >= item.expiresAt() && cancel(item));
     }
 
     private synchronized void finish(Prepared item, boolean success) {
@@ -96,7 +97,10 @@ final class InteractionOperations {
         private final InteractionOperations operations;
         private final Prepared prepared;
         private int next;
+        private int delivered;
         private boolean failed;
+        private boolean broadcast;
+        private final java.util.BitSet broadcastSteps = new java.util.BitSet(MAX_STEPS);
 
         private Claim(InteractionOperations operations, Prepared prepared) {
             this.operations = operations;
@@ -105,9 +109,17 @@ final class InteractionOperations {
 
         Prepared prepared() { return prepared; }
 
+        int nextIndex() {
+            synchronized (operations) { return next; }
+        }
+
+        void reject() {
+            synchronized (operations) { failed = true; }
+        }
+
         boolean take(Target actual, long now) {
             synchronized (operations) {
-                if (!isCurrentLocked(now) || next >= prepared.targets().size()) return false;
+                if (broadcast || !isCurrentLocked(now) || next != delivered || next >= prepared.targets().size()) return false;
                 if (!prepared.targets().get(next).equals(actual)) {
                     failed = true;
                     return false;
@@ -119,7 +131,50 @@ final class InteractionOperations {
 
         boolean matchesTaken(Target actual, long now) {
             synchronized (operations) {
-                return isCurrentLocked(now) && next > 0 && prepared.targets().get(next - 1).equals(actual);
+                return isCurrentLocked(now) && next == delivered + 1 && prepared.targets().get(next - 1).equals(actual);
+            }
+        }
+
+        boolean canTake(long now) {
+            synchronized (operations) {
+                return isCurrentLocked(now) && next == delivered && next < prepared.targets().size();
+            }
+        }
+
+        boolean delivered(Target actual, long now) {
+            synchronized (operations) {
+                if (!matchesTaken(actual, now)) {
+                    failed = true;
+                    return false;
+                }
+                delivered++;
+                return true;
+            }
+        }
+
+        /** Broadcast resolution can split and reorder receivers, but cannot add or replay one. */
+        boolean enqueueBroadcast(int index, Target actual, long now) {
+            synchronized (operations) {
+                if (next != 0 || delivered != 0 || !isCurrentLocked(now) || index < 0 || index >= prepared.targets().size()
+                        || !prepared.targets().get(index).equals(actual) || broadcastSteps.get(index)) return false;
+                broadcast = true;
+                broadcastSteps.set(index);
+                return true;
+            }
+        }
+
+        boolean canEnqueueBroadcast(int index, long now) {
+            synchronized (operations) {
+                return next == 0 && delivered == 0 && isCurrentLocked(now) && index >= 0
+                        && index < prepared.targets().size() && !broadcastSteps.get(index);
+            }
+        }
+
+        void finishBroadcast(boolean success) {
+            synchronized (operations) {
+                // Platform permission/visibility filtering can legitimately remove candidates.
+                // Only actually queued receivers retain a queue observation, never a new grant.
+                operations.finish(prepared, success && !failed && broadcast && !broadcastSteps.isEmpty());
             }
         }
 
@@ -130,7 +185,7 @@ final class InteractionOperations {
 
         void finish(boolean success) {
             synchronized (operations) {
-                operations.finish(prepared, success && !failed && next == prepared.targets().size());
+                operations.finish(prepared, success && !failed && !broadcast && delivered == prepared.targets().size());
             }
         }
     }

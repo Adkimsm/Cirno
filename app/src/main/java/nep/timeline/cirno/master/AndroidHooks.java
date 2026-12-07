@@ -9,6 +9,10 @@ import nep.timeline.cirno.hooks.android.activity.ActivityManagerServiceHook;
 import nep.timeline.cirno.hooks.android.activity.ActivityManagerSystemReadyHook;
 import nep.timeline.cirno.hooks.android.activity.ActivityStatsHook;
 import nep.timeline.cirno.hooks.android.activity.ServiceExecutionHook;
+import nep.timeline.cirno.hooks.android.activity.LauncherShortcutHook;
+import nep.timeline.cirno.hooks.android.activity.NecessaryServiceBindingHook;
+import nep.timeline.cirno.hooks.android.activity.ShareActivityDispatchHook;
+import nep.timeline.cirno.hooks.android.activity.QuietProfileContinuationHook;
 import nep.timeline.cirno.hooks.android.alarms.AlarmManagerService;
 import nep.timeline.cirno.hooks.android.anr.ANRErrorStateHook;
 import nep.timeline.cirno.hooks.android.anr.ANRHelperHooks;
@@ -46,9 +50,9 @@ import nep.timeline.cirno.hooks.android.broadcast.AutostartBlockHook;
 import nep.timeline.cirno.hooks.android.broadcast.BroadcastDeliveryHook;
 import nep.timeline.cirno.hooks.android.broadcast.BroadcastIntentHook;
 import nep.timeline.cirno.hooks.android.broadcast.BroadcastSkipHook;
+import nep.timeline.cirno.hooks.android.broadcast.InteractionBroadcastHook;
 import nep.timeline.cirno.hooks.android.network.NetworkManagerHook;
 import nep.timeline.cirno.hooks.android.input.InputMethodManagerService;
-import nep.timeline.cirno.hooks.android.intent.PendingIntentHook;
 import nep.timeline.cirno.hooks.android.location.ListenerRegisterHook;
 import nep.timeline.cirno.hooks.android.location.ListenerUnregisterHook;
 import nep.timeline.cirno.hooks.android.location.ProviderRegistrationHook;
@@ -83,14 +87,41 @@ import nep.timeline.cirno.hooks.android.intent.PendingIntentDispatchHook;
 public class AndroidHooks {
     private static ConfigFileObserver sFileObserver;
     private static ServiceExecutionHook sServiceExecutionHook;
+    private static SendMediaButtonHook sSendMediaButtonHook;
     private static volatile PendingIntentDispatchHook sPendingIntentDispatchHook;
     private static volatile ActivityStartGateHook sActivityStartGateHook;
-    private static ServiceStartGateHook sServiceStartGateHook;
+    private static volatile ServiceStartGateHook sServiceStartGateHook;
+    private static LauncherShortcutHook sLauncherShortcutHook;
+    private static NecessaryServiceBindingHook sNecessaryServiceBindingHook;
+    private static volatile ShareActivityDispatchHook sShareActivityDispatchHook;
+    private static volatile InteractionBroadcastHook sInteractionBroadcastHook;
+    private static QuietProfileContinuationHook sQuietProfileContinuationHook;
 
     public static boolean canTrackNotificationActivity() {
         var dispatch = sPendingIntentDispatchHook;
         var activity = sActivityStartGateHook;
         return dispatch != null && dispatch.isOperational() && activity != null && activity.isOperational();
+    }
+
+    public static boolean canTrackNotificationService() {
+        var service = sServiceStartGateHook;
+        return canTrackNotificationActivity() && service != null && service.isOperational();
+    }
+
+    public static boolean canTrackNotificationBroadcast() {
+        var broadcast = sInteractionBroadcastHook;
+        return canTrackNotificationActivity() && broadcast != null && broadcast.isOperational();
+    }
+
+    public static boolean canTrackShareSelection() {
+        var dispatch = sShareActivityDispatchHook;
+        var activity = sActivityStartGateHook;
+        return dispatch != null && dispatch.isOperational() && activity != null && activity.isOperational();
+    }
+
+    public static void invalidateInteractionOrigins() {
+        var activity = sActivityStartGateHook;
+        if (activity != null) activity.invalidateOrigins();
     }
 
     public static void start(ClassLoader classLoader) {
@@ -120,7 +151,8 @@ public class AndroidHooks {
         // Audio
         new AudioStateHook(classLoader).install();
         new PlayerBanHook(classLoader).install();
-        new SendMediaButtonHook(classLoader).install();
+        sSendMediaButtonHook = new SendMediaButtonHook(classLoader);
+        sSendMediaButtonHook.install();
         // Location
         new ListenerRegisterHook(classLoader).install();
         new ListenerUnregisterHook(classLoader).install();
@@ -192,8 +224,11 @@ public class AndroidHooks {
         // Vpn
         new VpnStateHook(classLoader).install();
         // Intent
-        new PendingIntentHook(classLoader).install();
-        if (BuildConfig.DEBUG && Build.VERSION.SDK_INT >= 31 && Build.VERSION.SDK_INT <= 36) {
+        boolean testComponentStarts = BuildConfig.DEBUG && Build.VERSION.SDK_INT >= 31 && Build.VERSION.SDK_INT <= 36;
+        // PendingIntent creation is not evidence that its creator is the dispatch target.
+        // The exact-target adapters remain internal until the phase 6B activation decision.
+        if (testComponentStarts) {
+            nep.timeline.cirno.services.ComponentStartRecovery.start();
             sPendingIntentDispatchHook = new PendingIntentDispatchHook(classLoader);
             sPendingIntentDispatchHook.install();
             if (sPendingIntentDispatchHook.isOperational()) {
@@ -203,6 +238,20 @@ public class AndroidHooks {
                 sActivityStartGateHook.install();
                 sServiceStartGateHook = new ServiceStartGateHook(classLoader);
                 sServiceStartGateHook.install();
+                if (sServiceStartGateHook.isOperational()) {
+                    sNecessaryServiceBindingHook = new NecessaryServiceBindingHook(classLoader);
+                    sNecessaryServiceBindingHook.install();
+                }
+                sInteractionBroadcastHook = new InteractionBroadcastHook(classLoader);
+                sInteractionBroadcastHook.install();
+                if (sActivityStartGateHook.isOperational()) {
+                    sQuietProfileContinuationHook = new QuietProfileContinuationHook(classLoader);
+                    sQuietProfileContinuationHook.install();
+                    sShareActivityDispatchHook = new ShareActivityDispatchHook(classLoader);
+                    sShareActivityDispatchHook.install();
+                    sLauncherShortcutHook = new LauncherShortcutHook(classLoader);
+                    sLauncherShortcutHook.install();
+                }
             }
         }
         // Notification
@@ -231,7 +280,28 @@ public class AndroidHooks {
     public static void stopForHotReload() {
         long backgroundStartEpoch = BackgroundStartRuntime.beginStopping();
         HookInteractionService.stopForHotReload();
+        if (sQuietProfileContinuationHook != null) {
+            sQuietProfileContinuationHook.unhook();
+            sQuietProfileContinuationHook = null;
+        }
+        if (sShareActivityDispatchHook != null) {
+            sShareActivityDispatchHook.unhook();
+            sShareActivityDispatchHook = null;
+        }
+        if (sNecessaryServiceBindingHook != null) {
+            sNecessaryServiceBindingHook.unhook();
+            sNecessaryServiceBindingHook = null;
+        }
+        if (sInteractionBroadcastHook != null) {
+            sInteractionBroadcastHook.unhook();
+            sInteractionBroadcastHook = null;
+        }
+        if (sLauncherShortcutHook != null) {
+            sLauncherShortcutHook.unhook();
+            sLauncherShortcutHook = null;
+        }
         if (sActivityStartGateHook != null) {
+            sActivityStartGateHook.invalidateOrigins();
             sActivityStartGateHook.unhook();
             sActivityStartGateHook = null;
         }
@@ -243,7 +313,12 @@ public class AndroidHooks {
             sPendingIntentDispatchHook.unhook();
             sPendingIntentDispatchHook = null;
         }
+        if (sSendMediaButtonHook != null) {
+            sSendMediaButtonHook.unhook();
+            sSendMediaButtonHook = null;
+        }
         MediaControlRecovery.stopForHotReload();
+        nep.timeline.cirno.services.ComponentStartRecovery.stop();
         LocationEvidence.stopForHotReload();
         nep.timeline.cirno.services.RecordingEvidence.stopForHotReload();
         if (sServiceExecutionHook != null) {

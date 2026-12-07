@@ -64,6 +64,9 @@ public class BroadcastDeliveryHook extends MethodHook {
                 if (app == null)
                     return;
 
+                if (InteractionBroadcastHook.allowsRegisteredDelivery(record, filter, app, (int) callback.getArgs()[3], true))
+                    return;
+
                 ProcessRecord processRecord = ProcessService.getProcessRecord(app);
                 if (processRecord == null)
                     return;

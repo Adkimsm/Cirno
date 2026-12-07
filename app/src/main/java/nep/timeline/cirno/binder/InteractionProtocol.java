@@ -10,7 +10,7 @@ public final class InteractionProtocol {
     public static final String BINDER_KEY = "interaction_service";
     public static final String PUBLICATION_EPOCH = "interaction_publication_epoch";
     public static final String GET_METHOD = "get_interaction_service";
-    public static final int VERSION = 1;
+    public static final int VERSION = 5;
     public static final String STATUS = "status";
     public static final String SESSION = "session";
     public static final String SERVER_EPOCH = "server_epoch";
@@ -24,6 +24,17 @@ public final class InteractionProtocol {
     public static final int NOTIFICATION_BODY = 1;
     public static final int NOTIFICATION_ACTION = 2;
     public static final int NOTIFICATION_REMOTE_VIEW = 4;
+    public static final int NOTIFICATION_REPLY = 8;
+    public static final int SHARE_SELECTION = 16;
+    public static final String SOURCE_ACTIVITY = "source_activity";
+    public static final String WORK_CHALLENGE = "work_challenge";
+    public static final String SHARE_AS_USER = "share_as_user";
+    public static final String SOURCE_MARKER = "nep.timeline.cirno.interaction_source";
+
+    /** Replies use AMS, including when their PendingIntent happens to target an Activity. */
+    public static boolean usesActivitySender(int source) {
+        return source == NOTIFICATION_ACTION || source == NOTIFICATION_REMOTE_VIEW;
+    }
     public static final String SOURCE = "source";
     public static final String NOTIFICATION_KEY = "notification_key";
     public static final String ACTION_INDEX = "action_index";
@@ -37,7 +48,12 @@ public final class InteractionProtocol {
     public static final String EXPIRES_AT = "expires_at";
     public static final String TARGET_PACKAGE = "target_package";
     public static final String TARGET_CLASS = "target_class";
+    public static final String TARGET_PACKAGES = "target_packages";
+    public static final String TARGET_CLASSES = "target_classes";
+    public static final String TARGET_UIDS = "target_uids";
+    public static final String TARGET_USERS = "target_users";
     public static final String SEND_MARKER = "nep.timeline.cirno.interaction_operation";
+    public static final String NULL_SEND_OPTIONS = "nep.timeline.cirno.interaction_null_options";
 
     public static int launchFlags(Bundle options) {
         if (options == null) return 0;

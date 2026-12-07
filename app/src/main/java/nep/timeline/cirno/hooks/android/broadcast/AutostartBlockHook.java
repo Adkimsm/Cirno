@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Supplier;
 
 import nep.timeline.cirno.configs.checkers.AppConfigs;
 import nep.timeline.cirno.framework.HookTarget;
@@ -19,9 +20,21 @@ import nep.timeline.cirno.utils.ReflectUtils;
 
 public class AutostartBlockHook extends MethodHook {
     private static final Set<String> LOGGED_BLOCKS = ConcurrentHashMap.newKeySet();
+    private static final ThreadLocal<Intent> PREPARATION_QUERY = new ThreadLocal<>();
 
     public AutostartBlockHook(ClassLoader classLoader) {
         super(classLoader);
+    }
+
+    /** Return platform candidates to the internal preparer only, never to an app query. */
+    public static List<?> queryForPreparation(Intent intent, Supplier<List<?>> resolve) {
+        Intent previous = PREPARATION_QUERY.get();
+        PREPARATION_QUERY.set(intent);
+        try { return resolve.get(); }
+        finally {
+            if (previous == null) PREPARATION_QUERY.remove();
+            else PREPARATION_QUERY.set(previous);
+        }
     }
 
     @Override
@@ -74,6 +87,8 @@ public class AutostartBlockHook extends MethodHook {
 
                     Object[] args = callback.getArgs();
                     int userIdIndex = getUserIdIndex();
+                    int intentIndex = Build.VERSION.SDK_INT >= 33 ? 1 : 0;
+                    if (PREPARATION_QUERY.get() != null && PREPARATION_QUERY.get() == args[intentIndex]) return;
                     int userId = (int) args[userIdIndex];
 
                     List<?> list = (List<?>) callback.result;
@@ -83,7 +98,9 @@ public class AutostartBlockHook extends MethodHook {
                     for (int i = 0; i < list.size(); i++) {
                         ResolveInfo info = (ResolveInfo) list.get(i);
                         String pkg = (info.activityInfo != null) ? info.activityInfo.packageName : null;
-                        if (pkg != null && AppConfigs.isAutostartBlocked(pkg, userId)) {
+                        if (pkg != null && AppConfigs.isAutostartBlocked(pkg, userId)
+                                && !InteractionBroadcastHook.allowsQuery((Intent) args[intentIndex], (String) args[intentIndex + 1],
+                                        userId, info.activityInfo)) {
                             if (LOGGED_BLOCKS.add(pkg + ":" + userId)) {
                 Log.d("AutostartBlockHook: blocked pkg=" + pkg + " userId=" + userId);
                             }

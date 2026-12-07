@@ -19,7 +19,11 @@ abstract class ComponentGateHook extends MethodHook {
 
     ComponentGateHook(ClassLoader loader) { super(loader); }
 
-    @Override protected final boolean isReady() { return installed; }
+    @Override protected final boolean isReady() {
+        return installed && BackgroundStartRuntime.currentEpoch() == epoch
+                && BackgroundStartRuntime.currentState() != BackgroundStartRuntime.State.STOPPING
+                && BackgroundStartRuntime.currentState() != BackgroundStartRuntime.State.STOPPED;
+    }
     @Override protected final boolean unhookInReverseOrder() { return true; }
     @Override protected final void onUnhooked() { installed = false; }
 

@@ -104,4 +104,22 @@ public class MediaDispatchScopeTest {
                 throw new AssertionError(failure[0]);
         }
     }
+
+    @Test public void unreadableNestedDispatchCannotBorrowOuterHardwareEvidence() {
+        Object target = new Object();
+        try (var outer = MediaDispatchScope.dispatch(input, true)) {
+            assertTrue(outer.hardware());
+            try (var nested = MediaDispatchScope.dispatch(null, false)) {
+                assertNull(nested.input());
+                assertFalse(nested.hardware());
+                try (var control = MediaDispatchScope.control()) {
+                    assertFalse(control.hardware());
+                    assertNull(control.input());
+                    assertTrue(control.claimTarget(target));
+                }
+            }
+            assertSame(outer, MediaDispatchScope.current());
+            assertTrue(outer.claimTarget(target));
+        }
+    }
 }

@@ -21,22 +21,28 @@ public final class MediaDispatchScope implements AutoCloseable {
     private static final ThreadLocal<MediaDispatchScope> CURRENT = new ThreadLocal<>();
     private final MediaDispatchScope previous;
     private final Input input;
+    private final boolean hardware;
     private final Set<Object> targets;
 
-    private MediaDispatchScope(Input input, boolean dispatch) {
+    private MediaDispatchScope(Input input, boolean dispatch, boolean hardware) {
         previous = CURRENT.get();
         this.input = dispatch || previous == null ? input : previous.input;
+        this.hardware = dispatch ? hardware : previous != null && previous.hardware;
         targets = dispatch || previous == null
                 ? Collections.newSetFromMap(new IdentityHashMap<>()) : previous.targets;
         CURRENT.set(this);
     }
 
     public static MediaDispatchScope dispatch(Input input) {
-        return new MediaDispatchScope(input, true);
+        return dispatch(input, false);
+    }
+
+    public static MediaDispatchScope dispatch(Input input, boolean hardware) {
+        return new MediaDispatchScope(input, true, hardware);
     }
 
     public static MediaDispatchScope control() {
-        return new MediaDispatchScope(null, false);
+        return new MediaDispatchScope(null, false, false);
     }
 
     public static MediaDispatchScope current() {
@@ -46,6 +52,8 @@ public final class MediaDispatchScope implements AutoCloseable {
     public Input input() {
         return input;
     }
+
+    public boolean hardware() { return hardware; }
 
     public boolean claimTarget(Object target) {
         return target != null && targets.add(target);

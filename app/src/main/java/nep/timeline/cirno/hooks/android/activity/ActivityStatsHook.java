@@ -14,6 +14,7 @@ import nep.timeline.cirno.framework.HookTarget;
 import nep.timeline.cirno.framework.MethodHook;
 import nep.timeline.cirno.log.Log;
 import nep.timeline.cirno.services.FreezerService;
+import nep.timeline.cirno.services.BackgroundStartProtection;
 import nep.timeline.cirno.services.OomAdjService;
 import nep.timeline.cirno.threads.FreezerHandler;
 import nep.timeline.cirno.utils.SystemChecker;
@@ -62,6 +63,9 @@ public class ActivityStatsHook extends MethodHook {
                 boolean changed = event == UsageEvents.Event.ACTIVITY_RESUMED || event == UsageEvents.Event.ACTIVITY_PAUSED
                         ? appRecord.getAppState().addActivity(activityRecord.getToken())
                         : appRecord.getAppState().removeActivity(activityRecord.getToken());
+
+                if (appRecord.getAppState().isVisible())
+                    BackgroundStartProtection.onActivityVisible(appRecord, appRecord.getAppState());
 
                 if (!changed)
                     return;

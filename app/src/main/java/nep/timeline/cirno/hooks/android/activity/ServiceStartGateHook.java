@@ -15,9 +15,13 @@ import java.util.Map;
 
 import io.github.libxposed.api.XposedInterface.Chain;
 import nep.timeline.cirno.framework.HookTarget;
+import nep.timeline.cirno.binder.HookInteractionService;
 import nep.timeline.cirno.hooks.android.intent.PendingIntentDispatchHook;
+import nep.timeline.cirno.hooks.android.audio.SendMediaButtonHook;
 import nep.timeline.cirno.reflect.CakeReflection;
 import nep.timeline.cirno.services.BackgroundStartGate;
+import nep.timeline.cirno.services.BackgroundStartProtection;
+import nep.timeline.cirno.services.ComponentStartRecovery;
 import nep.timeline.cirno.services.BackgroundStartPolicy.CallerState;
 import nep.timeline.cirno.services.BackgroundStartPolicy.Decision;
 
@@ -121,12 +125,16 @@ public final class ServiceStartGateHook extends ComponentGateHook {
     }
 
     private Object entry(Chain chain, boolean binding) throws Throwable {
-        if (!enforcing()) return chain.proceed();
+        if (!isOperational()) return chain.proceed();
         Entry next = null;
         try {
             var args = chain.getArgs();
-            next = new Entry((Intent) args.get(binding ? 2 : 1), args.get(0), Binder.getCallingUid(),
-                    Binder.getCallingPid(), binding, null);
+            Intent intent = (Intent) args.get(binding ? 2 : 1);
+            var necessary = binding ? NecessaryServiceBindingHook.take(intent, args.get(4), (int) args.get(args.size() - 1)) : null;
+            var media = !binding && (boolean) args.get(3) ? SendMediaButtonHook.takeReceiver(null, intent,
+                    Binder.getCallingUid(), Binder.getCallingPid(), (int) args.get(6)) : null;
+            next = new Entry(intent, args.get(0), Binder.getCallingUid(),
+                    Binder.getCallingPid(), binding, null, necessary, binding ? args.get(4) : null, media);
         } catch (Throwable ignored) { /* original entry handles malformed args */ }
         Entry previous = entries.get();
         set(entries, next);
@@ -135,13 +143,13 @@ public final class ServiceStartGateHook extends ComponentGateHook {
     }
 
     private Object pendingIntentEntry(Chain chain) throws Throwable {
-        if (!enforcing()) return chain.proceed();
+        if (!isOperational()) return chain.proceed();
         Entry next = null;
         try {
             var args = chain.getArgs();
             var pi = PendingIntentDispatchHook.current();
-            if (pi != null && pi.isOrdinaryService((int) args.get(0), args.get(4)) && !(boolean) args.get(3)) {
-                next = new Entry((Intent) args.get(1), pi.appThread(), pi.uid(), pi.pid(), false, pi);
+            if (pi != null && pi.isService((int) args.get(0), args.get(4), (boolean) args.get(3))) {
+                next = new Entry((Intent) args.get(1), pi.appThread(), pi.uid(), pi.pid(), false, pi, null, null, null);
             }
         } catch (Throwable ignored) { /* uncorrelated system operation */ }
         Entry previous = entries.get();
@@ -151,31 +159,68 @@ public final class ServiceStartGateHook extends ComponentGateHook {
     }
 
     private Object operation(Chain chain, boolean binding) throws Throwable {
-        if (!enforcing()) return chain.proceed();
+        if (!isOperational()) return chain.proceed();
         Operation next = null;
         try {
             var args = chain.getArgs();
             Intent intent = (Intent) args.get(binding ? 2 : 1);
+            boolean foreground = !binding && (boolean) args.get(5);
+            Entry entry = entries.get();
             boolean special = binding
                     ? args.get(6) != null || (sdk >= 33 && (boolean) args.get(7))
-                    : (boolean) args.get(5) || (sdk >= 34 && ((boolean) args.get(10) || args.get(13) != null));
+                    : (foreground && (entry == null || (entry.media == null && entry.pi == null)))
+                            || (sdk >= 34 && ((boolean) args.get(10) || args.get(13) != null));
             if (intent != null && !special) {
                 Object services = chain.getThisObject();
                 Object ams = CakeReflection.getObjectField(services, "mAm");
-                Entry entry = entries.get();
                 CallerState caller = classify(entry, args.get(0), intent, binding, ams);
+                PendingIntentDispatchHook.Dispatch pi = null;
                 if (!binding && entry != null && entry.intent == intent && entry.pi != null
                         && entry.pi == PendingIntentDispatchHook.current() && args.get(0) == null
-                        && (int) args.get(3) == -1 && entry.pi.isOrdinaryService((int) args.get(4), args.get(6))) {
-                    caller = classifyPid(ams, entry.uid, entry.pid, entry.thread);
+                        && (int) args.get(3) == -1 && entry.pi.isService((int) args.get(4), args.get(6), foreground)) {
+                    pi = entry.pi;
+                    caller = PendingIntentDispatchHook.automatic(pi) ? CallerState.BACKGROUND
+                            : classifyPid(ams, entry.uid, entry.pid, entry.thread);
                 }
-                if (caller != CallerState.UNKNOWN) next = new Operation(services, ams, intent, caller);
+                var authorization = pi == null ? null : PendingIntentDispatchHook.authorization(pi.actual());
+                var necessary = binding && entry != null && entry.intent == intent && entry.thread == args.get(0)
+                        && entry.connection == args.get(4) ? entry.necessary : null;
+                var media = !binding && entry != null && entry.intent == intent && entry.thread == args.get(0) ? entry.media : null;
+                if (caller != CallerState.UNKNOWN || authorization != null || necessary != null || pi != null || media != null)
+                    next = new Operation(services, ams, intent, caller, authorization, necessary, pi, media, foreground);
             }
         } catch (Throwable ignored) { /* no decision for unknown system operations */ }
         Operation previous = operations.get();
         set(operations, next);
-        try { return chain.proceed(); }
-        finally { set(operations, previous); }
+        boolean delivered = false;
+        boolean accepted = false;
+        try {
+            Object result = chain.proceed();
+            accepted = binding ? result instanceof Integer value && value > 0
+                    : next != null && next.finalInfo != null && result instanceof ComponentName component
+                    && component.getPackageName().equals(next.finalInfo.packageName)
+                    && component.getClassName().equals(next.finalInfo.name);
+            if (next != null && next.authorization != null && next.finalInfo != null
+                    && result instanceof ComponentName component
+                    && component.getPackageName().equals(next.finalInfo.packageName)
+                    && component.getClassName().equals(next.finalInfo.name)) {
+                try {
+                    next.authorization.deliveredService(next.finalInfo, next.intent);
+                    delivered = true;
+                } catch (Throwable ignored) { /* keep the original return */ }
+            }
+            return result;
+        } finally {
+            if (!accepted && next != null && next.recovery != null) {
+                try { ComponentStartRecovery.cancel(next.recovery); }
+                catch (Throwable ignored) { /* preserve platform failure */ }
+            }
+            if (!delivered && next != null && next.authorization != null) {
+                try { next.authorization.rejectActivity(); }
+                catch (Throwable ignored) { /* retain original failure */ }
+            }
+            set(operations, previous);
+        }
     }
 
     private CallerState classify(Entry entry, Object thread, Intent intent, boolean binding, Object ams) {
@@ -200,7 +245,7 @@ public final class ServiceStartGateHook extends ComponentGateHook {
 
     private Object retrieve(Chain chain) throws Throwable {
         Operation operation = operations.get();
-        if (operation == null || operation.services != chain.getThisObject() || !enforcing()) return chain.proceed();
+        if (operation == null || operation.services != chain.getThisObject()) return chain.proceed();
         Lookup next = null;
         try {
             var args = chain.getArgs();
@@ -217,9 +262,15 @@ public final class ServiceStartGateHook extends ComponentGateHook {
         operation.lookup = next;
         try {
             Object result = withRefusal(chain, next, () -> null);
-            if (result == null || next == null || !enforcing()) return result;
+            if (result == null || next == null) return result;
             try {
-                return denied(operation, CakeReflection.getObjectField(result, "record")) ? null : result;
+                Object record = CakeReflection.getObjectField(result, "record");
+                if (denied(operation, record)) return null;
+                if (((!operation.foreground && operation.caller == CallerState.FOREGROUND) || operation.necessary != null || operation.media)
+                        && operation.finalInfo != null && operation.recovery == null)
+                    operation.recovery = ComponentStartRecovery.request(operation.finalInfo,
+                            operation.media ? BackgroundStartProtection.Kind.MEDIA : BackgroundStartProtection.Kind.SERVICE);
+                return result;
             } catch (Throwable ignored) { return result; }
         } finally { operation.lookup = previous; }
     }
@@ -228,7 +279,7 @@ public final class ServiceStartGateHook extends ComponentGateHook {
         Object result = chain.proceed();
         Operation operation = operations.get();
         Lookup lookup = operation == null ? null : operation.lookup;
-        if (lookup == null || lookup.user >= 0 || !enforcing()) return result;
+        if (lookup == null || lookup.user >= 0) return result;
         try {
             var args = chain.getArgs();
             if (chain.getThisObject() == CakeReflection.getObjectField(operation.ams, "mUserController")
@@ -242,7 +293,7 @@ public final class ServiceStartGateHook extends ComponentGateHook {
         Object result = chain.proceed();
         Operation operation = operations.get();
         Lookup lookup = operation == null ? null : operation.lookup;
-        if (!Boolean.TRUE.equals(result) || lookup == null || lookup.user < 0 || !enforcing()
+        if (!Boolean.TRUE.equals(result) || lookup == null || lookup.user < 0
                 || chain.getThisObject() != operation.ams) return result;
         boolean block = false;
         try {
@@ -263,7 +314,7 @@ public final class ServiceStartGateHook extends ComponentGateHook {
     private Object restarter(Chain chain) throws Throwable {
         Operation operation = operations.get();
         Lookup lookup = operation == null ? null : operation.lookup;
-        if (lookup != null && lookup.user >= 0 && enforcing()) {
+        if (lookup != null && lookup.user >= 0) {
             boolean block = false;
             try {
                 Object record = chain.getArgs().get(0);
@@ -287,6 +338,8 @@ public final class ServiceStartGateHook extends ComponentGateHook {
     }
 
     private boolean denied(Operation operation, Object record) {
+        operation.finalInfo = null;
+        operation.media = false;
         if (record == null || operation.lookup.user < 0) return false;
         ServiceInfo info = (ServiceInfo) CakeReflection.getObjectField(record, "serviceInfo");
         String pkg = (String) CakeReflection.getObjectField(record, "packageName");
@@ -296,7 +349,21 @@ public final class ServiceStartGateHook extends ComponentGateHook {
                 || (sdk >= 33 && CakeReflection.getBooleanField(record, "isSdkSandbox"))
                 || !info.applicationInfo.packageName.equals(pkg) || user != operation.lookup.user
                 || UserHandle.getUserHandleForUid(info.applicationInfo.uid).hashCode() != user) return false;
-        return BackgroundStartGate.evaluate(pkg, user, info.applicationInfo.uid, operation.caller, false)
+        boolean authorized = false;
+        if (operation.authorization != null) {
+            authorized = operation.taken ? operation.authorization.matchesService(info, operation.intent)
+                    : operation.authorization.takeService(info, operation.intent);
+            operation.taken = true;
+            operation.finalInfo = authorized ? info : null;
+        }
+        if (operation.necessary != null && operation.necessary.matches(info, user)) authorized = true;
+        operation.media = PendingIntentDispatchHook.matchesMediaComponent(operation.pi, info, operation.intent, user, false);
+        if (operation.directMedia != null) operation.media = operation.directMedia.matchesComponent(
+                operation.intent.getComponent(), info, operation.intent, user);
+        if (operation.caller == CallerState.FOREGROUND || (operation.necessary != null && authorized) || operation.media) {
+            operation.finalInfo = info;
+        }
+        return !operation.foreground && enforcing() && BackgroundStartGate.evaluate(pkg, user, info.applicationInfo.uid, operation.caller, authorized || operation.media)
                 .decision() == Decision.BLOCK;
     }
 
@@ -306,19 +373,35 @@ public final class ServiceStartGateHook extends ComponentGateHook {
     }
 
     private record Entry(Intent intent, Object thread, int uid, int pid, boolean binding,
-            PendingIntentDispatchHook.Dispatch pi) {}
+            PendingIntentDispatchHook.Dispatch pi, NecessaryServiceBindingHook.Transport necessary, Object connection,
+            SendMediaButtonHook.MediaReceiver media) {}
 
     private static final class Operation {
         final Object services, ams;
         final Intent intent;
         final CallerState caller;
+        final HookInteractionService.DispatchAuthorization authorization;
+        final NecessaryServiceBindingHook.Transport necessary;
+        final PendingIntentDispatchHook.Dispatch pi;
+        final SendMediaButtonHook.MediaReceiver directMedia;
+        final boolean foreground;
+        ServiceInfo finalInfo;
+        BackgroundStartProtection.Lease recovery;
+        boolean taken, media;
         Lookup lookup;
 
-        Operation(Object services, Object ams, Intent intent, CallerState caller) {
+        Operation(Object services, Object ams, Intent intent, CallerState caller,
+                HookInteractionService.DispatchAuthorization authorization, NecessaryServiceBindingHook.Transport necessary,
+                PendingIntentDispatchHook.Dispatch pi, SendMediaButtonHook.MediaReceiver directMedia, boolean foreground) {
             this.services = services;
             this.ams = ams;
             this.intent = intent;
             this.caller = caller;
+            this.authorization = authorization;
+            this.necessary = necessary;
+            this.pi = pi;
+            this.directMedia = directMedia;
+            this.foreground = foreground;
         }
     }
 

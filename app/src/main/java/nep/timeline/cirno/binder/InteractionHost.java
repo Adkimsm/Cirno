@@ -10,6 +10,8 @@ import android.content.pm.PackageManager;
 enum InteractionHost {
     SYSTEM_UI("com.android.systemui", "com.android.systemui", null),
     LEGACY_CHOOSER("android", "android:ui", "com.android.internal.app.ChooserActivity"),
+    LEGACY_RESOLVER("android", "system:ui", "com.android.internal.app.ResolverActivity"),
+    PROFILE_FORWARDER("android", "system", "com.android.internal.app.IntentForwarderActivity"),
     MODULE_CHOOSER("com.android.intentresolver", "com.android.intentresolver",
             "com.android.intentresolver.ChooserActivity");
 
@@ -38,6 +40,9 @@ enum InteractionHost {
         PackageManager pm = context.getPackageManager();
         ApplicationInfo app = pm.getApplicationInfo(packageName, MATCH_INSTALL);
         if (!matchesApp(app)) return null;
+        // PMS synthesizes this framework ActivityInfo; it has no manifest activity entry.
+        // The server still checks the exact ActivityRecord, app process and source token.
+        if (this == LEGACY_RESOLVER) return app.uid == android.os.Process.SYSTEM_UID ? app : null;
         if (activityClass == null) return processName.equals(app.processName) ? app : null;
         ActivityInfo activity = pm.getActivityInfo(new ComponentName(packageName, activityClass), MATCH_INSTALL);
         if (!activity.enabled || !processName.equals(activity.processName)
@@ -51,5 +56,19 @@ enum InteractionHost {
     boolean matchesApp(ApplicationInfo app) {
         return app != null && packageName.equals(app.packageName) && app.enabled
                 && (app.flags & (ApplicationInfo.FLAG_SYSTEM | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0;
+    }
+
+    boolean matchesActivity(ActivityInfo info) {
+        return activityClass != null && info != null && (activityClass.equals(info.name)
+                || this == PROFILE_FORWARDER && ("com.android.internal.app.ForwardIntentToParent".equals(info.name)
+                        || "com.android.internal.app.ForwardIntentToManagedProfile".equals(info.name))
+                || this == MODULE_CHOOSER && "com.android.intentresolver.ResolverActivity".equals(info.name))
+                && processName.equals(info.processName) && matchesApp(info.applicationInfo);
+    }
+
+    static InteractionHost fromProcess(String packageName, String processName) {
+        for (var host : values())
+            if (host.packageName.equals(packageName) && host.processName.equals(processName)) return host;
+        return null;
     }
 }
