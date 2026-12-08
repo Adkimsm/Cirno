@@ -18,6 +18,22 @@
         </activity>
         <activity android:name="nep.timeline.cirno.probe.SecondActivity" android:exported="true" />
         <service android:name="nep.timeline.cirno.probe.TargetService" android:exported="true" />
+        <service android:name="nep.timeline.cirno.probe.ProbeTile" android:label="Cirno active tile"
+            android:icon="@android:drawable/ic_dialog_info" android:exported="true"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
+            <meta-data android:name="android.service.quicksettings.ACTIVE_TILE" android:value="true" />
+        </service>
+        <service android:name="nep.timeline.cirno.probe.PassiveProbeTile" android:label="Cirno passive tile"
+            android:icon="@android:drawable/ic_dialog_info" android:exported="true"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
+        </service>
+        <service android:name="nep.timeline.cirno.probe.ActivityProbeTile" android:label="Cirno Activity tile"
+            android:icon="@android:drawable/ic_dialog_info" android:exported="true"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
+        </service>
         <receiver android:name="nep.timeline.cirno.probe.TargetReceiver" android:exported="true">
             <intent-filter><action android:name="nep.timeline.cirno.probe.RECEIVE" /></intent-filter>
         </receiver>

@@ -4,8 +4,6 @@ import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentSender;
-import android.net.Uri;
-import android.os.Binder;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.IBinder;
@@ -21,7 +19,6 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import io.github.libxposed.api.XposedInterface.Chain;
-import nep.timeline.cirno.binder.IHookInteractionService;
 import nep.timeline.cirno.binder.InteractionProtocol;
 import nep.timeline.cirno.binder.NotificationIntents;
 import nep.timeline.cirno.framework.HookTarget;
@@ -33,14 +30,10 @@ import nep.timeline.cirno.reflect.CakeReflection;
 
 /** Carries a notification click only to the platform callback that sends its PendingIntent. */
 public final class NotificationInteractionHook extends MethodHook {
-    private static final Uri PROVIDER = Uri.parse("content://nep.timeline.cirno.binder");
     private final ThreadLocal<Click> building = new ThreadLocal<>();
     private final ThreadLocal<Click> sending = new ThreadLocal<>();
     private final ThreadLocal<Selection> selected = new ThreadLocal<>();
-    private final IBinder deathToken = new Binder();
-    private final long epoch = SystemClock.elapsedRealtimeNanos();
     private volatile boolean ready;
-    private volatile Connection connection;
     private Method replyMethod;
     private volatile WorkChallenge workChallenge;
     private String workChallengeAction;
@@ -122,7 +115,7 @@ public final class NotificationInteractionHook extends MethodHook {
         ready = isActive();
     }
 
-    @Override protected void onUnhooked() { ready = false; connection = null; workChallenge = null; }
+    @Override protected void onUnhooked() { ready = false; workChallenge = null; }
 
     private Object select(Chain chain, int intentIndex) throws Throwable {
         if (!ready) return chain.proceed();
@@ -355,22 +348,8 @@ public final class NotificationInteractionHook extends MethodHook {
     }
 
     private Prepared prepare(Click click, Intent fill, String type, Bundle options) throws android.os.RemoteException {
-        Connection current = connection;
-        if (current == null || !current.api().asBinder().isBinderAlive()) {
-            Bundle lookup = click.context().getContentResolver().call(PROVIDER, InteractionProtocol.GET_METHOD, null, null);
-            if (lookup == null || !ready) return null;
-            IHookInteractionService api = IHookInteractionService.Stub.asInterface(lookup.getBinder(InteractionProtocol.BINDER_KEY));
-            if (api == null) return null;
-            Bundle hello = api.handshake(InteractionProtocol.VERSION, epoch, deathToken);
-            if (hello == null || hello.getInt(InteractionProtocol.STATUS, -1) != InteractionProtocol.READY
-                    || hello.getInt(InteractionProtocol.PROTOCOL_VERSION, -1) != InteractionProtocol.VERSION
-                    || (hello.getInt(InteractionProtocol.CAPABILITIES) & click.source()) == 0
-                    || !ready) return null;
-            IBinder session = hello.getBinder(InteractionProtocol.SESSION);
-            if (session == null) return null;
-            current = new Connection(api, session, hello.getLong(InteractionProtocol.SERVER_EPOCH));
-            connection = current;
-        }
+        var current = SystemUiInteractionClient.connect(click.context(), click.source());
+        if (!ready || current == null) return null;
         Bundle request = new Bundle();
         request.putInt(InteractionProtocol.SOURCE, click.source());
         request.putInt(InteractionProtocol.ACTION_INDEX, click.actionIndex());
@@ -385,7 +364,7 @@ public final class NotificationInteractionHook extends MethodHook {
         Bundle result = current.api().prepare(current.token(), request);
         if (result == null || result.getLong(InteractionProtocol.SERVER_EPOCH) != current.epoch()
                 || result.getInt(InteractionProtocol.STATUS, -1) == InteractionProtocol.NOT_READY) {
-            if (connection == current) connection = null;
+            SystemUiInteractionClient.invalidate(current);
             return null;
         }
         if (result.getInt(InteractionProtocol.STATUS, -1) != InteractionProtocol.READY) return null;
@@ -422,6 +401,5 @@ public final class NotificationInteractionHook extends MethodHook {
         }
     }
     private record Selection(Object entry, Object row, Object intent) {}
-    private record Connection(IHookInteractionService api, IBinder token, long epoch) {}
-    private record Prepared(Connection connection, IBinder token) {}
+    private record Prepared(SystemUiInteractionClient.Connection connection, IBinder token) {}
 }

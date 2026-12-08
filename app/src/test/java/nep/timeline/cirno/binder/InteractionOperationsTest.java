@@ -12,6 +12,128 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.Test;
 
 public class InteractionOperationsTest {
+    @Test public void invalidatedTileBindCannotKeepSuccessfulRecovery() {
+        var current = new AtomicBoolean(true);
+        var item = table.publish(token, session, source, new Object(), List.of(FIRST), current::get,
+                cancelled::incrementAndGet, NOW);
+        var claim = table.claimOrResumeTile(item, NOW);
+        assertTrue(claim.takeTileBind(FIRST, NOW));
+        current.set(false);
+        claim.deliveredTileBind(true, NOW);
+        assertFalse(claim.takeTileClick(FIRST, NOW));
+        assertNull(table.tileCandidateByToken(token, session.host(), NOW));
+        assertEquals(1, cancelled.get());
+    }
+
+    @Test public void failedTileClickWhileBindingCancelsOnceAndLateBindCannotReviveIt() {
+        var claim = table.claimOrResumeTile(publish(token, session, List.of(FIRST)), NOW);
+        assertTrue(claim.takeTileBind(FIRST, NOW));
+        assertTrue(claim.takeTileClick(FIRST, NOW));
+        claim.finishTileClick(false);
+        claim.deliveredTileBind(true, NOW);
+        assertFalse(claim.matchesTileBind(FIRST, NOW));
+        assertFalse(claim.takeTileClick(FIRST, NOW));
+        assertEquals(1, cancelled.get());
+    }
+
+    @Test public void tileClickCanFinishBeforeBindReturnsButFailureStillCancelsOnlyThatOperation() {
+        var first = table.claimOrResumeTile(publish(token, session, List.of(FIRST)), NOW);
+        var second = table.claimOrResumeTile(publish(new Object(), session, List.of(SECOND)), NOW);
+        assertTrue(first.takeTileBind(FIRST, NOW));
+        assertTrue(first.takeTileClick(FIRST, NOW));
+        first.finishTileClick(true);
+        assertNotNull(table.tileCandidateByToken(token, session.host(), NOW));
+        first.deliveredTileBind(false, NOW);
+        assertEquals(1, cancelled.get());
+        assertNull(table.tileCandidateByToken(token, session.host(), NOW));
+        assertTrue(second.takeTileClick(SECOND, NOW));
+        second.finishTileClick(true);
+        assertEquals(1, cancelled.get());
+    }
+
+    @Test public void tileClickBeforeSuccessfulBindReturnCompletesOnce() {
+        var claim = table.claimOrResumeTile(publish(token, session, List.of(FIRST)), NOW);
+        assertTrue(claim.takeTileBind(FIRST, NOW));
+        assertTrue(claim.takeTileClick(FIRST, NOW));
+        claim.finishTileClick(true);
+        claim.deliveredTileBind(true, NOW);
+        assertNull(table.tileCandidateByToken(token, session.host(), NOW));
+        assertFalse(claim.takeTileClick(FIRST, NOW));
+        assertEquals(0, cancelled.get());
+    }
+
+    @Test public void cancellingClaimedTileDoesNotCancelOtherOrPermitReplay() {
+        var first = publish(token, session, List.of(FIRST));
+        var claim = table.claimOrResumeTile(first, NOW);
+        assertTrue(claim.takeTileBind(FIRST, NOW));
+        var second = publish(new Object(), session, List.of(SECOND));
+        table.cancelTile(first, session(40));
+        assertTrue(claim.matchesTileBind(FIRST, NOW));
+        table.cancelTile(first, session);
+        claim.deliveredTileBind(true, NOW);
+        assertFalse(claim.takeTileClick(FIRST, NOW));
+        assertNotNull(table.claim(second, NOW));
+        table.cancelTile(first, session);
+        assertEquals(1, cancelled.get());
+    }
+
+    @Test public void derivedTileActivityCannotExtendOriginalClaimDeadline() {
+        var item = table.publishUntil(token, session, source, new Object(), List.of(FIRST), () -> true,
+                cancelled::incrementAndGet, NOW + 4000, NOW + InteractionOperations.CLAIM_WINDOW_MS);
+        assertNotNull(item);
+        assertEquals(NOW + InteractionOperations.CLAIM_WINDOW_MS, item.expiresAt());
+        assertNull(table.claim(item, item.expiresAt()));
+        assertEquals(1, cancelled.get());
+        assertNull(table.publishUntil(new Object(), session, source, new Object(), List.of(FIRST), () -> true,
+                cancelled::incrementAndGet, NOW, NOW));
+    }
+
+    @Test public void tileBindingAndClickShareOneClaimWithNoReplay() {
+        var item = publish(token, session, List.of(FIRST));
+        var claim = table.claimOrResumeTile(item, NOW);
+        assertTrue(claim.takeTileBind(FIRST, NOW));
+        assertFalse(claim.takeTileBind(FIRST, NOW));
+        assertTrue(claim.matchesTileBind(FIRST, NOW));
+        assertFalse(claim.matchesTileBind(SECOND, NOW));
+        claim.deliveredTileBind(true, NOW);
+        assertSame(claim, table.claimOrResumeTile(item, NOW));
+        assertFalse(claim.takeTileBind(FIRST, NOW));
+        assertFalse(claim.take(FIRST, NOW));
+        assertFalse(claim.enqueueBroadcast(0, FIRST, NOW));
+        assertTrue(claim.takeTileClick(FIRST, NOW));
+        claim.finishTileClick(true);
+        assertFalse(claim.takeTileClick(FIRST, NOW));
+        assertNull(table.tileCandidate(token, session.host(), source, NOW));
+        assertEquals(0, cancelled.get());
+    }
+
+    @Test public void alreadyBoundTileCanClickWithoutInventingBindStep() {
+        var claim = table.claimOrResumeTile(publish(token, session, List.of(FIRST)), NOW);
+        assertTrue(claim.takeTileClick(FIRST, NOW));
+        claim.finishTileClick(true);
+        assertFalse(claim.takeTileBind(FIRST, NOW));
+        assertEquals(0, cancelled.get());
+    }
+
+    @Test public void failedTileBindCancelsRecoveryAndRejectsClick() {
+        var claim = table.claimOrResumeTile(publish(token, session, List.of(FIRST)), NOW);
+        assertTrue(claim.takeTileBind(FIRST, NOW));
+        claim.deliveredTileBind(false, NOW);
+        assertFalse(claim.takeTileClick(FIRST, NOW));
+        assertEquals(1, cancelled.get());
+    }
+
+    @Test public void tileCannotReuseActivityBroadcastOrExpiredOperation() {
+        var activity = table.claim(publish(token, session, List.of(FIRST)), NOW);
+        assertTrue(activity.take(FIRST, NOW));
+        assertFalse(activity.takeTileBind(FIRST, NOW));
+        assertFalse(activity.takeTileClick(FIRST, NOW));
+        var broadcast = table.claim(publish(new Object(), session, List.of(FIRST)), NOW);
+        assertTrue(broadcast.enqueueBroadcast(0, FIRST, NOW));
+        assertFalse(broadcast.takeTileClick(FIRST, NOW));
+        var tile = table.claimOrResumeTile(publish(new Object(), session, List.of(FIRST)), NOW);
+        assertFalse(tile.takeTileClick(FIRST, NOW + InteractionOperations.CLAIM_WINDOW_MS));
+    }
     private static final long NOW = 100;
     private static final InteractionOperations.Target FIRST = target("First", 12345, 0, 1);
     private static final InteractionOperations.Target SECOND = target("Second", 12345, 0, 1);

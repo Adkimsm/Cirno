@@ -3,6 +3,7 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <queries>
         <package android:name="nep.timeline.cirno.probe.target" />
+        <package android:name="nep.timeline.cirno.probe.caller" />
     </queries>
     <application android:theme="@android:style/Theme.Material.Light.NoActionBar"
         android:allowBackup="false" android:supportsRtl="true" />

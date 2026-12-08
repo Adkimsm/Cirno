@@ -10,7 +10,7 @@ public final class InteractionProtocol {
     public static final String BINDER_KEY = "interaction_service";
     public static final String PUBLICATION_EPOCH = "interaction_publication_epoch";
     public static final String GET_METHOD = "get_interaction_service";
-    public static final int VERSION = 5;
+    public static final int VERSION = 6;
     public static final String STATUS = "status";
     public static final String SESSION = "session";
     public static final String SERVER_EPOCH = "server_epoch";
@@ -26,6 +26,27 @@ public final class InteractionProtocol {
     public static final int NOTIFICATION_REMOTE_VIEW = 4;
     public static final int NOTIFICATION_REPLY = 8;
     public static final int SHARE_SELECTION = 16;
+    public static final int TILE_BIND_ATTEMPT = 32;
+    public static final int TILE_CLICK = 64;
+    public static final int TILE_ON_CLICK = 128;
+    public static final int TILE_CANDIDATE = 256;
+    public static final int TILE_ACTIVITY = 512;
+    public static final String TILE_DIALOG = "tile_dialog";
+    public static final String TILE_MANAGER = "tile_manager";
+    // AOSP TileService.EXTRA_TOKEN (hidden on SDK 31–36). This is not a Cirno marker.
+    public static final String PLATFORM_TILE_TOKEN = "token";
+    public static final String TILE_NONCE = "tile_nonce";
+    public static final String TILE_CANDIDATE_MARKER = "nep.timeline.cirno.tile_candidate";
+    public static final String TILE_OPERATION_MARKER = "nep.timeline.cirno.tile_operation";
+    public static final String TILE_NULL_OPTIONS = "nep.timeline.cirno.tile_null_options";
+    public static final String TILE_COMPONENT = "tile_component";
+    public static final String TILE_ATTEMPT = "tile_attempt";
+    public static final String TILE_ATTEMPT_MARKER = "nep.timeline.cirno.tile_attempt";
+    public static final String ATTEMPT_RESULT = "attempt_result";
+    public static final int ATTEMPT_UNKNOWN = 0;
+    public static final int ATTEMPT_BLOCKED = 1;
+    public static final int ATTEMPT_PLATFORM_ACCEPTED = 2;
+    public static final int ATTEMPT_PLATFORM_FAILED = 3;
     public static final String SOURCE_ACTIVITY = "source_activity";
     public static final String WORK_CHALLENGE = "work_challenge";
     public static final String SHARE_AS_USER = "share_as_user";

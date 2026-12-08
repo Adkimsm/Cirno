@@ -161,6 +161,7 @@ final class NotificationInteraction {
     <T> T ifCurrent(Revision revision, IBinder sender, java.util.function.Supplier<T> action) {
         // PendingIntent and notification locks are independent. Never nest one in the other.
         if (!pendingIntentCurrent(revision, sender)) return null;
+        if (revision.source() == InteractionProtocol.TILE_ACTIVITY) return action.get();
         synchronized (notificationLock) {
             return notification(revision.source(), revision.actionIndex(), revision.key(), revision.postTime(),
                     revision.user(), sender) == revision.notification()
@@ -192,6 +193,20 @@ final class NotificationInteraction {
         Object record;
         synchronized (notificationLock) { record = notification(source, actionIndex, key, postTime, user, sender); }
         if (record == null) return null;
+        return resolvePending(source, actionIndex, key, postTime, notificationUser, record, sender, callerUid, callerPid,
+                fillIn, fillType, launchFlags, activitySender, deadline);
+    }
+
+    Candidate resolveTileActivity(IBinder sender, int user, int uid, int pid, Intent fill, String type, int flags, long deadline) {
+        var result = resolvePending(InteractionProtocol.TILE_ACTIVITY, -1, null, 0, user, null, sender, uid, pid,
+                fill, type, flags, false, deadline);
+        return result != null && result.revision().kind() == Kind.ACTIVITY ? result : null;
+    }
+
+    private Candidate resolvePending(int source, int actionIndex, String key, long postTime, int notificationUser,
+            Object record, IBinder sender, int callerUid, int callerPid, Intent fillIn, String fillType,
+            int launchFlags, boolean activitySender, long deadline) {
+        int user;
         Object piKey;
         Intent[] stack;
         Object stackIdentity;
@@ -234,6 +249,7 @@ final class NotificationInteraction {
             types = new String[]{types[types.length - 1]};
         }
         user = deliveryUser(sender, activitySender, callerUid);
+        if (source == InteractionProtocol.TILE_ACTIVITY && user != notificationUser) return null;
         if (creatorUid < 0 || user < 0) return null;
         var delivery = NotificationIntents.merge(stack, types, flags, fillIn, fillType, launchFlags);
         if (delivery == null) return null;

@@ -48,6 +48,8 @@ public final class HookInteractionService extends IHookInteractionService.Stub {
     private final Context context;
     private final InteractionSessions sessions = new InteractionSessions();
     private final InteractionOperations operations = new InteractionOperations();
+    private final TileBindAttempts tileAttempts = new TileBindAttempts();
+    private final TileClickEvidence tileClicks = new TileClickEvidence();
     private volatile NotificationInteraction notifications;
     private volatile Trust trust;
     private volatile boolean stopped;
@@ -67,6 +69,8 @@ public final class HookInteractionService extends IHookInteractionService.Stub {
                     if (stopped) return;
                     ++packageRevision;
                     operations.clear();
+                    tileAttempts.clear();
+                    tileClicks.clear();
                     if (USER_SWITCHED.equals(action)) BackgroundStartProtection.clear();
                     else if (pkg != null || USER_REMOVED.equals(action) || Intent.ACTION_UID_REMOVED.equals(action)) {
                         int resolvedUser = uid >= 0 ? UserHandle.getUserHandleForUid(uid).hashCode() : user;
@@ -179,6 +183,8 @@ public final class HookInteractionService extends IHookInteractionService.Stub {
         }
         unlink(sessions.close());
         operations.clear();
+        tileAttempts.clear();
+        tileClicks.clear();
         try {
             context.unregisterReceiver(changes);
         } catch (RuntimeException ignored) {
@@ -219,6 +225,8 @@ public final class HookInteractionService extends IHookInteractionService.Stub {
             if (stopped) return;
             old = sessions.changeTrust(next);
             operations.clear();
+            tileAttempts.clear();
+            tileClicks.clear();
             trust = next;
         }
         unlink(old);
@@ -276,6 +284,12 @@ public final class HookInteractionService extends IHookInteractionService.Stub {
         if (!hasTrustedUid(snapshot, uid)) return reply(InteractionProtocol.INVALID);
         InteractionSessions.Host host = identify(snapshot, uid, pid);
         if (host == null) return reply(InteractionProtocol.INVALID);
+        var existing = sessions.findClient(snapshot, host, clientEpoch);
+        if (existing != null && sessions.isCurrent(existing)) {
+            Bundle response = reply(InteractionProtocol.READY);
+            response.putBinder(InteractionProtocol.SESSION, (IBinder) existing.token());
+            return response;
+        }
         IBinder thread = (IBinder) host.thread();
 
         AtomicBoolean died = new AtomicBoolean();
@@ -284,6 +298,8 @@ public final class HookInteractionService extends IHookInteractionService.Stub {
             died.set(true);
             if (sessions.remove(reference[0])) {
                 operations.invalidate(reference[0]);
+                tileAttempts.invalidate(reference[0]);
+                tileClicks.invalidate(reference[0]);
                 unlink(reference[0]);
             }
         };
@@ -305,6 +321,8 @@ public final class HookInteractionService extends IHookInteractionService.Stub {
         if (died.get() && sessions.remove(session)) unlink(session);
         if (result.displaced() != null) {
             operations.invalidate(result.displaced());
+            tileAttempts.invalidate(result.displaced());
+            tileClicks.invalidate(result.displaced());
             unlink(result.displaced());
         }
         Bundle response = reply(result.status());
@@ -332,6 +350,10 @@ public final class HookInteractionService extends IHookInteractionService.Stub {
         if (kind == InteractionProtocol.SHARE_SELECTION)
             return prepareShare(snapshot, owner, request, deadline);
         if (owner.host().kind() != InteractionHost.SYSTEM_UI) return reply(InteractionProtocol.INVALID);
+        if (kind == InteractionProtocol.TILE_BIND_ATTEMPT) return prepareTileAttempt(snapshot, owner, request, deadline);
+        if (kind == InteractionProtocol.TILE_CANDIDATE || kind == InteractionProtocol.TILE_CLICK
+                || kind == InteractionProtocol.TILE_ON_CLICK || kind == InteractionProtocol.TILE_ACTIVITY)
+            return prepareTile(snapshot, owner, request, kind, deadline);
         var source = notifications;
         if (source == null || !AndroidHooks.canTrackNotificationActivity()) return reply(InteractionProtocol.NOT_READY);
         long preparedRevision;
@@ -405,6 +427,303 @@ public final class HookInteractionService extends IHookInteractionService.Stub {
             return reply(InteractionProtocol.INVALID);
         } finally {
             if (cancel != null) cancel.run();
+        }
+    }
+
+    private Bundle prepareTileAttempt(Trust snapshot, InteractionSessions.Session owner, Bundle request, long deadline) {
+        if (!AndroidHooks.canTrackTileBinding()) return reply(InteractionProtocol.NOT_READY);
+        long revision = packageRevision;
+        long identity = Binder.clearCallingIdentity();
+        try {
+            var component = (android.content.ComponentName) request.getParcelable(InteractionProtocol.TILE_COMPONENT);
+            IBinder manager = request.getBinder(InteractionProtocol.TILE_MANAGER);
+            int user = request.getInt(InteractionProtocol.USER_ID, -1);
+            if (manager == null || manager instanceof Binder) return reply(InteractionProtocol.INVALID);
+            var target = NotificationInteraction.target(tileInfo(component, user));
+            if (target == null) return reply(InteractionProtocol.INVALID);
+            var token = new Binder();
+            TileBindAttempts.Attempt attempt;
+            synchronized (this) {
+                long now = SystemClock.elapsedRealtime();
+                if (now >= deadline) return reply(InteractionProtocol.TIMEOUT);
+                if (!isCurrent() || trust != snapshot || revision != packageRevision || !sessions.isCurrent(owner))
+                    return reply(InteractionProtocol.NOT_READY);
+                attempt = tileAttempts.publish(token, owner, manager, target, now);
+                if (attempt == null) return reply(InteractionProtocol.CAPACITY);
+                if (!sessions.isCurrent(owner)) {
+                    tileAttempts.discard(token, owner);
+                    return reply(InteractionProtocol.NOT_READY);
+                }
+            }
+            Handlers.binder.postDelayed(() -> tileAttempts.expire(SystemClock.elapsedRealtime()), TileBindAttempts.TTL_MS);
+            Bundle result = reply(InteractionProtocol.READY);
+            result.putBinder(InteractionProtocol.TILE_ATTEMPT, token);
+            result.putLong(InteractionProtocol.EXPIRES_AT, attempt.expiresAt);
+            return result;
+        } catch (Throwable ignored) { return reply(InteractionProtocol.INVALID); }
+        finally { Binder.restoreCallingIdentity(identity); }
+    }
+
+    private record TileRevision(TileClickEvidence.Proof proof, long packageRevision) {}
+
+    private ServiceInfo tileInfo(android.content.ComponentName component, int user) throws PackageManager.NameNotFoundException {
+        if (component == null || user < 0) return null;
+        var userContext = (Context) CakeReflection.callMethod(context, "createContextAsUser",
+                new Class<?>[]{UserHandle.class, int.class},
+                CakeReflection.callStaticMethod(UserHandle.class, "of", new Class<?>[]{int.class}, user), 0);
+        ServiceInfo info = userContext.getPackageManager().getServiceInfo(component,
+                PackageManager.MATCH_DIRECT_BOOT_AWARE | PackageManager.MATCH_DIRECT_BOOT_UNAWARE);
+        var target = NotificationInteraction.target(info);
+        return target != null && target.userId() == user && component.getPackageName().equals(info.packageName)
+                && component.getClassName().equals(info.name) && info.enabled && info.applicationInfo.enabled
+                && "android.permission.BIND_QUICK_SETTINGS_TILE".equals(info.permission)
+                && (info.flags & (ServiceInfo.FLAG_EXTERNAL_SERVICE | ServiceInfo.FLAG_SINGLE_USER)) == 0 ? info : null;
+    }
+
+    private Bundle prepareTile(Trust snapshot, InteractionSessions.Session owner, Bundle request, int kind, long deadline) {
+        if (!AndroidHooks.canTrackTileClick()) return reply(InteractionProtocol.NOT_READY);
+        long revision = packageRevision;
+        long identity = Binder.clearCallingIdentity();
+        Runnable cancel = null;
+        try {
+            IBinder dialog = request.getBinder(InteractionProtocol.TILE_DIALOG);
+            IBinder manager = request.getBinder(InteractionProtocol.TILE_MANAGER);
+            if (dialog == null || dialog instanceof Binder || manager == null || manager instanceof Binder || dialog == manager)
+                return reply(InteractionProtocol.INVALID);
+            if (kind == InteractionProtocol.TILE_CANDIDATE) {
+                var component = (android.content.ComponentName) request.getParcelable(InteractionProtocol.TILE_COMPONENT);
+                int user = request.getInt(InteractionProtocol.USER_ID, -1);
+                if (tileInfo(component, user) == null) return reply(InteractionProtocol.INVALID);
+                var nonce = new Binder();
+                synchronized (this) {
+                    long now = SystemClock.elapsedRealtime();
+                    if (now >= deadline || !isCurrent() || trust != snapshot || revision != packageRevision
+                            || !sessions.isCurrent(owner)) return reply(InteractionProtocol.NOT_READY);
+                    IBinder sender = request.getBinder(InteractionProtocol.PENDING_INTENT);
+                    if (sender != null && !(sender instanceof Binder)) return reply(InteractionProtocol.INVALID);
+                    if (!tileClicks.record(nonce, owner, dialog, manager, component.getPackageName(), component.getClassName(), user, sender, now))
+                        return reply(InteractionProtocol.CAPACITY);
+                }
+                Handlers.binder.postDelayed(() -> tileClicks.expire(SystemClock.elapsedRealtime()), TileClickEvidence.TTL_MS);
+                Bundle result = reply(InteractionProtocol.READY);
+                result.putBinder(InteractionProtocol.TILE_NONCE, nonce);
+                return result;
+            }
+            if (kind == InteractionProtocol.TILE_ON_CLICK || kind == InteractionProtocol.TILE_ACTIVITY) {
+                var operation = request.getBinder(InteractionProtocol.OPERATION);
+                var prepared = operations.tileCandidate(operation, owner.host(), dialog, SystemClock.elapsedRealtime());
+                if (prepared == null || prepared.session() != owner || !(prepared.revision() instanceof TileRevision tile)
+                        || tile.packageRevision() != packageRevision || tile.proof().manager != manager
+                        || !tileWindowCurrent(tile.proof())) return reply(InteractionProtocol.INVALID);
+                var info = tileInfo(new android.content.ComponentName(tile.proof().pkg, tile.proof().cls), tile.proof().user);
+                if (info == null || !prepared.targets().get(0).equals(NotificationInteraction.target(info))) return reply(InteractionProtocol.INVALID);
+                if (kind == InteractionProtocol.TILE_ACTIVITY)
+                    return prepareTileActivity(snapshot, owner, request, tile, prepared, deadline);
+                if (tile.proof().sender != null) return reply(InteractionProtocol.INVALID);
+                long now = SystemClock.elapsedRealtime();
+                if (now >= deadline) return reply(InteractionProtocol.TIMEOUT);
+                var claim = operations.claimOrResumeTile(prepared, now);
+                if (claim == null || !claim.takeTileClick(NotificationInteraction.target(info), now))
+                    return reply(InteractionProtocol.INVALID);
+                return reply(InteractionProtocol.READY);
+            }
+            var proof = tileClicks.take(request.getBinder(InteractionProtocol.TILE_NONCE), owner, dialog, manager,
+                    SystemClock.elapsedRealtime());
+            if (proof == null || !tileWindowCurrent(proof)) return reply(InteractionProtocol.INVALID);
+            var target = NotificationInteraction.target(tileInfo(new android.content.ComponentName(proof.pkg, proof.cls), proof.user));
+            if (target == null) return reply(InteractionProtocol.INVALID);
+            var recovery = InteractionRecovery.prepare(List.of(target), runtimeEpoch, deadline, BackgroundStartProtection.Kind.SERVICE);
+            if (recovery.status() != InteractionProtocol.READY) return reply(recovery.status());
+            cancel = recovery.cancel();
+            if (!tileWindowCurrent(proof)) return reply(InteractionProtocol.INVALID);
+            var operation = new Binder();
+            InteractionOperations.Prepared prepared;
+            synchronized (this) {
+                long now = SystemClock.elapsedRealtime();
+                if (now >= deadline || !isCurrent() || trust != snapshot || revision != packageRevision
+                        || !sessions.isCurrent(owner) || !recovery.current().getAsBoolean()) return reply(InteractionProtocol.NOT_READY);
+                prepared = operations.publish(operation, owner, dialog, new TileRevision(proof, revision), List.of(target),
+                        () -> proof.valid && recovery.current().getAsBoolean(), cancel, now);
+                if (prepared == null) return reply(InteractionProtocol.CAPACITY);
+                if (!sessions.isCurrent(owner)) { operations.cancel(operation, owner); return reply(InteractionProtocol.NOT_READY); }
+                cancel = null;
+            }
+            Handlers.binder.postDelayed(() -> operations.expire(SystemClock.elapsedRealtime()), InteractionOperations.CLAIM_WINDOW_MS);
+            Bundle result = reply(InteractionProtocol.READY);
+            result.putBinder(InteractionProtocol.OPERATION, operation);
+            result.putLong(InteractionProtocol.EXPIRES_AT, prepared.expiresAt());
+            return result;
+        } catch (Throwable ignored) { return reply(InteractionProtocol.INVALID); }
+        finally { Binder.restoreCallingIdentity(identity); if (cancel != null) cancel.run(); }
+    }
+
+    private Bundle prepareTileActivity(Trust snapshot, InteractionSessions.Session owner, Bundle request,
+            TileRevision tile, InteractionOperations.Prepared tileOperation, long deadline) {
+        if (notifications == null || !AndroidHooks.canTrackNotificationActivity()) return reply(InteractionProtocol.NOT_READY);
+        deadline = Math.min(deadline, tileOperation.expiresAt());
+        if (SystemClock.elapsedRealtime() >= deadline) return reply(InteractionProtocol.TIMEOUT);
+        Runnable cancel = null;
+        try {
+            IBinder sender = request.getBinder(InteractionProtocol.PENDING_INTENT);
+            if (sender == null || sender != tile.proof().sender) return reply(InteractionProtocol.INVALID);
+            var candidate = notifications.resolveTileActivity(sender, tile.proof().user, owner.host().uid(), owner.host().pid(),
+                    (Intent) request.getParcelable(InteractionProtocol.FILL_IN), request.getString(InteractionProtocol.RESOLVED_TYPE),
+                    request.getInt(InteractionProtocol.LAUNCH_FLAGS), deadline);
+            if (candidate == null) return reply(SystemClock.elapsedRealtime() >= deadline
+                    ? InteractionProtocol.TIMEOUT : InteractionProtocol.INVALID);
+            var recovery = InteractionRecovery.prepare(candidate.targets(), runtimeEpoch, deadline);
+            if (recovery.status() != InteractionProtocol.READY) return reply(recovery.status());
+            cancel = recovery.cancel();
+            if (!tileWindowCurrent(tile.proof()) || notifications.ifCurrent(candidate.revision(), sender, () -> true) == null)
+                return reply(InteractionProtocol.INVALID);
+            var token = new Binder();
+            InteractionOperations.Prepared prepared;
+            synchronized (this) {
+                long now = SystemClock.elapsedRealtime();
+                if (now >= deadline || !isCurrent() || trust != snapshot || packageRevision != tile.packageRevision()
+                        || !sessions.isCurrent(owner) || !recovery.current().getAsBoolean()) return reply(InteractionProtocol.NOT_READY);
+                prepared = operations.publishUntil(token, owner, sender, candidate.revision(), candidate.targets(),
+                        () -> tile.proof().valid && recovery.current().getAsBoolean(), cancel, now, tileOperation.expiresAt());
+                if (prepared == null) return reply(InteractionProtocol.CAPACITY);
+                var claim = operations.claimOrResumeTile(tileOperation, now);
+                if (claim == null || !claim.takeTileClick(tileOperation.targets().get(0), now)) {
+                    operations.cancel(token, owner);
+                    return reply(InteractionProtocol.INVALID);
+                }
+                claim.finishTileClick(true);
+                cancel = null;
+            }
+            Handlers.binder.postDelayed(() -> operations.expire(SystemClock.elapsedRealtime()), InteractionOperations.CLAIM_WINDOW_MS);
+            Bundle result = reply(InteractionProtocol.READY);
+            result.putBinder(InteractionProtocol.OPERATION, token);
+            result.putLong(InteractionProtocol.EXPIRES_AT, prepared.expiresAt());
+            return result;
+        } catch (Throwable ignored) { return reply(InteractionProtocol.INVALID); }
+        finally { if (cancel != null) cancel.run(); }
+    }
+
+    public static Object tileWindowCandidate(IBinder nonce, IBinder dialog, int uid, int pid) {
+        var service = active;
+        if (service == null || !service.isCurrent()) return null;
+        var proof = service.tileClicks.candidate(nonce, uid, pid, dialog, SystemClock.elapsedRealtime());
+        return proof != null && service.sessions.isCurrent(proof.session) ? proof : null;
+    }
+
+    public static void confirmTileWindow(Object evidence, Object wms, Object window) {
+        var service = active;
+        if (service != null && service.isCurrent() && evidence instanceof TileClickEvidence.Proof proof
+                && service.sessions.isCurrent(proof.session))
+            service.tileClicks.confirm(proof, wms, window, SystemClock.elapsedRealtime());
+    }
+
+    private static boolean tileWindowCurrent(TileClickEvidence.Proof proof) {
+        if (proof == null || !proof.valid || proof.windowService == null || proof.window == null) return false;
+        Object wms = proof.windowService;
+        synchronized (CakeReflection.getObjectField(wms, "mGlobalLock")) {
+            return CakeReflection.callMethod(CakeReflection.getObjectField(wms, "mRoot"), "getWindowToken", proof.dialog) == proof.window;
+        }
+    }
+
+    public static void removeTileWindow(IBinder dialog) {
+        var service = active;
+        if (service != null && service.isCurrent()) service.tileClicks.removeDialog(dialog);
+    }
+
+    public static TileBinding claimTileBinding(IBinder token, Intent intent, int user, int uid, int pid, Object thread) {
+        var service = active;
+        if (service == null || !service.isCurrent() || !AndroidHooks.canTrackTileClick()
+                || token == null || intent == null || intent.getSelector() != null) return null;
+        var host = service.identify(service.trust, uid, pid);
+        if (host == null || host.kind() != InteractionHost.SYSTEM_UI || !(thread instanceof IInterface appThread)
+                || appThread.asBinder() != host.thread()) return null;
+        // Dialog transport is read from the server-owned revision, never inferred from package identity.
+        var prepared = service.operations.tileCandidateByToken(token, host, SystemClock.elapsedRealtime());
+        if (prepared == null || !(prepared.revision() instanceof TileRevision tile) || tile.packageRevision() != service.packageRevision
+                || !service.sessions.isCurrent(prepared.session())) return null;
+        var proof = tile.proof();
+        if (proof.user != user || !new android.content.ComponentName(proof.pkg, proof.cls).equals(intent.getComponent())
+                || tileManager(intent) != proof.manager) return null;
+        var claim = service.operations.claimOrResumeTile(prepared, SystemClock.elapsedRealtime());
+        return claim != null && claim.takeTileBind(prepared.targets().get(0), SystemClock.elapsedRealtime())
+                ? new TileBinding(service, claim, service.packageRevision) : null;
+    }
+
+    public static final class TileBinding {
+        private final HookInteractionService service;
+        private final InteractionOperations.Claim claim;
+        private final long revision;
+        private boolean matched;
+        TileBinding(HookInteractionService service, InteractionOperations.Claim claim, long revision) {
+            this.service = service; this.claim = claim; this.revision = revision;
+        }
+        public void resetMatch() { matched = false; }
+        public boolean matches(ServiceInfo info) {
+            matched = info != null && service.isCurrent() && service.packageRevision == revision
+                    && service.sessions.isCurrent(claim.prepared().session())
+                    && "android.permission.BIND_QUICK_SETTINGS_TILE".equals(info.permission)
+                    && claim.matchesTileBind(NotificationInteraction.target(info), SystemClock.elapsedRealtime());
+            return matched;
+        }
+        public void finish(boolean accepted) {
+            claim.deliveredTileBind(accepted && matched && service.isCurrent() && service.packageRevision == revision
+                    && service.sessions.isCurrent(claim.prepared().session()), SystemClock.elapsedRealtime());
+        }
+    }
+
+    @Override public Bundle getAttemptResult(IBinder session, IBinder attempt) {
+        var snapshot = trust;
+        int uid = Binder.getCallingUid();
+        if (!isCurrent() || !hasTrustedUid(snapshot, uid)) return reply(InteractionProtocol.NOT_READY);
+        var owner = sessions.find(snapshot, session, identify(snapshot, uid, Binder.getCallingPid()));
+        if (owner == null || owner.host().kind() != InteractionHost.SYSTEM_UI) return reply(InteractionProtocol.INVALID);
+        Bundle result = reply(InteractionProtocol.READY);
+        result.putInt(InteractionProtocol.ATTEMPT_RESULT, tileAttempts.take(attempt, owner, SystemClock.elapsedRealtime()));
+        return result;
+    }
+
+    /** Invoked at the original AMS bind entry, before Binder identity is cleared. */
+    public static TileAttempt claimTileAttempt(IBinder token, Intent intent, int user, int uid, int pid, Object thread) {
+        var service = active;
+        if (token == null || intent == null || intent.getComponent() == null || intent.getSelector() != null
+                || !AndroidHooks.canTrackTileBinding()
+                || service == null || !service.isCurrent()) return null;
+        var host = service.identify(service.trust, uid, pid);
+        if (host == null || host.kind() != InteractionHost.SYSTEM_UI || !(thread instanceof IInterface appThread)
+                || appThread.asBinder() != host.thread()) return null;
+        var component = intent.getComponent();
+        var item = service.tileAttempts.claim(token, host, tileManager(intent), component.getPackageName(), component.getClassName(), user,
+                SystemClock.elapsedRealtime());
+        return item == null || !service.sessions.isCurrent(item.session) ? null
+                : new TileAttempt(service, item, service.packageRevision);
+    }
+
+    private static IBinder tileManager(Intent intent) {
+        Bundle extras = intent.getExtras();
+        return extras == null ? null : extras.getBinder(InteractionProtocol.PLATFORM_TILE_TOKEN);
+    }
+
+    public static final class TileAttempt {
+        private final HookInteractionService service;
+        private final TileBindAttempts.Attempt attempt;
+        private final long revision;
+        private boolean blocked;
+
+        private TileAttempt(HookInteractionService service, TileBindAttempts.Attempt attempt, long revision) {
+            this.service = service; this.attempt = attempt; this.revision = revision;
+        }
+
+        public boolean matches(ServiceInfo info) {
+            return service.isCurrent() && revision == service.packageRevision && service.sessions.isCurrent(attempt.session)
+                    && info != null
+                    && "android.permission.BIND_QUICK_SETTINGS_TILE".equals(info.permission)
+                    && service.tileAttempts.matches(attempt, NotificationInteraction.target(info), SystemClock.elapsedRealtime());
+        }
+
+        public void blocked(ServiceInfo info) { if (matches(info)) blocked = true; }
+
+        public void finish(boolean accepted) {
+            if (service.isCurrent() && revision == service.packageRevision && service.sessions.isCurrent(attempt.session))
+                service.tileAttempts.finish(attempt, blocked, accepted, SystemClock.elapsedRealtime());
         }
     }
 
@@ -522,7 +841,20 @@ public final class HookInteractionService extends IHookInteractionService.Stub {
         int uid = Binder.getCallingUid();
         if (!isCurrent() || session == null || operation == null || !hasTrustedUid(snapshot, uid)) return;
         var owner = sessions.find(snapshot, session, identify(snapshot, uid, Binder.getCallingPid()));
-        if (owner != null) operations.cancel(operation, owner);
+        if (owner != null) {
+            var prepared = operations.tileCandidateByToken(operation, owner.host(), SystemClock.elapsedRealtime());
+            if (prepared != null && prepared.session() == owner && prepared.revision() instanceof TileRevision tile) {
+                if (outcome <= 0) {
+                    tile.proof().valid = false;
+                    operations.cancelTile(prepared, owner);
+                }
+                else {
+                    var claim = operations.claimOrResumeTile(prepared, SystemClock.elapsedRealtime());
+                    if (claim != null) claim.finishTileClick(true);
+                }
+            }
+            operations.cancel(operation, owner);
+        }
     }
 
     public static DispatchAuthorization claimNotification(IBinder token, IBinder sender, int uid, int pid,
@@ -719,6 +1051,8 @@ public final class HookInteractionService extends IHookInteractionService.Stub {
                 ? InteractionProtocol.NOTIFICATION_BODY | InteractionProtocol.NOTIFICATION_ACTION
                         | InteractionProtocol.NOTIFICATION_REMOTE_VIEW | InteractionProtocol.NOTIFICATION_REPLY : 0;
         result.putInt(InteractionProtocol.CAPABILITIES, notificationsReady
+                | (AndroidHooks.canTrackTileBinding() ? InteractionProtocol.TILE_BIND_ATTEMPT : 0)
+                | (AndroidHooks.canTrackTileClick() ? InteractionProtocol.TILE_CLICK : 0)
                 | (AndroidHooks.canTrackShareSelection() ? InteractionProtocol.SHARE_SELECTION : 0));
         return result;
     }

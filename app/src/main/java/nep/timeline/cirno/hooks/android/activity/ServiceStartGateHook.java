@@ -5,6 +5,7 @@ import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.os.Binder;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.IBinder;
 import android.os.UserHandle;
 import android.util.SparseArray;
@@ -16,6 +17,7 @@ import java.util.Map;
 import io.github.libxposed.api.XposedInterface.Chain;
 import nep.timeline.cirno.framework.HookTarget;
 import nep.timeline.cirno.binder.HookInteractionService;
+import nep.timeline.cirno.binder.InteractionProtocol;
 import nep.timeline.cirno.hooks.android.intent.PendingIntentDispatchHook;
 import nep.timeline.cirno.hooks.android.audio.SendMediaButtonHook;
 import nep.timeline.cirno.reflect.CakeReflection;
@@ -61,6 +63,9 @@ public final class ServiceStartGateHook extends ComponentGateHook {
         Method amsStart = method(AMS, "startService", ComponentName.class, entryStartArgs(sdk));
         Method amsBind = method(AMS, sdk <= 32 ? "bindIsolatedService" : "bindServiceInstance",
                 int.class, bindArgs(sdk));
+        if (sdk >= 33) deopt(method(AMS, "bindServiceInstance", int.class,
+                THREAD, IBinder.class, Intent.class, String.class, CONNECTION,
+                sdk < 34 ? int.class : long.class, String.class, String.class, int.class));
         Method start = method(SERVICES, "startServiceLocked", ComponentName.class, startArgs(sdk));
         Method bind = method(SERVICES, "bindServiceLocked", int.class, bindArgs(sdk));
         Method retrieve = method(SERVICES, "retrieveServiceLocked", LOOKUP, retrieveArgs(sdk));
@@ -125,21 +130,53 @@ public final class ServiceStartGateHook extends ComponentGateHook {
     }
 
     private Object entry(Chain chain, boolean binding) throws Throwable {
-        if (!isOperational()) return chain.proceed();
         Entry next = null;
+        Object[] forwarded = null;
+        HookInteractionService.TileAttempt attempt = null;
+        HookInteractionService.TileBinding tileBinding = null;
         try {
             var args = chain.getArgs();
             Intent intent = (Intent) args.get(binding ? 2 : 1);
-            var necessary = binding ? NecessaryServiceBindingHook.take(intent, args.get(4), (int) args.get(args.size() - 1)) : null;
-            var media = !binding && (boolean) args.get(3) ? SendMediaButtonHook.takeReceiver(null, intent,
-                    Binder.getCallingUid(), Binder.getCallingPid(), (int) args.get(6)) : null;
-            next = new Entry(intent, args.get(0), Binder.getCallingUid(),
-                    Binder.getCallingPid(), binding, null, necessary, binding ? args.get(4) : null, media);
+            IBinder marker = null;
+            IBinder operation = null;
+            if (binding && intent != null && (intent.hasExtra(InteractionProtocol.TILE_ATTEMPT_MARKER)
+                    || intent.hasExtra(InteractionProtocol.TILE_OPERATION_MARKER))) {
+                Bundle extras = intent.getExtras();
+                Bundle originalExtras = new Bundle(extras);
+                extras.remove(InteractionProtocol.TILE_ATTEMPT_MARKER);
+                extras.remove(InteractionProtocol.TILE_OPERATION_MARKER);
+                intent = new Intent(intent).replaceExtras(extras.isEmpty() ? null : extras);
+                forwarded = args.toArray();
+                forwarded[2] = intent;
+                try { marker = originalExtras.getBinder(InteractionProtocol.TILE_ATTEMPT_MARKER); }
+                catch (RuntimeException ignored) { /* malformed references are still removed */ }
+                try { operation = originalExtras.getBinder(InteractionProtocol.TILE_OPERATION_MARKER); }
+                catch (RuntimeException ignored) { /* malformed references are still removed */ }
+            }
+            if (isOperational()) {
+                if (binding && marker != null) attempt = HookInteractionService.claimTileAttempt(marker, intent,
+                        (int) args.get(args.size() - 1), Binder.getCallingUid(), Binder.getCallingPid(), args.get(0));
+                if (binding && operation != null) tileBinding = HookInteractionService.claimTileBinding(operation, intent,
+                        (int) args.get(args.size() - 1), Binder.getCallingUid(), Binder.getCallingPid(), args.get(0));
+                var necessary = binding ? NecessaryServiceBindingHook.take(intent, args.get(4), (int) args.get(args.size() - 1)) : null;
+                var media = !binding && (boolean) args.get(3) ? SendMediaButtonHook.takeReceiver(null, intent,
+                        Binder.getCallingUid(), Binder.getCallingPid(), (int) args.get(6)) : null;
+                next = new Entry(intent, args.get(0), Binder.getCallingUid(), Binder.getCallingPid(), binding,
+                        null, necessary, binding ? args.get(4) : null, media, attempt, tileBinding);
+            }
         } catch (Throwable ignored) { /* original entry handles malformed args */ }
         Entry previous = entries.get();
         set(entries, next);
-        try { return chain.proceed(); }
-        finally { set(entries, previous); }
+        boolean accepted = false;
+        try {
+            Object result = forwarded == null ? chain.proceed() : chain.proceed(forwarded);
+            accepted = binding && result instanceof Integer value && value > 0;
+            return result;
+        } finally {
+            if (attempt != null) try { attempt.finish(accepted); } catch (Throwable ignored) { /* preserve platform result */ }
+            if (tileBinding != null) try { tileBinding.finish(accepted); } catch (Throwable ignored) { /* preserve platform result */ }
+            set(entries, previous);
+        }
     }
 
     private Object pendingIntentEntry(Chain chain) throws Throwable {
@@ -149,7 +186,7 @@ public final class ServiceStartGateHook extends ComponentGateHook {
             var args = chain.getArgs();
             var pi = PendingIntentDispatchHook.current();
             if (pi != null && pi.isService((int) args.get(0), args.get(4), (boolean) args.get(3))) {
-                next = new Entry((Intent) args.get(1), pi.appThread(), pi.uid(), pi.pid(), false, pi, null, null, null);
+                next = new Entry((Intent) args.get(1), pi.appThread(), pi.uid(), pi.pid(), false, pi, null, null, null, null, null);
             }
         } catch (Throwable ignored) { /* uncorrelated system operation */ }
         Entry previous = entries.get();
@@ -182,12 +219,20 @@ public final class ServiceStartGateHook extends ComponentGateHook {
                     caller = PendingIntentDispatchHook.automatic(pi) ? CallerState.BACKGROUND
                             : classifyPid(ams, entry.uid, entry.pid, entry.thread);
                 }
+                var tileAttempt = binding && entry != null && entry.intent == intent && entry.thread == args.get(0)
+                        && entry.connection == args.get(4) ? entry.tileAttempt : null;
+                var tileBinding = binding && entry != null && entry.intent == intent && entry.thread == args.get(0)
+                        && entry.connection == args.get(4) ? entry.tileBinding : null;
+                // Only the final verified TileService is an automatic tile bind. A changed
+                // target cannot inherit SystemUI visibility or the original classification.
+                if (tileAttempt != null || tileBinding != null) caller = CallerState.UNKNOWN;
                 var authorization = pi == null ? null : PendingIntentDispatchHook.authorization(pi.actual());
                 var necessary = binding && entry != null && entry.intent == intent && entry.thread == args.get(0)
                         && entry.connection == args.get(4) ? entry.necessary : null;
                 var media = !binding && entry != null && entry.intent == intent && entry.thread == args.get(0) ? entry.media : null;
-                if (caller != CallerState.UNKNOWN || authorization != null || necessary != null || pi != null || media != null)
-                    next = new Operation(services, ams, intent, caller, authorization, necessary, pi, media, foreground);
+                if (caller != CallerState.UNKNOWN || authorization != null || necessary != null || pi != null || media != null
+                        || tileAttempt != null || tileBinding != null)
+                    next = new Operation(services, ams, intent, caller, authorization, necessary, pi, media, foreground, tileAttempt, tileBinding);
             }
         } catch (Throwable ignored) { /* no decision for unknown system operations */ }
         Operation previous = operations.get();
@@ -340,6 +385,7 @@ public final class ServiceStartGateHook extends ComponentGateHook {
     private boolean denied(Operation operation, Object record) {
         operation.finalInfo = null;
         operation.media = false;
+        if (operation.tileBinding != null) operation.tileBinding.resetMatch();
         if (record == null || operation.lookup.user < 0) return false;
         ServiceInfo info = (ServiceInfo) CakeReflection.getObjectField(record, "serviceInfo");
         String pkg = (String) CakeReflection.getObjectField(record, "packageName");
@@ -363,8 +409,14 @@ public final class ServiceStartGateHook extends ComponentGateHook {
         if (operation.caller == CallerState.FOREGROUND || (operation.necessary != null && authorized) || operation.media) {
             operation.finalInfo = info;
         }
-        return !operation.foreground && enforcing() && BackgroundStartGate.evaluate(pkg, user, info.applicationInfo.uid, operation.caller, authorized || operation.media)
-                .decision() == Decision.BLOCK;
+        boolean tile = operation.tileAttempt != null && operation.tileAttempt.matches(info);
+        if (operation.tileBinding != null && operation.tileBinding.matches(info)) authorized = true;
+        if (tile) operation.finalInfo = info;
+        boolean blocked = !operation.foreground && enforcing()
+                && BackgroundStartGate.evaluate(pkg, user, info.applicationInfo.uid,
+                        tile ? CallerState.BACKGROUND : operation.caller, authorized || operation.media).decision() == Decision.BLOCK;
+        if (blocked && tile) operation.tileAttempt.blocked(info);
+        return blocked;
     }
 
     private static <T> void set(ThreadLocal<T> local, T value) {
@@ -374,7 +426,8 @@ public final class ServiceStartGateHook extends ComponentGateHook {
 
     private record Entry(Intent intent, Object thread, int uid, int pid, boolean binding,
             PendingIntentDispatchHook.Dispatch pi, NecessaryServiceBindingHook.Transport necessary, Object connection,
-            SendMediaButtonHook.MediaReceiver media) {}
+            SendMediaButtonHook.MediaReceiver media, HookInteractionService.TileAttempt tileAttempt,
+            HookInteractionService.TileBinding tileBinding) {}
 
     private static final class Operation {
         final Object services, ams;
@@ -385,6 +438,8 @@ public final class ServiceStartGateHook extends ComponentGateHook {
         final PendingIntentDispatchHook.Dispatch pi;
         final SendMediaButtonHook.MediaReceiver directMedia;
         final boolean foreground;
+        final HookInteractionService.TileAttempt tileAttempt;
+        final HookInteractionService.TileBinding tileBinding;
         ServiceInfo finalInfo;
         BackgroundStartProtection.Lease recovery;
         boolean taken, media;
@@ -392,7 +447,8 @@ public final class ServiceStartGateHook extends ComponentGateHook {
 
         Operation(Object services, Object ams, Intent intent, CallerState caller,
                 HookInteractionService.DispatchAuthorization authorization, NecessaryServiceBindingHook.Transport necessary,
-                PendingIntentDispatchHook.Dispatch pi, SendMediaButtonHook.MediaReceiver directMedia, boolean foreground) {
+                PendingIntentDispatchHook.Dispatch pi, SendMediaButtonHook.MediaReceiver directMedia, boolean foreground,
+                HookInteractionService.TileAttempt tileAttempt, HookInteractionService.TileBinding tileBinding) {
             this.services = services;
             this.ams = ams;
             this.intent = intent;
@@ -402,6 +458,8 @@ public final class ServiceStartGateHook extends ComponentGateHook {
             this.pi = pi;
             this.directMedia = directMedia;
             this.foreground = foreground;
+            this.tileAttempt = tileAttempt;
+            this.tileBinding = tileBinding;
         }
     }
 

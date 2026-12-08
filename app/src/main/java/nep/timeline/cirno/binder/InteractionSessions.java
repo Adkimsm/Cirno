@@ -54,6 +54,12 @@ final class InteractionSessions {
         return session != null && session.token == token && session.host.matches(host) ? session : null;
     }
 
+    synchronized Session findClient(Object snapshot, Host host, long clientEpoch) {
+        if (closed || host == null || snapshot == null || snapshot != trustSnapshot) return null;
+        Session session = byPid.get(host.pid);
+        return session != null && session.clientEpoch == clientEpoch && session.host.matches(host) ? session : null;
+    }
+
     synchronized boolean isCurrent(Session session) {
         return !closed && byPid.get(session.host.pid) == session;
     }

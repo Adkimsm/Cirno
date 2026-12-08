@@ -14,16 +14,21 @@ final class InteractionOperations {
     record Target(String packageName, String className, int uid, int userId, long version) {}
 
     private final IdentityHashMap<Object, Prepared> entries = new IdentityHashMap<>();
-    private final IdentityHashMap<Prepared, Boolean> claimed = new IdentityHashMap<>();
+    private final IdentityHashMap<Prepared, Claim> claimed = new IdentityHashMap<>();
 
     record Prepared(Object token, InteractionSessions.Session session, Object source,
                     Object revision, List<Target> targets, BooleanSupplier current, Runnable cancel, long expiresAt) {}
 
     synchronized Prepared publish(Object token, InteractionSessions.Session session, Object source,
             Object revision, List<Target> targets, BooleanSupplier current, Runnable cancel, long now) {
+        return publishUntil(token, session, source, revision, targets, current, cancel, now, now + CLAIM_WINDOW_MS);
+    }
+
+    synchronized Prepared publishUntil(Object token, InteractionSessions.Session session, Object source,
+            Object revision, List<Target> targets, BooleanSupplier current, Runnable cancel, long now, long expiresAt) {
         prune(now);
         if (token == null || session == null || source == null || revision == null || current == null
-                || cancel == null || targets.isEmpty()
+                || cancel == null || targets.isEmpty() || expiresAt <= now
                 || targets.size() > MAX_STEPS || entries.containsKey(token)
                 || entries.size() + claimed.size() >= GLOBAL_CAPACITY) return null;
         int count = 0;
@@ -33,7 +38,8 @@ final class InteractionOperations {
         for (Prepared item : claimed.keySet()) {
             if (item.session().host().matches(session.host()) && ++count >= HOST_CAPACITY) return null;
         }
-        Prepared item = new Prepared(token, session, source, revision, List.copyOf(targets), current, cancel, now + CLAIM_WINDOW_MS);
+        Prepared item = new Prepared(token, session, source, revision, List.copyOf(targets), current, cancel,
+                Math.min(expiresAt, now + CLAIM_WINDOW_MS));
         entries.put(token, item);
         return item;
     }
@@ -55,8 +61,32 @@ final class InteractionOperations {
         prune(now);
         if (expected == null || entries.get(expected.token()) != expected || !expected.current().getAsBoolean()) return null;
         entries.remove(expected.token());
-        claimed.put(expected, Boolean.TRUE);
-        return new Claim(this, expected);
+        var claim = new Claim(this, expected);
+        claimed.put(expected, claim);
+        return claim;
+    }
+
+    synchronized Prepared tileCandidate(Object token, InteractionSessions.Host caller, Object source, long now) {
+        Prepared item = candidate(token, caller, source, now);
+        if (item != null) return item;
+        for (Prepared active : claimed.keySet())
+            if (active.token() == token && active.source() == source && active.session().host().matches(caller)) return active;
+        return null;
+    }
+
+    synchronized Claim claimOrResumeTile(Prepared expected, long now) {
+        prune(now);
+        Claim active = claimed.get(expected);
+        return active != null && active.isCurrentLocked(now) ? active : claim(expected, now);
+    }
+
+    synchronized Prepared tileCandidateByToken(Object token, InteractionSessions.Host host, long now) {
+        prune(now);
+        Prepared pending = entries.get(token);
+        if (pending != null && pending.session().host().matches(host)) return pending;
+        for (Prepared active : claimed.keySet())
+            if (active.token() == token && active.session().host().matches(host)) return active;
+        return null;
     }
 
     synchronized void cancel(Object token, InteractionSessions.Session session) {
@@ -65,6 +95,11 @@ final class InteractionOperations {
             entries.remove(token);
             item.cancel().run();
         }
+    }
+
+    synchronized void cancelTile(Prepared item, InteractionSessions.Session session) {
+        if (item == null || item.session() != session) return;
+        if (entries.remove(item.token(), item) || claimed.remove(item) != null) item.cancel().run();
     }
 
     synchronized void invalidate(InteractionSessions.Session session) {
@@ -100,6 +135,7 @@ final class InteractionOperations {
         private int delivered;
         private boolean failed;
         private boolean broadcast;
+        private boolean tile, tileBinding, tileBound, tileClicked, tileClickFinished, tileClickAccepted;
         private final java.util.BitSet broadcastSteps = new java.util.BitSet(MAX_STEPS);
 
         private Claim(InteractionOperations operations, Prepared prepared) {
@@ -119,7 +155,7 @@ final class InteractionOperations {
 
         boolean take(Target actual, long now) {
             synchronized (operations) {
-                if (broadcast || !isCurrentLocked(now) || next != delivered || next >= prepared.targets().size()) return false;
+                if (tile || broadcast || !isCurrentLocked(now) || next != delivered || next >= prepared.targets().size()) return false;
                 if (!prepared.targets().get(next).equals(actual)) {
                     failed = true;
                     return false;
@@ -137,7 +173,7 @@ final class InteractionOperations {
 
         boolean canTake(long now) {
             synchronized (operations) {
-                return isCurrentLocked(now) && next == delivered && next < prepared.targets().size();
+                return !tile && isCurrentLocked(now) && next == delivered && next < prepared.targets().size();
             }
         }
 
@@ -155,7 +191,7 @@ final class InteractionOperations {
         /** Broadcast resolution can split and reorder receivers, but cannot add or replay one. */
         boolean enqueueBroadcast(int index, Target actual, long now) {
             synchronized (operations) {
-                if (next != 0 || delivered != 0 || !isCurrentLocked(now) || index < 0 || index >= prepared.targets().size()
+                if (tile || next != 0 || delivered != 0 || !isCurrentLocked(now) || index < 0 || index >= prepared.targets().size()
                         || !prepared.targets().get(index).equals(actual) || broadcastSteps.get(index)) return false;
                 broadcast = true;
                 broadcastSteps.set(index);
@@ -165,7 +201,7 @@ final class InteractionOperations {
 
         boolean canEnqueueBroadcast(int index, long now) {
             synchronized (operations) {
-                return next == 0 && delivered == 0 && isCurrentLocked(now) && index >= 0
+                return !tile && next == 0 && delivered == 0 && isCurrentLocked(now) && index >= 0
                         && index < prepared.targets().size() && !broadcastSteps.get(index);
             }
         }
@@ -187,6 +223,53 @@ final class InteractionOperations {
             synchronized (operations) {
                 operations.finish(prepared, success && !failed && !broadcast && delivered == prepared.targets().size());
             }
+        }
+
+        boolean takeTileBind(Target actual, long now) {
+            synchronized (operations) {
+                if (!tileCurrent(actual, now) || tileBinding || tileBound || tileClicked) return false;
+                tile = true;
+                tileBinding = true;
+                return true;
+            }
+        }
+
+        boolean matchesTileBind(Target actual, long now) {
+            synchronized (operations) { return tileBinding && tileCurrent(actual, now); }
+        }
+
+        void deliveredTileBind(boolean accepted, long now) {
+            synchronized (operations) {
+                if (!operations.claimed.containsKey(prepared) || !tileBinding) return;
+                accepted = accepted && isCurrentLocked(now);
+                tileBinding = false;
+                tileBound = accepted;
+                if (!accepted) { failed = true; operations.finish(prepared, false); }
+                else if (tileClickFinished) operations.finish(prepared, tileClickAccepted && !failed);
+            }
+        }
+
+        boolean takeTileClick(Target actual, long now) {
+            synchronized (operations) {
+                if (!tileCurrent(actual, now) || tileClicked) return false;
+                tile = true;
+                tileClicked = true;
+                return true;
+            }
+        }
+
+        void finishTileClick(boolean success) {
+            synchronized (operations) {
+                if (!tileClicked || tileClickFinished) return;
+                tileClickFinished = true;
+                tileClickAccepted = success;
+                if (!success || !tileBinding) operations.finish(prepared, success && !failed && prepared.current().getAsBoolean());
+            }
+        }
+
+        private boolean tileCurrent(Target actual, long now) {
+            return !broadcast && next == 0 && delivered == 0 && isCurrentLocked(now)
+                    && prepared.targets().size() == 1 && prepared.targets().get(0).equals(actual);
         }
     }
 }

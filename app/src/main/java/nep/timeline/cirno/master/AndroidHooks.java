@@ -96,6 +96,7 @@ public class AndroidHooks {
     private static volatile ShareActivityDispatchHook sShareActivityDispatchHook;
     private static volatile InteractionBroadcastHook sInteractionBroadcastHook;
     private static QuietProfileContinuationHook sQuietProfileContinuationHook;
+    private static volatile nep.timeline.cirno.hooks.android.activity.TileWindowTokenHook sTileWindowTokenHook;
 
     public static boolean canTrackNotificationActivity() {
         var dispatch = sPendingIntentDispatchHook;
@@ -106,6 +107,16 @@ public class AndroidHooks {
     public static boolean canTrackNotificationService() {
         var service = sServiceStartGateHook;
         return canTrackNotificationActivity() && service != null && service.isOperational();
+    }
+
+    public static boolean canTrackTileBinding() {
+        var service = sServiceStartGateHook;
+        return service != null && service.isOperational();
+    }
+
+    public static boolean canTrackTileClick() {
+        var window = sTileWindowTokenHook;
+        return canTrackTileBinding() && window != null && window.isOperational();
     }
 
     public static boolean canTrackNotificationBroadcast() {
@@ -239,6 +250,8 @@ public class AndroidHooks {
                 sServiceStartGateHook = new ServiceStartGateHook(classLoader);
                 sServiceStartGateHook.install();
                 if (sServiceStartGateHook.isOperational()) {
+                    sTileWindowTokenHook = new nep.timeline.cirno.hooks.android.activity.TileWindowTokenHook(classLoader);
+                    sTileWindowTokenHook.install();
                     sNecessaryServiceBindingHook = new NecessaryServiceBindingHook(classLoader);
                     sNecessaryServiceBindingHook.install();
                 }
@@ -280,6 +293,10 @@ public class AndroidHooks {
     public static void stopForHotReload() {
         long backgroundStartEpoch = BackgroundStartRuntime.beginStopping();
         HookInteractionService.stopForHotReload();
+        if (sTileWindowTokenHook != null) {
+            sTileWindowTokenHook.unhook();
+            sTileWindowTokenHook = null;
+        }
         if (sQuietProfileContinuationHook != null) {
             sQuietProfileContinuationHook.unhook();
             sQuietProfileContinuationHook = null;

@@ -41,6 +41,18 @@ public class InteractionSessionsTest {
         assertNull(sessions.find(trust, second.token(), host));
     }
 
+    @Test public void capabilityRefreshReusesOnlySameClientAndProcessInstance() {
+        var host = host(42);
+        var value = session(host);
+        sessions.publish(trust, value, () -> true);
+        assertSame(value, sessions.findClient(trust, host, 1));
+        assertNull(sessions.findClient(trust, host, 2));
+        assertNull(sessions.findClient(trust, host(42), 1));
+        assertNull(sessions.findClient(new Object(), host, 1));
+        sessions.remove(value);
+        assertNull(sessions.findClient(trust, host, 1));
+    }
+
     @Test public void changedTrustAndStopInvalidateInFlightHandshake() {
         var value = session(host(42));
         sessions.publish(trust, value, () -> true);

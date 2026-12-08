@@ -87,6 +87,8 @@ public class BroadcastIntentHook extends MethodHook {
                 }
 
                 if (ACTION_TILE_CLICK.equals(action)) {
+                    if (nep.timeline.cirno.BuildConfig.DEBUG && android.os.Build.VERSION.SDK_INT >= 31
+                            && android.os.Build.VERSION.SDK_INT <= 36) return;
                     String packageName = intent.getStringExtra("package_name");
                     if (packageName != null) {
                         postTileClickUnfreeze(packageName, userId);
