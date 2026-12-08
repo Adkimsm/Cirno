@@ -19,6 +19,214 @@ import io.github.libxposed.api.XposedInterface.Chain;
 /** Real callback execution across threads; does not install platform hooks or use Binder IPC. */
 @RunWith(AndroidJUnit4.class)
 public class TileCallbackTest {
+    public static final class PendingManager {
+        public boolean hasPendingBind() { return true; }
+    }
+    public static final class PendingTile {
+        public final android.service.quicksettings.Tile mTile;
+        public final PendingManager mServiceManager = new PendingManager();
+        PendingTile() throws Exception {
+            var constructor = android.service.quicksettings.Tile.class.getDeclaredConstructor();
+            constructor.setAccessible(true);
+            mTile = constructor.newInstance();
+        }
+        public boolean isAvailable() { return true; }
+    }
+    public static final class DisplayState { public int state; }
+    public static final class RetryManager {
+        public boolean mBound = true, mIsBound;
+        public boolean mUnbindImmediate;
+        public final android.os.Handler mHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+        public final java.util.concurrent.Executor mExecutor = Runnable::run;
+        final AtomicInteger calls = new AtomicInteger();
+        public void setBindService(boolean bind) {
+            if (mUnbindImmediate) { mUnbindImmediate = false; return; }
+            calls.incrementAndGet();
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    @Test public void aRealClickCanRetryOnlyOnceEvenWhenThePlatformBindFails() throws Exception {
+        var hook = new TileInteractionHook(getClass().getClassLoader());
+        setField(hook, "ready", true);
+        var manager = new RetryManager();
+        manager.mUnbindImmediate = true; // platform flush cancellation is not a bind attempt
+        Class<?> clickType = Class.forName(TileInteractionHook.class.getName() + "$Click");
+        var constructor = clickType.getDeclaredConstructors()[0];
+        constructor.setAccessible(true);
+        Object click = constructor.newInstance(manager, new ComponentName("app", "app.Tile"), 0, null,
+                new Binder(), new Binder(), null);
+        var deadline = clickType.getDeclaredField("expiresAt");
+        deadline.setAccessible(true);
+        deadline.setLong(click, SystemClock.elapsedRealtime() + 5_000);
+        var map = TileInteractionHook.class.getDeclaredField("clicks");
+        map.setAccessible(true);
+        ((IdentityHashMap<Object, Object>) map.get(hook)).put(manager, click);
+        var retry = TileInteractionHook.class.getDeclaredMethod("retry", clickType);
+        retry.setAccessible(true);
+        retry.invoke(hook, click);
+        retry.invoke(hook, click);
+        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+        assertEquals(1, manager.calls.get());
+        assertFalse(manager.mIsBound);
+        assertTrue(manager.mBound);
+    }
+    public static final class LegacyServices extends Binder {
+        public final android.util.ArrayMap<Object, Object> mServices = new android.util.ArrayMap<>();
+    }
+    public static final class LegacyServiceManager {
+        public final Object mStateManager;
+        LegacyServiceManager(Object manager) { mStateManager = manager; }
+    }
+    public static final class LegacyManager {
+        public final android.content.Intent mIntent = new android.content.Intent();
+        public final android.os.Handler mHandler;
+        final LegacyServices owner;
+        final java.util.concurrent.CountDownLatch invoked = new java.util.concurrent.CountDownLatch(1);
+        final AtomicInteger calls = new AtomicInteger();
+        volatile boolean heldMonitor, hadClick;
+        final ThreadLocal<?> click;
+        LegacyManager(android.os.Handler handler, LegacyServices owner, ThreadLocal<?> click) {
+            mHandler = handler; this.owner = owner; this.click = click;
+            var extras = new android.os.Bundle();
+            extras.putBinder("test.service", owner);
+            mIntent.replaceExtras(extras);
+        }
+        public void setBindService(boolean bind) {
+            heldMonitor = Thread.holdsLock(owner.mServices);
+            hadClick = click.get() != null;
+            calls.incrementAndGet();
+            invoked.countDown();
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    @Test public void legacyHeldMonitorBindRunsOnOriginalHandlerWithoutBorrowingClick() throws Throwable {
+        var thread = new android.os.HandlerThread("tile-test");
+        thread.start();
+        try {
+            var hook = new TileInteractionHook(getClass().getClassLoader());
+            setField(hook, "ready", true);
+            setField(hook, "tileServicesClass", LegacyServices.class);
+            setField(hook, "platformServiceKey", "test.service");
+            var sourceField = TileInteractionHook.class.getDeclaredField("buildingClick");
+            sourceField.setAccessible(true);
+            var source = (ThreadLocal<Object>) sourceField.get(hook);
+            var owner = new LegacyServices();
+            var manager = new LegacyManager(new android.os.Handler(thread.getLooper()), owner, source);
+            owner.mServices.put(new Object(), new LegacyServiceManager(manager));
+            var dispatch = TileInteractionHook.class.getDeclaredMethod("dispatchLegacyBind", Object.class);
+            dispatch.setAccessible(true);
+            assertFalse((boolean) dispatch.invoke(hook, manager)); // ordinary calls stay synchronous
+            synchronized (owner.mServices) {
+                source.set(new Object());
+                try { assertTrue((boolean) dispatch.invoke(hook, manager)); }
+                finally { source.remove(); }
+                assertEquals(0, manager.calls.get());
+            }
+            assertTrue(manager.invoked.await(5, TimeUnit.SECONDS));
+            assertEquals(1, manager.calls.get());
+            assertFalse(manager.heldMonitor);
+            assertFalse(manager.hadClick);
+        } finally { thread.quitSafely(); thread.join(5_000); }
+    }
+
+    @Test public void removedLegacyManagerCannotRunQueuedBind() throws Exception {
+        var thread = new android.os.HandlerThread("tile-removed-test");
+        thread.start();
+        try {
+            var hook = new TileInteractionHook(getClass().getClassLoader());
+            setField(hook, "ready", true);
+            setField(hook, "tileServicesClass", LegacyServices.class);
+            setField(hook, "platformServiceKey", "test.service");
+            var handler = new android.os.Handler(thread.getLooper());
+            var owner = new LegacyServices();
+            var manager = new LegacyManager(handler, owner, new ThreadLocal<>());
+            var dispatch = TileInteractionHook.class.getDeclaredMethod("dispatchLegacyBind", Object.class);
+            dispatch.setAccessible(true);
+            synchronized (owner.mServices) {
+                owner.mServices.put(new Object(), new LegacyServiceManager(manager));
+                assertTrue((boolean) dispatch.invoke(hook, manager));
+                owner.mServices.clear();
+            }
+            var drained = new java.util.concurrent.CountDownLatch(1);
+            handler.post(drained::countDown);
+            assertTrue(drained.await(5, TimeUnit.SECONDS));
+            assertEquals(0, manager.calls.get());
+        } finally { thread.quitSafely(); thread.join(5_000); }
+    }
+
+    @Test public void legacyUnbindCancelsOriginalHandlerCallbackBeforeItRuns() throws Exception {
+        var thread = new android.os.HandlerThread("tile-cancel-test");
+        thread.start();
+        var release = new java.util.concurrent.CountDownLatch(1);
+        try {
+            var hook = new TileInteractionHook(getClass().getClassLoader());
+            setField(hook, "ready", true);
+            setField(hook, "tileServicesClass", LegacyServices.class);
+            setField(hook, "platformServiceKey", "test.service");
+            var handler = new android.os.Handler(thread.getLooper());
+            var blocked = new java.util.concurrent.CountDownLatch(1);
+            handler.post(() -> {
+                blocked.countDown();
+                try { release.await(5, TimeUnit.SECONDS); }
+                catch (InterruptedException error) { Thread.currentThread().interrupt(); }
+            });
+            assertTrue(blocked.await(5, TimeUnit.SECONDS));
+            var owner = new LegacyServices();
+            var manager = new LegacyManager(handler, owner, new ThreadLocal<>());
+            owner.mServices.put(new Object(), new LegacyServiceManager(manager));
+            var dispatch = TileInteractionHook.class.getDeclaredMethod("dispatchLegacyBind", Object.class);
+            dispatch.setAccessible(true);
+            synchronized (owner.mServices) { assertTrue((boolean) dispatch.invoke(hook, manager)); }
+            var cancel = TileInteractionHook.class.getDeclaredMethod("cancelDispatch", Object.class);
+            cancel.setAccessible(true);
+            cancel.invoke(hook, manager);
+            release.countDown();
+            var drained = new java.util.concurrent.CountDownLatch(1);
+            handler.post(drained::countDown);
+            assertTrue(drained.await(5, TimeUnit.SECONDS));
+            assertEquals(0, manager.calls.get());
+        } finally { release.countDown(); thread.quitSafely(); thread.join(5_000); }
+    }
+
+    private static void setField(TileInteractionHook hook, String name, Object value) throws Exception {
+        var field = TileInteractionHook.class.getDeclaredField(name);
+        field.setAccessible(true);
+        field.set(hook, value);
+    }
+
+    @SuppressWarnings("unchecked")
+    @Test public void pendingViewKeepsUnavailableStateAndOriginalAccessibilityClickListener() throws Throwable {
+        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+            try {
+                var hook = new TileInteractionHook(getClass().getClassLoader());
+                var ready = TileInteractionHook.class.getDeclaredField("ready");
+                ready.setAccessible(true);
+                ready.setBoolean(hook, true);
+                var view = new android.view.View(androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().getTargetContext());
+                var tile = new PendingTile();
+                var views = TileInteractionHook.class.getDeclaredField("tileViews");
+                views.setAccessible(true);
+                ((java.util.Map<Object, java.lang.ref.WeakReference<Object>>) views.get(hook))
+                        .put(view, new java.lang.ref.WeakReference<>(tile));
+                var calls = new AtomicInteger();
+                view.setOnClickListener(ignored -> calls.incrementAndGet());
+                var shown = new DisplayState(); // STATE_UNAVAILABLE, left unchanged
+                invoke(hook, "updateView", view, new Object[]{shown}, () -> view.setClickable(false));
+                assertEquals(0, shown.state);
+                assertEquals(android.service.quicksettings.Tile.STATE_INACTIVE, tile.mTile.getState());
+                assertTrue(view.isClickable());
+                assertTrue(view.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK, null));
+                assertEquals(1, calls.get());
+                tile.mTile.setState(android.service.quicksettings.Tile.STATE_UNAVAILABLE);
+                invoke(hook, "updateView", view, new Object[]{shown}, () -> view.setClickable(false));
+                assertFalse(view.isClickable());
+                assertEquals(1, calls.get());
+            } catch (Throwable error) { throw new AssertionError(error); }
+        });
+    }
+
     @SuppressWarnings("unchecked")
     @Test public void queuedBindCarriesOnlyItsOriginalManagerAndOperation() throws Throwable {
         var hook = new TileInteractionHook(getClass().getClassLoader());

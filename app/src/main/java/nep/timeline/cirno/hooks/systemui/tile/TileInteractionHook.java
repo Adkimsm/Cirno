@@ -32,6 +32,8 @@ public final class TileInteractionHook extends MethodHook {
     private static final String OWNER = "com.android.systemui.qs.external.TileLifecycleManager";
     private volatile boolean ready;
     private final TileDeferredBindings deferred = new TileDeferredBindings();
+    private final TileBindDispatch bindDispatch = new TileBindDispatch();
+    private final java.util.WeakHashMap<Object, java.lang.ref.WeakReference<Object>> tileViews = new java.util.WeakHashMap<>();
     private final ThreadLocal<Click> buildingClick = new ThreadLocal<>();
     private final ThreadLocal<Click> deliveringClick = new ThreadLocal<>();
     private final ThreadLocal<ClickDrain> drainingClick = new ThreadLocal<>();
@@ -59,6 +61,7 @@ public final class TileInteractionHook extends MethodHook {
         IBinder sender;
         Object uiHandler;
         boolean queued; // guarded by clicks; only set after the platform queues MSG_ON_CLICK
+        boolean bindAttempted; // guarded by clicks; no retry of an actual failed click bind
         Click(Object manager, ComponentName component, int user, Context context, IBinder dialog,
                 IBinder managerToken, SystemUiInteractionClient.Connection connection) {
             this.manager = manager; this.component = component; this.user = user; this.context = context;
@@ -93,6 +96,7 @@ public final class TileInteractionHook extends MethodHook {
         requireField(owner, "mHandler", Handler.class);
         requireField(owner, "mBound", sdk <= 33 ? boolean.class : java.util.concurrent.atomic.AtomicBoolean.class);
         requireField(owner, "mIsBound", sdk <= 33 ? boolean.class : java.util.concurrent.atomic.AtomicBoolean.class);
+        requireField(owner, "mUnbindImmediate", sdk <= 33 ? boolean.class : java.util.concurrent.atomic.AtomicBoolean.class);
         if (sdk >= 34) requireField(owner, "mExecutor",
                 CakeReflection.findClass("com.android.systemui.util.concurrency.DelayableExecutor", classLoader));
         requireField(owner, sdk <= 34 ? "mWrapper" : "mOptionalWrapper", sdk <= 34
@@ -121,6 +125,18 @@ public final class TileInteractionHook extends MethodHook {
         requireField(custom, "mService", CakeReflection.findClass("android.service.quicksettings.IQSTileService", null));
         Method click = CakeReflection.findMethodExact(custom, "handleClick", sdk <= 34 ? android.view.View.class
                 : CakeReflection.findClass("com.android.systemui.animation.Expandable", classLoader));
+        Class<?> view = CakeReflection.findClass("com.android.systemui.qs.tileimpl.QSTileViewImpl", classLoader);
+        Class<?> qsTile = CakeReflection.findClass("com.android.systemui.plugins.qs.QSTile", classLoader);
+        Method initView = checked(view, "init", void.class, qsTile);
+        Method updateView = checked(view, "handleStateChanged", void.class,
+                CakeReflection.findClass(qsTile.getName() + "$State", classLoader));
+        Class<?> record = CakeReflection.findClass("com.android.systemui.qs.QSPanelControllerBase$TileRecord", classLoader);
+        requireField(record, "tile", qsTile);
+        requireField(record, "tileView", CakeReflection.findClass("com.android.systemui.plugins.qs.QSTileView", classLoader));
+        Method draw = checked(CakeReflection.findClass("com.android.systemui.qs.QSPanel", classLoader), "drawTile", void.class,
+                record, CakeReflection.findClass(qsTile.getName() + "$State", classLoader));
+        checked(custom, "isAvailable", boolean.class);
+        checked(serviceManager, "hasPendingBind", boolean.class);
         Method add = CakeReflection.findMethodExact(CakeReflection.findClass("android.view.IWindowManager$Stub$Proxy", null),
                 "addWindowToken", IBinder.class, int.class, int.class, Bundle.class);
         Method onClick = CakeReflection.findMethodExact(owner, "onClick", IBinder.class);
@@ -138,7 +154,8 @@ public final class TileInteractionHook extends MethodHook {
         var targets = new java.util.ArrayList<>(List.of(hook(lifecycle, this::bind), hook(contextBind, this::contextBind),
                 hook(destroy, this::invalidate), hook(change, this::invalidate), hook(click, this::click),
                 hook(add, this::addWindow), hook(onClick, this::onClick), hook(sendClick, this::sendClick),
-                hook(queue, this::queueClick), hook(drain, this::drainClicks)));
+                hook(queue, this::queueClick), hook(drain, this::drainClicks),
+                hook(initView, this::initView), hook(draw, this::drawTile), hook(updateView, this::updateView)));
         if (sdk >= 34) {
             targets.add(hook(checked(owner, "executeSetBindService", void.class, boolean.class), this::scheduleBind));
             Method launch = checked(custom, "startActivityAndCollapse", void.class, PendingIntent.class);
@@ -189,6 +206,20 @@ public final class TileInteractionHook extends MethodHook {
     @Override protected void onUnhooked() {
         ready = false;
         deferred.clear();
+        bindDispatch.drain().forEach((manager, ticket) -> {
+            try { ((Handler) CakeReflection.getObjectField(manager, "mHandler")).removeCallbacksAndMessages(ticket); }
+            catch (Throwable ignored) { /* stale work also checks ready */ }
+        });
+        synchronized (tileViews) {
+            tileViews.forEach((view, reference) -> {
+                Object tile = reference.get();
+                if (tile != null) ((android.view.View) view).post(() -> {
+                    try { CakeReflection.callMethod(view, "onStateChanged", CakeReflection.callMethod(tile, "getState")); }
+                    catch (Throwable ignored) { /* destroyed view no longer has an owner */ }
+                });
+            });
+            tileViews.clear();
+        }
         java.util.ArrayList<Click> old;
         synchronized (clicks) { old = new java.util.ArrayList<>(clicks.values()); clicks.clear(); }
         old.forEach(this::cancel);
@@ -196,6 +227,7 @@ public final class TileInteractionHook extends MethodHook {
 
     private Object invalidate(Chain chain) throws Throwable {
         deferred.remove(chain.getThisObject());
+        cancelDispatch(chain.getThisObject());
         Click click;
         synchronized (clicks) { click = clicks.remove(chain.getThisObject()); }
         if (click != null) try {
@@ -203,6 +235,58 @@ public final class TileInteractionHook extends MethodHook {
             ((Handler) CakeReflection.getObjectField(click.manager, "mHandler")).post(() -> cancel(click));
         } catch (Throwable ignored) { /* server expiry still revokes it */ }
         return chain.proceed();
+    }
+
+    private Object initView(Chain chain) throws Throwable {
+        Object result = chain.proceed();
+        rememberView(chain.getThisObject(), chain.getArgs().get(0));
+        return result;
+    }
+
+    private Object drawTile(Chain chain) throws Throwable {
+        try {
+            Object record = chain.getArgs().get(0);
+            rememberView(CakeReflection.getObjectField(record, "tileView"), CakeReflection.getObjectField(record, "tile"));
+        } catch (Throwable ignored) { /* unknown records do not gain a click path */ }
+        return chain.proceed();
+    }
+
+    private void rememberView(Object view, Object tile) {
+        if (ready) try {
+            synchronized (tileViews) {
+                tileViews.remove(view);
+                if (tile != null && tile.getClass().getName().equals("com.android.systemui.qs.external.CustomTile"))
+                    tileViews.put(view, new java.lang.ref.WeakReference<>(tile));
+            }
+        } catch (Throwable ignored) { /* unknown views keep platform behavior */ }
+    }
+
+    private Object updateView(Chain chain) throws Throwable {
+        Object result = chain.proceed();
+        if (ready) try {
+            Object tile;
+            synchronized (tileViews) {
+                var reference = tileViews.get(chain.getThisObject());
+                tile = reference == null ? null : reference.get();
+            }
+            if (tile != null) {
+                var raw = (android.service.quicksettings.Tile) CakeReflection.getObjectField(tile, "mTile");
+                Object manager = CakeReflection.getObjectField(tile, "mServiceManager");
+                int shown = CakeReflection.getIntField(chain.getArgs().get(0), "state");
+                if (pendingClickAllowed(shown, raw.getState(),
+                        Boolean.TRUE.equals(CakeReflection.callMethod(manager, "hasPendingBind")),
+                        Boolean.TRUE.equals(CakeReflection.callMethod(tile, "isAvailable")))) {
+                    // Keep the actual unavailable presentation. Only enable the original click
+                    // listener (including accessibility); it still runs falsing/policy checks.
+                    ((android.view.View) chain.getThisObject()).setClickable(true);
+                }
+            }
+        } catch (Throwable ignored) { /* never invent a tile state or replace its listener */ }
+        return result;
+    }
+
+    static boolean pendingClickAllowed(int shown, int actual, boolean pending, boolean available) {
+        return shown == 0 && (actual == 1 || actual == 2) && pending && available;
     }
 
     private Object click(Chain chain) throws Throwable {
@@ -245,9 +329,16 @@ public final class TileInteractionHook extends MethodHook {
             Object result = chain.proceed();
             completed = true;
             if (next != null && currentClick(next.manager) == next) try {
-                var retry = deferred.take(next.manager, next.component.getPackageName(), next.component.getClassName(),
+                deferred.take(next.manager, next.component.getPackageName(), next.component.getClassName(),
                         next.user, next.connection.token(), SystemClock.elapsedRealtime());
-                if (retry != null) retry(next);
+                // A passive result expires after 5s, but a later genuine click still needs its
+                // own cold bind when platform mBound describes a request, not a connection.
+                // Never retry an actual bind already attempted by this click.
+                boolean bind;
+                synchronized (clicks) { bind = !next.bindAttempted; }
+                if (bind && next.sender == null && bindFlag(next.manager, "mBound") && !bindFlag(next.manager, "mIsBound")) {
+                    retry(next);
+                }
             } catch (Throwable ignored) { cancel(next); }
             return result;
         }
@@ -293,11 +384,24 @@ public final class TileInteractionHook extends MethodHook {
     private void retry(Click click) {
         Runnable action = () -> {
             if (currentClick(click.manager) != click) return;
+            synchronized (clicks) {
+                if (click.bindAttempted) return;
+                click.bindAttempted = true;
+            }
             Click previous = bindingClick.get();
             set(bindingClick, click);
             try {
-                if (bindFlag(click.manager, "mBound") && !bindFlag(click.manager, "mIsBound"))
+                if (bindFlag(click.manager, "mBound") && !bindFlag(click.manager, "mIsBound")) {
+                    boolean flushOnly = bindFlag(click.manager, "mUnbindImmediate");
                     CakeReflection.callMethod(click.manager, "setBindService", new Class<?>[]{boolean.class}, true);
+                    // A previous passive flush can leave mBound=true without a connection.
+                    // The first platform call only cancels that flush; it does not attempt bind.
+                    // Let the platform finish that transition, then make the one real attempt.
+                    if (flushOnly && !bindFlag(click.manager, "mUnbindImmediate")
+                            && currentClick(click.manager) == click && bindFlag(click.manager, "mBound")
+                            && !bindFlag(click.manager, "mIsBound"))
+                        CakeReflection.callMethod(click.manager, "setBindService", new Class<?>[]{boolean.class}, true);
+                }
             }
             catch (Throwable ignored) { cancel(click); }
             finally { set(bindingClick, previous); }
@@ -543,6 +647,12 @@ public final class TileInteractionHook extends MethodHook {
 
     private Object bind(Chain chain) throws Throwable {
         if (!ready || !isActive()) return chain.proceed();
+        if (Build.VERSION.SDK_INT <= 33) {
+            Object manager = chain.getThisObject();
+            boolean requested = Boolean.TRUE.equals(chain.getArgs().get(0));
+            cancelDispatch(manager);
+            if (requested && dispatchLegacyBind(manager)) return null;
+        }
         TileBindContext.Binding next = null;
         try {
             Object manager = chain.getThisObject();
@@ -559,6 +669,57 @@ public final class TileInteractionHook extends MethodHook {
         } finally {
             TileBindContext.replace(previous);
         }
+    }
+
+    private boolean dispatchLegacyBind(Object manager) {
+        Object queued = null;
+        try {
+            var intent = (Intent) CakeReflection.getObjectField(manager, "mIntent");
+            Object owner = intent.getExtras().getBinder(platformServiceKey);
+            Object services = tileServicesClass.isInstance(owner) ? CakeReflection.getObjectField(owner, "mServices") : null;
+            if (services != null && Thread.holdsLock(services)) {
+                Object ticket = bindDispatch.enqueue(manager);
+                queued = ticket;
+                long deadline = SystemClock.elapsedRealtime() + TileDeferredBindings.TTL_MS;
+                Handler handler = (Handler) CakeReflection.getObjectField(manager, "mHandler");
+                boolean posted = ticket != null && handler.postAtTime(() -> {
+                    if (!ready) return;
+                    try {
+                        boolean registered = false;
+                        synchronized (services) {
+                            for (Object value : ((java.util.Map<?, ?>) services).values()) {
+                                if (CakeReflection.getObjectField(value, "mStateManager") == manager) {
+                                    registered = true;
+                                    break;
+                                }
+                            }
+                        }
+                        if (bindDispatch.take(manager, ticket) && registered && ready && SystemClock.elapsedRealtime() < deadline) {
+                            // Fresh platform invocation after releasing the services monitor;
+                            // never retain a Chain, a Binder caller, or a user click scope.
+                            CakeReflection.callMethod(manager, "setBindService", new Class<?>[]{boolean.class}, true);
+                        }
+                    } catch (Throwable ignored) { /* platform callback/expiry owns failure */ }
+                    finally { bindDispatch.take(manager, ticket); }
+                }, ticket, SystemClock.uptimeMillis());
+                if (posted) {
+                    if (!ready) cancelDispatch(manager);
+                    return true;
+                }
+                bindDispatch.take(manager, ticket);
+            }
+        } catch (Throwable ignored) {
+            bindDispatch.take(manager, queued);
+            // An unsupported branch retains platform behavior.
+        }
+        return false;
+    }
+
+    private void cancelDispatch(Object manager) {
+        Object ticket = bindDispatch.remove(manager);
+        if (ticket != null) try {
+            ((Handler) CakeReflection.getObjectField(manager, "mHandler")).removeCallbacksAndMessages(ticket);
+        } catch (Throwable ignored) { /* queued task still rejects a stale ticket */ }
     }
 
     private Click bindSource(Object manager) {
@@ -586,6 +747,7 @@ public final class TileInteractionHook extends MethodHook {
     private Object contextBind(Chain chain) throws Throwable {
         var binding = ready ? TileBindContext.current() : null;
         if (binding == null) return chain.proceed();
+        if (binding.operation() instanceof Click click) synchronized (clicks) { click.bindAttempted = true; }
         Object[] forwarded = null;
         IBinder attempt = null;
         long expiresAt = 0;
@@ -662,8 +824,8 @@ public final class TileInteractionHook extends MethodHook {
 
     private boolean canPrepareBind(Bundle extras) {
         Object owner = extras == null ? null : extras.getBinder(platformServiceKey);
-        // SDK 31–33 can bind synchronously inside requestListening/updateQsTile. Leave those
-        // branches unclassified rather than making an extra Binder call under the platform lock.
+        // The legacy setBindService wrapper moves known held-monitor invocations to its Handler.
+        // Keep this last guard for unsupported callers or a failed Handler post.
         return tileServicesClass.isInstance(owner) && !Thread.holdsLock(CakeReflection.getObjectField(owner, "mServices"));
     }
 
