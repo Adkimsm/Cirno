@@ -37,4 +37,51 @@ public class BackgroundStartScopeTest {
         BackgroundStartRuntime.markStopped(stopping);
         assertEquals(BackgroundStartRuntime.State.STOPPED, BackgroundStartRuntime.currentState());
     }
+
+    @Test
+    public void installingAdaptersDoesNotEnablePolicyEnforcement() {
+        long epoch = BackgroundStartRuntime.beginInstallation();
+        try {
+            assertEquals(false, BackgroundStartRuntime.isReady(epoch));
+            assertEquals(BackgroundStartRuntime.State.INSTALLING, BackgroundStartRuntime.currentState());
+        } finally {
+            BackgroundStartRuntime.markStopped(BackgroundStartRuntime.beginStopping());
+        }
+    }
+
+    @Test
+    public void stoppedRuntimeCannotBeActivatedByLateReadiness() {
+        long epoch = BackgroundStartRuntime.beginInstallation();
+        BackgroundStartRuntime.markStopped(BackgroundStartRuntime.beginStopping());
+        assertEquals(false, BackgroundStartRuntime.markReady(epoch));
+        assertEquals(false, BackgroundStartRuntime.markReady(BackgroundStartRuntime.currentEpoch()));
+        assertEquals(BackgroundStartRuntime.State.STOPPED, BackgroundStartRuntime.currentState());
+    }
+
+    @Test
+    public void lostSourceSuspendsEnforcementWithoutReplacingAdapterEpoch() {
+        long epoch = BackgroundStartRuntime.beginInstallation();
+        try {
+            assertEquals(true, BackgroundStartRuntime.markReady(epoch));
+            assertEquals(true, BackgroundStartRuntime.suspend(epoch));
+            assertEquals(false, BackgroundStartRuntime.isReady(epoch));
+            assertEquals(epoch, BackgroundStartRuntime.currentEpoch());
+            assertEquals(true, BackgroundStartRuntime.markReady(epoch));
+        } finally {
+            BackgroundStartRuntime.markStopped(BackgroundStartRuntime.beginStopping());
+        }
+    }
+
+    @Test
+    public void oldSourceCannotSuspendNewRuntimeOrReviveStoppedRuntime() {
+        long old = BackgroundStartRuntime.beginInstallation();
+        long current = BackgroundStartRuntime.beginInstallation();
+        assertEquals(true, BackgroundStartRuntime.markReady(current));
+        assertEquals(false, BackgroundStartRuntime.suspend(old));
+        assertEquals(true, BackgroundStartRuntime.isReady(current));
+        long stopping = BackgroundStartRuntime.beginStopping();
+        assertEquals(false, BackgroundStartRuntime.suspend(stopping));
+        BackgroundStartRuntime.markStopped(stopping);
+        assertEquals(false, BackgroundStartRuntime.suspend(stopping));
+    }
 }

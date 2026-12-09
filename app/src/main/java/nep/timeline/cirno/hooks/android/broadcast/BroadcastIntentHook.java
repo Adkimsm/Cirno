@@ -18,7 +18,6 @@ import nep.timeline.cirno.services.FreezerService;
 import nep.timeline.cirno.threads.Handlers;
 
 public class BroadcastIntentHook extends MethodHook {
-    private static final String ACTION_TILE_CLICK = "nep.timeline.cirno.TILE_CLICK";
     private static final String ACTIVITY_MANAGER_SERVICE = "com.android.server.am.ActivityManagerService";
     private static final String BROADCAST_CONTROLLER = "com.android.server.am.BroadcastController";
     private static final String TARGET_METHOD = "broadcastIntentLocked";
@@ -86,16 +85,6 @@ public class BroadcastIntentHook extends MethodHook {
                     return;
                 }
 
-                if (ACTION_TILE_CLICK.equals(action)) {
-                    if (nep.timeline.cirno.BuildConfig.DEBUG && android.os.Build.VERSION.SDK_INT >= 31
-                            && android.os.Build.VERSION.SDK_INT <= 36) return;
-                    String packageName = intent.getStringExtra("package_name");
-                    if (packageName != null) {
-                        postTileClickUnfreeze(packageName, userId);
-                    }
-                    return;
-                }
-
                 if (!action.endsWith(".android.c2dm.intent.RECEIVE")
                         || action.equals("org.unifiedpush.android.connector.MESSAGE")
                         || action.equals("com.meizu.flyme.push.intent.MESSAGE")) {
@@ -112,16 +101,6 @@ public class BroadcastIntentHook extends MethodHook {
                 postPushUnfreeze(packageName, userId);
             }
         };
-    }
-
-    private static void postTileClickUnfreeze(String packageName, int userId) {
-        Handlers.broadcast.post(() -> {
-            try {
-                FreezerService.temporaryUnfreezeIfNeed(packageName, userId, "控制中心磁贴", 3000);
-            } catch (Throwable throwable) {
-                Log.w("广播异步处理磁贴 package=" + packageName + " userId=" + userId, throwable);
-            }
-        });
     }
 
     private static void postPushUnfreeze(String packageName, int userId) {

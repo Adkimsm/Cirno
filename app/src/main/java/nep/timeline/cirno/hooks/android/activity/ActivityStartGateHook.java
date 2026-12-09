@@ -182,7 +182,7 @@ public final class ActivityStartGateHook extends ComponentGateHook {
         boundaries.add(new Boundary(continuationSender, this::continuationSender, false));
         boundaries.add(new Boundary(finishPage, this::finishPage, false));
         boundaries.add(new Boundary(initial, this::initial, true));
-        installInner(boundaries.toArray(Boundary[]::new));
+        installInner(boundaries.toArray(new Boundary[0]));
         if (isOperational()) active = this;
     }
 

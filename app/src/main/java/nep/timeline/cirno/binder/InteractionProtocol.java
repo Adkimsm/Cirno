@@ -10,7 +10,7 @@ public final class InteractionProtocol {
     public static final String BINDER_KEY = "interaction_service";
     public static final String PUBLICATION_EPOCH = "interaction_publication_epoch";
     public static final String GET_METHOD = "get_interaction_service";
-    public static final int VERSION = 6;
+    public static final int VERSION = 7;
     public static final String STATUS = "status";
     public static final String SESSION = "session";
     public static final String SERVER_EPOCH = "server_epoch";
@@ -31,6 +31,9 @@ public final class InteractionProtocol {
     public static final int TILE_ON_CLICK = 128;
     public static final int TILE_CANDIDATE = 256;
     public static final int TILE_ACTIVITY = 512;
+    public static final int SYSTEM_UI_SOURCES = NOTIFICATION_BODY | NOTIFICATION_ACTION
+            | NOTIFICATION_REMOTE_VIEW | NOTIFICATION_REPLY | TILE_BIND_ATTEMPT | TILE_CLICK
+            | TILE_ON_CLICK | TILE_CANDIDATE | TILE_ACTIVITY;
     public static final String TILE_DIALOG = "tile_dialog";
     public static final String TILE_MANAGER = "tile_manager";
     // AOSP TileService.EXTRA_TOKEN (hidden on SDK 31–36). This is not a Cirno marker.

@@ -2,6 +2,7 @@ package nep.timeline.cirno.binder;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.BooleanSupplier;
@@ -10,6 +11,7 @@ import java.util.function.BooleanSupplier;
 final class InteractionSessions {
     private static final int CAPACITY = 32;
     private final Map<Integer, Session> byPid = new HashMap<>();
+    private final Map<Session, Integer> capabilities = new IdentityHashMap<>();
     private Object trustSnapshot;
     private boolean closed;
 
@@ -45,6 +47,7 @@ final class InteractionSessions {
             return new Publish(InteractionProtocol.CAPACITY, null);
         if (previous != null && previous.host.matches(session.host) && previous.clientEpoch > session.clientEpoch)
             return new Publish(InteractionProtocol.INVALID, null);
+        if (previous != null) capabilities.remove(previous);
         return new Publish(InteractionProtocol.READY, byPid.put(pid, session));
     }
 
@@ -68,12 +71,31 @@ final class InteractionSessions {
         int pid = session.host.pid;
         if (byPid.get(pid) != session) return false;
         byPid.remove(pid);
+        capabilities.remove(session);
         return true;
+    }
+
+    synchronized boolean reportCapabilities(Session session, int sources) {
+        if (!isCurrent(session) || session.host.kind != InteractionHost.SYSTEM_UI
+                || (sources & ~InteractionProtocol.SYSTEM_UI_SOURCES) != 0) return false;
+        capabilities.put(session, sources);
+        return true;
+    }
+
+    synchronized boolean systemUiReady() {
+        boolean found = false;
+        for (Session session : byPid.values()) {
+            if (session.host.kind != InteractionHost.SYSTEM_UI) continue;
+            found = true;
+            if (capabilities.getOrDefault(session, 0) != InteractionProtocol.SYSTEM_UI_SOURCES) return false;
+        }
+        return !closed && found;
     }
 
     private List<Session> drain() {
         List<Session> result = new ArrayList<>(byPid.values());
         byPid.clear();
+        capabilities.clear();
         return result;
     }
 }

@@ -87,6 +87,66 @@ public class InteractionSessionsTest {
         assertSame(first, sessions.find(trust, first.token(), first.host()));
     }
 
+    @Test public void fullSourceReportIsRequiredAndZeroRevokesReadiness() {
+        var value = session(host(42));
+        sessions.publish(trust, value, () -> true);
+        assertFalse(sessions.systemUiReady());
+        assertTrue(sessions.reportCapabilities(value, InteractionProtocol.NOTIFICATION_BODY));
+        assertFalse(sessions.systemUiReady());
+        assertTrue(sessions.reportCapabilities(value, InteractionProtocol.SYSTEM_UI_SOURCES));
+        assertTrue(sessions.systemUiReady());
+        assertTrue(sessions.reportCapabilities(value, 0));
+        assertFalse(sessions.systemUiReady());
+    }
+
+    @Test public void replacementDeathAndTrustChangeRevokeSourceReport() {
+        var host = host(42);
+        var first = session(host);
+        sessions.publish(trust, first, () -> true);
+        sessions.reportCapabilities(first, InteractionProtocol.SYSTEM_UI_SOURCES);
+        var next = session(host);
+        sessions.publish(trust, next, () -> true);
+        assertFalse(sessions.systemUiReady());
+        assertFalse(sessions.reportCapabilities(first, InteractionProtocol.SYSTEM_UI_SOURCES));
+        sessions.reportCapabilities(next, InteractionProtocol.SYSTEM_UI_SOURCES);
+        assertFalse(sessions.remove(first));
+        assertTrue(sessions.systemUiReady());
+        sessions.remove(next);
+        assertFalse(sessions.systemUiReady());
+        sessions.publish(trust, next, () -> true);
+        assertFalse(sessions.systemUiReady());
+        sessions.reportCapabilities(next, InteractionProtocol.SYSTEM_UI_SOURCES);
+        sessions.changeTrust(new Object());
+        assertFalse(sessions.systemUiReady());
+    }
+
+    @Test public void resolverAndUnknownSourcesCannotClaimSystemUiReadiness() {
+        var host = new InteractionSessions.Host(InteractionHost.LEGACY_RESOLVER, 1000, 42,
+                new Object(), 1, new Object());
+        var resolver = session(host);
+        sessions.publish(trust, resolver, () -> true);
+        assertFalse(sessions.reportCapabilities(resolver, InteractionProtocol.SYSTEM_UI_SOURCES));
+        assertFalse(sessions.systemUiReady());
+        var ui = session(host(43));
+        sessions.publish(trust, ui, () -> true);
+        assertFalse(sessions.reportCapabilities(ui, InteractionProtocol.SYSTEM_UI_SOURCES | InteractionProtocol.SHARE_SELECTION));
+        assertFalse(sessions.systemUiReady());
+    }
+
+    @Test public void everyConnectedSystemUiMustReportAndClosedTableNeverBecomesReady() {
+        var first = session(host(42));
+        var second = session(host(43));
+        sessions.publish(trust, first, () -> true);
+        sessions.publish(trust, second, () -> true);
+        sessions.reportCapabilities(first, InteractionProtocol.SYSTEM_UI_SOURCES);
+        assertFalse(sessions.systemUiReady());
+        sessions.reportCapabilities(second, InteractionProtocol.SYSTEM_UI_SOURCES);
+        assertTrue(sessions.systemUiReady());
+        sessions.close();
+        assertFalse(sessions.reportCapabilities(first, InteractionProtocol.SYSTEM_UI_SOURCES));
+        assertFalse(sessions.systemUiReady());
+    }
+
     private static InteractionSessions.Host host(int pid) {
         return new InteractionSessions.Host(InteractionHost.SYSTEM_UI, 1000, pid, new Object(), 1, new Object());
     }

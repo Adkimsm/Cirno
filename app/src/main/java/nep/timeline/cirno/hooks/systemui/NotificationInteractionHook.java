@@ -117,6 +117,8 @@ public final class NotificationInteractionHook extends MethodHook {
 
     @Override protected void onUnhooked() { ready = false; workChallenge = null; }
 
+    @Override protected boolean isReady() { return ready; }
+
     private Object select(Chain chain, int intentIndex) throws Throwable {
         if (!ready) return chain.proceed();
         workChallenge = null; // A new body click replaces the platform's single challenge PI.

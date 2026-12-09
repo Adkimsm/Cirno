@@ -23,7 +23,6 @@ import java.util.List;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-import nep.timeline.cirno.BuildConfig;
 import nep.timeline.cirno.hooks.android.broadcast.InteractionBroadcastHook;
 import nep.timeline.cirno.hooks.android.audio.BluetoothMediaSource;
 import nep.timeline.cirno.log.Log;
@@ -91,7 +90,7 @@ public final class HookInteractionService extends IHookInteractionService.Stub {
 
     /** Called on the existing Binder handler, outside framework locks. */
     public static void appendPublication(Context context, Bundle registration) {
-        if (!BuildConfig.DEBUG || Build.VERSION.SDK_INT < 31 || Build.VERSION.SDK_INT > 36) return;
+        if (Build.VERSION.SDK_INT < 31 || Build.VERSION.SDK_INT > 36) return;
         HookInteractionService service = forPublication(context);
         if (service != null) {
             service.connectSources();
@@ -127,9 +126,41 @@ public final class HookInteractionService extends IHookInteractionService.Stub {
         try {
             var source = NotificationInteraction.connect(ActivityManagerService.getInstance().getClass().getClassLoader());
             if (isCurrent()) notifications = source;
+            updateReadiness();
         } catch (Throwable ignored) {
             Log.w("Notification interaction source unavailable");
+            updateReadiness();
         }
+    }
+
+    public static void refreshReadiness() {
+        HookInteractionService service = active;
+        if (service != null) service.updateReadiness();
+    }
+
+    private synchronized void updateReadiness() {
+        boolean wasReady = BackgroundStartRuntime.isReady(runtimeEpoch);
+        boolean ready = isCurrent() && trust != null && notifications != null
+                && AndroidHooks.componentStartDependenciesReady() && sessions.systemUiReady();
+        if (ready) BackgroundStartRuntime.markReady(runtimeEpoch);
+        else BackgroundStartRuntime.suspend(runtimeEpoch);
+        if (wasReady != BackgroundStartRuntime.isReady(runtimeEpoch))
+            Log.i("组件门禁 " + (ready ? "READY" : "NOT_READY") + "：交互来源及运行状态成组就绪");
+    }
+
+    @Override public Bundle reportCapabilities(IBinder session, int capabilities) {
+        var snapshot = trust;
+        if (!isCurrent() || snapshot == null) return reply(InteractionProtocol.NOT_READY);
+        int uid = Binder.getCallingUid(), pid = Binder.getCallingPid();
+        if (!hasTrustedUid(snapshot, uid)) return reply(InteractionProtocol.INVALID);
+        var owner = sessions.find(snapshot, session, identify(snapshot, uid, pid));
+        synchronized (this) {
+            if (!isCurrent() || trust != snapshot) return reply(InteractionProtocol.NOT_READY);
+            if (owner == null || !sessions.reportCapabilities(owner, capabilities))
+                return reply(InteractionProtocol.INVALID);
+            updateReadiness();
+        }
+        return reply(InteractionProtocol.READY);
     }
 
     public static void stopForHotReload() {
@@ -179,6 +210,7 @@ public final class HookInteractionService extends IHookInteractionService.Stub {
         synchronized (this) {
             if (stopped) return;
             stopped = true;
+            BackgroundStartRuntime.suspend(runtimeEpoch);
             trust = null;
         }
         unlink(sessions.close());
@@ -223,6 +255,7 @@ public final class HookInteractionService extends IHookInteractionService.Stub {
         List<InteractionSessions.Session> old;
         synchronized (this) {
             if (stopped) return;
+            BackgroundStartRuntime.suspend(runtimeEpoch);
             old = sessions.changeTrust(next);
             operations.clear();
             tileAttempts.clear();
@@ -296,7 +329,12 @@ public final class HookInteractionService extends IHookInteractionService.Stub {
         InteractionSessions.Session[] reference = new InteractionSessions.Session[1];
         IBinder.DeathRecipient death = () -> {
             died.set(true);
-            if (sessions.remove(reference[0])) {
+            boolean removed;
+            synchronized (HookInteractionService.this) {
+                removed = sessions.remove(reference[0]);
+                updateReadiness();
+            }
+            if (removed) {
                 operations.invalidate(reference[0]);
                 tileAttempts.invalidate(reference[0]);
                 tileClicks.invalidate(reference[0]);
@@ -316,9 +354,15 @@ public final class HookInteractionService extends IHookInteractionService.Stub {
             unlink(session);
             return reply(InteractionProtocol.INVALID);
         }
-        var result = sessions.publish(snapshot, session, () -> isCurrent() && !died.get());
-        // A death may race between linkToDeath and publication. Only the exact entry is removed.
-        if (died.get() && sessions.remove(session)) unlink(session);
+        InteractionSessions.Publish result;
+        boolean removed;
+        synchronized (this) {
+            result = sessions.publish(snapshot, session, () -> isCurrent() && !died.get());
+            // A death may race between linkToDeath and publication. Only the exact entry is removed.
+            removed = died.get() && sessions.remove(session);
+            updateReadiness();
+        }
+        if (removed) unlink(session);
         if (result.displaced() != null) {
             operations.invalidate(result.displaced());
             tileAttempts.invalidate(result.displaced());
@@ -1050,9 +1094,11 @@ public final class HookInteractionService extends IHookInteractionService.Stub {
         int notificationsReady = notifications != null && AndroidHooks.canTrackNotificationActivity()
                 ? InteractionProtocol.NOTIFICATION_BODY | InteractionProtocol.NOTIFICATION_ACTION
                         | InteractionProtocol.NOTIFICATION_REMOTE_VIEW | InteractionProtocol.NOTIFICATION_REPLY : 0;
-        result.putInt(InteractionProtocol.CAPABILITIES, notificationsReady
-                | (AndroidHooks.canTrackTileBinding() ? InteractionProtocol.TILE_BIND_ATTEMPT : 0)
-                | (AndroidHooks.canTrackTileClick() ? InteractionProtocol.TILE_CLICK : 0)
+        int tileReady = AndroidHooks.canTrackTileClick()
+                ? InteractionProtocol.TILE_BIND_ATTEMPT | InteractionProtocol.TILE_CLICK
+                        | InteractionProtocol.TILE_ON_CLICK | InteractionProtocol.TILE_CANDIDATE
+                        | InteractionProtocol.TILE_ACTIVITY : 0;
+        result.putInt(InteractionProtocol.CAPABILITIES, notificationsReady | tileReady
                 | (AndroidHooks.canTrackShareSelection() ? InteractionProtocol.SHARE_SELECTION : 0));
         return result;
     }

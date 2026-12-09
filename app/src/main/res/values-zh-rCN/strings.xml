@@ -54,6 +54,7 @@
   <string name="ongoing_notification_update_failed">常驻通知配置更新失败</string>
   <string name="network_speed_threshold">网速识别阈值</string>
   <string name="block_autostart">拦截自启动</string>
+  <string name="block_autostart_summary">过滤自启广播。在已适配且交互链路就绪时，冻结应用默认限制后台 Activity/普通 Service 拉起；开启此项后，未冻结或未运行时也限制，已有配置同样适用。关闭此项不解除冻结分支限制；用户主动操作不受此后台限制，平台权限仍照常生效。未适配或链路未就绪时不启用新增门禁。</string>
   <string name="background_oom_level">后台级别</string>
   <string name="background_oom_level_default">默认</string>
   <string name="background_oom_level_keep_alive">强保活 (0)</string>

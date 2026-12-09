@@ -130,6 +130,16 @@ public abstract class MethodHook {
         }
     }
 
+    protected final boolean isExecutableHooked(Executable executable) {
+        if (executable == null) return false;
+        synchronized (stateLock) {
+            for (var handle : handles) {
+                if (executable.equals(handle.getExecutable())) return true;
+            }
+            return false;
+        }
+    }
+
     public final boolean isOperational() {
         return isHooked() && isReady();
     }

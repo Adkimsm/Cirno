@@ -12,8 +12,6 @@ import android.os.IBinder;
 import android.os.Process;
 import android.os.RemoteException;
 
-import nep.timeline.cirno.BuildConfig;
-
 public class CirnoBinderProvider extends ContentProvider {
     private static final Object lock = new Object();
     private static volatile IBinder cachedBinder;
@@ -40,7 +38,7 @@ public class CirnoBinderProvider extends ContentProvider {
             IBinder binder = extras.getBinder("hook_service");
             String snapshot = extras.getString("status_snapshot");
             try {
-                if (BuildConfig.DEBUG && extras.containsKey(InteractionProtocol.BINDER_KEY)
+                if (extras.containsKey(InteractionProtocol.BINDER_KEY)
                         && "android".equals(getCallingPackage())) {
                     publishInteraction(extras.getBinder(InteractionProtocol.BINDER_KEY),
                             extras.getLong(InteractionProtocol.PUBLICATION_EPOCH));
@@ -83,7 +81,6 @@ public class CirnoBinderProvider extends ContentProvider {
             return result;
         }
         if (InteractionProtocol.GET_METHOD.equals(method)) {
-            if (!BuildConfig.DEBUG) return null;
             int uid = Binder.getCallingUid();
             InteractionHost host = InteractionHost.fromPackage(getCallingPackage());
             if (host == null || getContext() == null) throw new SecurityException("unrecognized interaction host");

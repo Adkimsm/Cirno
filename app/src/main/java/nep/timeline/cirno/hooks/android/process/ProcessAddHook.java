@@ -2,7 +2,6 @@ package nep.timeline.cirno.hooks.android.process;
 
 import android.os.Build;
 
-import nep.timeline.cirno.BuildConfig;
 import nep.timeline.cirno.framework.HookTarget;
 import nep.timeline.cirno.framework.MethodHook;
 import nep.timeline.cirno.reflect.CakeHooker;
@@ -44,7 +43,7 @@ public class ProcessAddHook extends MethodHook {
                 }
             }
         });
-        if (!BuildConfig.DEBUG || Build.VERSION.SDK_INT < 31 || Build.VERSION.SDK_INT > 36)
+        if (Build.VERSION.SDK_INT < 31 || Build.VERSION.SDK_INT > 36)
             return new HookTarget[]{addProcessName};
         return new HookTarget[]{addProcessName,
                 HookTarget.method("com.android.server.am.ActivityManagerService", "addPidLocked",

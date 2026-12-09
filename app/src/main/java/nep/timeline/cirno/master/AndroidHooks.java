@@ -79,7 +79,6 @@ import nep.timeline.cirno.hooks.android.battery.DeviceIdleWhitelistUpdateHook;
 import nep.timeline.cirno.log.Log;
 import nep.timeline.cirno.utils.SystemChecker;
 import nep.timeline.cirno.binder.HookInteractionService;
-import nep.timeline.cirno.BuildConfig;
 import nep.timeline.cirno.hooks.android.activity.ActivityStartGateHook;
 import nep.timeline.cirno.hooks.android.activity.ServiceStartGateHook;
 import nep.timeline.cirno.hooks.android.intent.PendingIntentDispatchHook;
@@ -97,6 +96,23 @@ public class AndroidHooks {
     private static volatile InteractionBroadcastHook sInteractionBroadcastHook;
     private static QuietProfileContinuationHook sQuietProfileContinuationHook;
     private static volatile nep.timeline.cirno.hooks.android.activity.TileWindowTokenHook sTileWindowTokenHook;
+    private static volatile boolean runtimeRecovered;
+
+    /** Runtime records/configuration must be restored before a client can enable enforcement. */
+    public static void completeComponentStartRecovery() {
+        runtimeRecovered = true;
+        HookInteractionService.refreshReadiness();
+    }
+
+    public static boolean componentStartDependenciesReady() {
+        return runtimeRecovered && canTrackNotificationService() && canTrackNotificationBroadcast()
+                && canTrackTileClick() && canTrackShareSelection()
+                && sLauncherShortcutHook != null && sLauncherShortcutHook.isOperational()
+                && sNecessaryServiceBindingHook != null && sNecessaryServiceBindingHook.isOperational()
+                && sQuietProfileContinuationHook != null && sQuietProfileContinuationHook.isOperational()
+                && sServiceExecutionHook != null && sServiceExecutionHook.isOperational()
+                && sSendMediaButtonHook != null && sSendMediaButtonHook.canAuthorizeInput();
+    }
 
     public static boolean canTrackNotificationActivity() {
         var dispatch = sPendingIntentDispatchHook;
@@ -137,6 +153,7 @@ public class AndroidHooks {
 
     public static void start(ClassLoader classLoader) {
         BackgroundStartRuntime.beginInstallation();
+        runtimeRecovered = false;
         AudioPlaybackEvidence.start();
         MediaControlRecovery.start();
         LocationEvidence.start(Build.VERSION.SDK_INT);
@@ -235,10 +252,10 @@ public class AndroidHooks {
         // Vpn
         new VpnStateHook(classLoader).install();
         // Intent
-        boolean testComponentStarts = BuildConfig.DEBUG && Build.VERSION.SDK_INT >= 31 && Build.VERSION.SDK_INT <= 36;
+        boolean componentStartsSupported = Build.VERSION.SDK_INT >= 31 && Build.VERSION.SDK_INT <= 36;
         // PendingIntent creation is not evidence that its creator is the dispatch target.
-        // The exact-target adapters remain internal until the phase 6B activation decision.
-        if (testComponentStarts) {
+        // Install exact-target recovery in both builds; installation is not gate activation.
+        if (componentStartsSupported) {
             nep.timeline.cirno.services.ComponentStartRecovery.start();
             sPendingIntentDispatchHook = new PendingIntentDispatchHook(classLoader);
             sPendingIntentDispatchHook.install();
@@ -288,10 +305,14 @@ public class AndroidHooks {
         } else {
             Log.w("通知生命周期 Hook 不完整，停用常驻通知冻结豁免");
         }
+
+        // Activation is published by the interaction endpoint only after runtime recovery and
+        // a current, authenticated SystemUI session reports all required sources installed.
     }
 
     public static void stopForHotReload() {
         long backgroundStartEpoch = BackgroundStartRuntime.beginStopping();
+        runtimeRecovered = false;
         HookInteractionService.stopForHotReload();
         if (sTileWindowTokenHook != null) {
             sTileWindowTokenHook.unhook();

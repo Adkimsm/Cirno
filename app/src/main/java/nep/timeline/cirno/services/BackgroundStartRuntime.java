@@ -28,6 +28,14 @@ public final class BackgroundStartRuntime {
         return true;
     }
 
+    /** Losing a required source disables enforcement without invalidating installed adapters. */
+    public static synchronized boolean suspend(long expectedEpoch) {
+        if (epoch != expectedEpoch || (state != State.READY && state != State.INSTALLING))
+            return false;
+        state = State.INSTALLING;
+        return true;
+    }
+
     /** Stops accepting old work before returning the new invalidating epoch. */
     public static synchronized long beginStopping() {
         state = State.STOPPING;

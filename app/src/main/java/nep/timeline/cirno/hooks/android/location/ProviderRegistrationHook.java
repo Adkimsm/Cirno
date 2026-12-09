@@ -35,15 +35,19 @@ public final class ProviderRegistrationHook extends MethodHook {
         if (LocationRegistrationAdapter.findField(listener, "mExpirationRealtimeMs").getType()
                 != long.class || listener.getMethod("isRegistered").getReturnType() != boolean.class
                 || listener.getMethod("getRequest").getReturnType() != android.location.LocationRequest.class)
-            return new HookTarget[0];
+            throw new IllegalStateException("SDK " + sdk + " incompatible location listener contract: " + listener.getName());
         List<Method> methods = new ArrayList<>();
         for (Method method : manager.getDeclaredMethods()) {
             if (LocationRegistrationAdapter.isEvent(method, sdk, registration)) methods.add(method);
         }
-        if (methods.size() != 3) return new HookTarget[0];
+        for (String name : List.of("onRegistrationAdded", "onRegistrationRemoved", "onRegistrationReplaced")) {
+            if (methods.stream().filter(method -> method.getName().equals(name)).count() != 1)
+                throw new IllegalStateException("SDK " + sdk + " location registration signature: " + name);
+        }
         // Calls can be inlined; a handle without deoptimization is not a supported boundary.
         for (Method method : methods)
-            if (!XposedInstance.deoptimize(method)) return new HookTarget[0];
+            if (!XposedInstance.deoptimize(method))
+                throw new IllegalStateException("SDK " + sdk + " location deopt failed: " + method);
         return methods.stream().map(method -> HookTarget.resolve(method.toString(),
                 loader -> List.of(method), executable -> {
                     if (method.getName().equals("onRegistrationReplaced"))
@@ -88,6 +92,9 @@ public final class ProviderRegistrationHook extends MethodHook {
 
     @Override protected void onHooked() {
         if (getInstalledHandleCount() == 3) LocationEvidence.ready();
-        else unhook();
+        else {
+            Log.e("ProviderRegistrationHook 必需入口安装不完整: " + getInstalledHandleCount() + "/3");
+            unhook();
+        }
     }
 }

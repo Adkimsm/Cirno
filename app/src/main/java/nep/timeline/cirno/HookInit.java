@@ -191,8 +191,8 @@ public class HookInit extends XposedModule {
         if (param.isSystemServer() || Boolean.TRUE.equals(state.get("systemServerHooksStarted"))) {
             startSystemServerHooks(hostClassLoader, true);
             restoreInputMethodState(state);
-            ProcessService.rebuildFromSystem();
-            restoreRuntimeState(state);
+            boolean processesRecovered = ProcessService.rebuildFromSystem();
+            boolean stateRecovered = restoreRuntimeState(state);
             nep.timeline.cirno.services.ServiceExecutionEvidence.rebuildFromSystem();
             nep.timeline.cirno.services.AudioPlaybackEvidence.refreshAll(AppService.getAllRecordsSnapshot());
             nep.timeline.cirno.services.LocationEvidence.onSystemReady();
@@ -201,6 +201,7 @@ public class HookInit extends XposedModule {
             NetworkSpeedMonitor.init();
             NetworkStateMonitor.init();
             thawCurrentInputMethod();
+            if (processesRecovered && stateRecovered) AndroidHooks.completeComponentStartRecovery();
             MonitorBinderHub.refreshForHotReload();
             return;
         }
@@ -213,7 +214,8 @@ public class HookInit extends XposedModule {
     }
 
     private boolean isResolverHost(String packageName) {
-        return BuildConfig.DEBUG && (("android".equals(packageName) && ("android:ui".equals(processName) || "system:ui".equals(processName)
+        return android.os.Build.VERSION.SDK_INT >= 31 && android.os.Build.VERSION.SDK_INT <= 36
+                && (("android".equals(packageName) && ("android:ui".equals(processName) || "system:ui".equals(processName)
                 || "system".equals(processName)))
                 || ("com.android.intentresolver".equals(packageName) && packageName.equals(processName)));
     }
@@ -273,13 +275,15 @@ public class HookInit extends XposedModule {
         }
     }
 
-    private void restoreRuntimeState(Map<?, ?> state) {
+    private boolean restoreRuntimeState(Map<?, ?> state) {
         try {
             AppService.restoreAppStates(state.get("appStates"));
             AutofillData.restoreState(state.get("autofillData"));
             CredentialData.restoreState(state.get("credentialData"));
+            return true;
         } catch (Throwable throwable) {
             Log.w("Cirno hot reload runtime state restore failed", throwable);
+            return false;
         }
     }
 

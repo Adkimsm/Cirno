@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.IdentityHashMap;
 import java.lang.reflect.Proxy;
 import java.lang.reflect.InvocationTargetException;
+import java.util.function.BooleanSupplier;
 
 import io.github.libxposed.api.XposedInterface.Chain;
 import nep.timeline.cirno.binder.InteractionProtocol;
@@ -165,7 +166,6 @@ public final class TileInteractionHook extends MethodHook {
             targets.add(hook(checked(executor, "execute", void.class, Runnable.class), chain -> post(chain, 0, true)));
             targets.add(hook(checked(executor, "executeDelayed", Runnable.class, Runnable.class, long.class,
                     java.util.concurrent.TimeUnit.class), chain -> post(chain, 0, true)));
-            String phone = "com.android.systemui.statusbar.phone.";
             Class<?> animator = CakeReflection.findClass("com.android.systemui.animation.Activity"
                     + (sdk >= 35 ? "Transition" : "Launch") + "Animator", classLoader);
             Class<?> controller = CakeReflection.findClass(animator.getName() + "$Controller", classLoader);
@@ -174,30 +174,46 @@ public final class TileInteractionHook extends MethodHook {
                     ? new Object[]{controller, boolean.class, String.class, starter}
                     : new Object[]{controller, boolean.class, String.class, boolean.class, starter});
             targets.add(hook(wrap, chain -> animator(chain, starter, sdk == 34 ? 3 : 4)));
-            for (String name : sdk == 34 ? new String[]{phone + "ActivityStarterImpl$ActivityStarterInternal"}
-                    : sdk == 35 ? new String[]{phone + "LegacyActivityStarterInternalImpl"}
-                    : new String[]{phone + "LegacyActivityStarterInternalImpl", phone + "ActivityStarterInternalImpl"}) {
-                Class<?> internal = CakeReflection.findClass(name, classLoader);
-                Object[] startArgs = sdk == 34 ? new Object[]{PendingIntent.class, Runnable.class, android.view.View.class, controller}
-                        : sdk == 35 ? new Object[]{PendingIntent.class, boolean.class, Runnable.class, android.view.View.class,
-                                controller, boolean.class, boolean.class, Intent.class, Bundle.class}
-                        : new Object[]{PendingIntent.class, boolean.class, Runnable.class, android.view.View.class,
-                                controller, boolean.class, boolean.class, Intent.class, Bundle.class, String.class};
-                targets.add(hook(checked(internal, "startPendingIntentDismissingKeyguard", void.class, startArgs), this::activityStarter));
-                targets.add(hook(checked(internal, "executeRunnableDismissingKeyguard", void.class, Runnable.class,
-                        Runnable.class, boolean.class, boolean.class, boolean.class, boolean.class, String.class), this::dismiss));
-            }
+            String name = activityStarterClass(sdk, () -> {
+                Object enabled = CakeReflection.callStaticMethod(CakeReflection.findClass(
+                        "com.android.systemui.scene.shared.flag.SceneContainerFlag", classLoader), "isEnabled");
+                if (!(enabled instanceof Boolean)) throw new IllegalStateException("Unknown scene container flag");
+                return (boolean) enabled;
+            });
+            Class<?> internal = CakeReflection.findClass(name, classLoader);
+            Object[] startArgs = sdk == 34 ? new Object[]{PendingIntent.class, Runnable.class, android.view.View.class, controller}
+                    : sdk == 35 ? new Object[]{PendingIntent.class, boolean.class, Runnable.class, android.view.View.class,
+                            controller, boolean.class, boolean.class, Intent.class, Bundle.class}
+                    : new Object[]{PendingIntent.class, boolean.class, Runnable.class, android.view.View.class,
+                            controller, boolean.class, boolean.class, Intent.class, Bundle.class, String.class};
+            targets.add(hook(checked(internal, "startPendingIntentDismissingKeyguard", void.class, startArgs), this::activityStarter));
+            targets.add(hook(checked(internal, "executeRunnableDismissingKeyguard", void.class, Runnable.class,
+                    Runnable.class, boolean.class, boolean.class, boolean.class, boolean.class, String.class), this::dismiss));
             Class<?> proxy = CakeReflection.findClass("android.app.IActivityManager$Stub$Proxy", null);
             targets.add(hook(checked(proxy, "sendIntentSender", int.class, "android.app.IApplicationThread",
                     "android.content.IIntentSender", IBinder.class, int.class, Intent.class, String.class,
                     "android.content.IIntentReceiver", String.class, Bundle.class), this::sendActivity));
         }
         targetCount = targets.size();
-        return targets.toArray(HookTarget[]::new);
+        return targets.toArray(new HookTarget[0]);
+    }
+
+    static String activityStarterClass(int sdk, BooleanSupplier sceneEnabled) {
+        String phone = "com.android.systemui.statusbar.phone.";
+        if (sdk == 34) return phone + "ActivityStarterImpl$ActivityStarterInternal";
+        if (sdk == 35) return phone + "LegacyActivityStarterInternalImpl";
+        if (sdk == 36) return phone + (sceneEnabled.getAsBoolean()
+                ? "ActivityStarterInternalImpl" : "LegacyActivityStarterInternalImpl");
+        throw new IllegalArgumentException("Unverified tile Activity starter SDK " + sdk);
     }
 
     @Override protected void onHooked() {
-        if (getInstalledHandleCount() != targetCount) { unhook(); return; }
+        if (getInstalledHandleCount() != targetCount) {
+            nep.timeline.cirno.log.Log.e("TileInteractionHook 必需入口安装不完整: "
+                    + getInstalledHandleCount() + "/" + targetCount);
+            unhook();
+            return;
+        }
         ready = isActive();
     }
 

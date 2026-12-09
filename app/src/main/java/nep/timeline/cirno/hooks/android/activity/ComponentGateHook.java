@@ -37,6 +37,7 @@ abstract class ComponentGateHook extends MethodHook {
         for (Boundary boundary : boundaries) {
             if (registerHook(boundary.method, boundary.method, boundary.callback, boundary.passthrough
                     ? XposedInterface.ExceptionMode.PASSTHROUGH : null) == null) {
+                nep.timeline.cirno.log.Log.e(getClass().getSimpleName() + " 必需内层入口未安装: " + boundary.method);
                 unhook();
                 return;
             }

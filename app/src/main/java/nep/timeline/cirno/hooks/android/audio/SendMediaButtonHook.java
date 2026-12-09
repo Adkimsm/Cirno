@@ -17,7 +17,6 @@ import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
 
-import nep.timeline.cirno.BuildConfig;
 import nep.timeline.cirno.framework.HookTarget;
 import nep.timeline.cirno.framework.MethodHook;
 import nep.timeline.cirno.framework.XposedInstance;
@@ -45,7 +44,6 @@ public class SendMediaButtonHook extends MethodHook {
     private Method eventId, mediaKey, observeKey, forwardKey, repeatKey, bluetoothEntry;
     private Method handlerKey, transformKey, voiceStart;
     private Method dispatchMethod, holderMethod;
-    private int expectedHandles;
     private volatile boolean hardwareReady, bluetoothReady;
     private int trustedPolicyFlag, rejectedPolicyFlags, activityType, broadcastType, serviceType;
     private static final List<String> LEGACY_SAMSUNG_CONTROLS = List.of(
@@ -86,22 +84,20 @@ public class SendMediaButtonHook extends MethodHook {
         // New entry contracts are verified only against the fixed AOSP 12–16 sources.
         if (Build.VERSION.SDK_INT >= 31 && Build.VERSION.SDK_INT <= 36) {
             targets.add(HookTarget.resolve(DISPATCH + "#dispatchMediaKeyEventLocked",
-                    loader -> resolveMethods(DISPATCH, loader, MediaHookSignatures::isDispatch),
+                    loader -> requiredMethods(DISPATCH, loader, MediaHookSignatures::isDispatch),
                     method -> {
-                        if (!XposedInstance.deoptimize(method)) return null;
+                        if (!XposedInstance.deoptimize(method)) throw new IllegalStateException("Media dispatch deopt failed: " + method);
                         dispatchMethod = (Method) method;
-                        expectedHandles++;
                         return dispatchCallback();
                     }));
             targets.add(HookTarget.resolve(HOLDER + "#send",
-                    loader -> resolveMethods(HOLDER, loader, MediaHookSignatures::isHolderSend),
+                    loader -> requiredMethods(HOLDER, loader, MediaHookSignatures::isHolderSend),
                     method -> {
-                        if (!XposedInstance.deoptimize(method)) return null;
+                        if (!XposedInstance.deoptimize(method)) throw new IllegalStateException("Media receiver deopt failed: " + method);
                         holderMethod = (Method) method;
-                        expectedHandles++;
                         return holderCallback();
                     }));
-            if (BuildConfig.DEBUG) try {
+            try {
                 eventId = CakeReflection.findMethodExact(KeyEvent.class, "getId");
                 mediaKey = CakeReflection.findMethodExact(KeyEvent.class, "isMediaSessionKey", int.class);
                 if (eventId.getReturnType() != int.class || mediaKey.getReturnType() != boolean.class)
@@ -125,6 +121,7 @@ public class SendMediaButtonHook extends MethodHook {
                         String.class, boolean.class, KeyEvent.class, boolean.class);
                 if (bluetooth.getReturnType() == void.class && XposedInstance.deoptimize(bluetooth))
                     bluetoothEntry = bluetooth;
+                else Log.e("Bluetooth media entry signature/deopt failed: " + bluetooth);
                 Class<?> policy = CakeReflection.findClass(POLICY, classLoader);
                 Class<?> constants = CakeReflection.findClass("android.view.WindowManagerPolicyConstants", classLoader);
                 var observe = CakeReflection.findMethodExact(policy, "interceptKeyBeforeQueueing", KeyEvent.class, int.class);
@@ -148,7 +145,9 @@ public class SendMediaButtonHook extends MethodHook {
                         repeatKey = repeat;
                     }
                 }
-            } catch (Throwable error) { Log.w("Hardware media key evidence unavailable", error); }
+                if (observeKey == null || forwardKey == null || repeatKey == null)
+                    throw new IllegalStateException("Hardware media policy signature/deopt failed");
+            } catch (Throwable error) { Log.e("Hardware media key evidence unavailable", error); }
         } else {
             Log.w("媒体 dispatch/receiver 新入口 UNVERIFIED，保留既有控制恢复");
         }
@@ -174,10 +173,7 @@ public class SendMediaButtonHook extends MethodHook {
                     // Preserve the pre-existing OEM method family, not a new signature claim.
                     : controller ? LEGACY_SAMSUNG_CONTROLS.contains(method.getName())
                             : MediaHookSignatures.isControl(method, false));
-        }, method -> {
-            expectedHandles++;
-            return controlCallback(ownerField);
-        });
+        }, method -> controlCallback(ownerField));
     }
 
     private static List<Method> resolveMethods(String name, ClassLoader loader,
@@ -190,6 +186,13 @@ public class SendMediaButtonHook extends MethodHook {
             if (predicate.test(method))
                 methods.add(method);
         }
+        return methods;
+    }
+
+    private static List<Method> requiredMethods(String name, ClassLoader loader,
+            java.util.function.Predicate<Method> predicate) {
+        var methods = resolveMethods(name, loader, predicate);
+        if (methods.isEmpty()) throw new IllegalStateException("Required media entry unavailable: " + name);
         return methods;
     }
 
@@ -224,7 +227,12 @@ public class SendMediaButtonHook extends MethodHook {
     }
 
     @Override protected void onHooked() {
-        if (dispatchMethod == null || holderMethod == null || getInstalledHandleCount() != expectedHandles)
+        if (Build.VERSION.SDK_INT < 31 || Build.VERSION.SDK_INT > 36) return;
+        boolean dispatchInstalled = isExecutableHooked(dispatchMethod);
+        boolean holderInstalled = isExecutableHooked(holderMethod);
+        if (!dispatchInstalled) Log.e("Media dispatch 必需入口未安装: " + DISPATCH);
+        if (!holderInstalled) Log.e("Media receiver 必需入口未安装: " + HOLDER);
+        if (!dispatchInstalled || !holderInstalled)
             return;
         if (observeKey != null && forwardKey != null && repeatKey != null) {
             var input = registerHook(observeKey, observeKey, hardwareInput(false));
@@ -239,6 +247,7 @@ public class SendMediaButtonHook extends MethodHook {
                 || registerHook(voiceStart, voiceStart, voiceInput()) == null)) {
             hardwareReady = false;
             bluetoothReady = false;
+            Log.e("Media handler 必需入口安装不完整，停用本次硬件授权");
         }
     }
 
@@ -248,6 +257,10 @@ public class SendMediaButtonHook extends MethodHook {
         hardwareKeys.clear();
         BluetoothMediaSource.invalidate();
     }
+
+    /** Enforcement requires both supported input sources; either source can still recover
+     * its verified targets independently while the component gates remain suspended. */
+    public boolean canAuthorizeInput() { return isHooked() && hardwareReady && bluetoothReady; }
 
     private CakeHooker.ReplacementCallback bluetoothInput() {
         return chain -> {

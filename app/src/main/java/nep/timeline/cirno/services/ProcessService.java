@@ -79,18 +79,18 @@ public class ProcessService {
         }
     }
 
-    public static void rebuildFromSystem() {
+    public static boolean rebuildFromSystem() {
         try {
             Object ams = ActivityManagerService.getInstance();
             if (ams == null) {
                 Log.w("ProcessService rebuild skipped: ActivityManagerService is null");
-                return;
+                return false;
             }
 
             Object mPidsSelfLocked = ActivityManagerService.getPidsSelfLocked();
             if (mPidsSelfLocked == null) {
                 Log.w("ProcessService rebuild skipped: mPidsSelfLocked is null");
-                return;
+                return false;
             }
 
             synchronized (lock) {
@@ -128,8 +128,10 @@ public class ProcessService {
             }
 
             Log.i("ProcessService rebuilt from system: processes=" + rebuiltProcesses + ", frozen=" + frozenProcesses);
+            return true;
         } catch (Throwable e) {
             Log.w("ProcessService rebuild failed", e);
+            return false;
         }
     }
 

@@ -6,6 +6,7 @@ import android.os.Build;
 
 import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 import nep.timeline.cirno.framework.HookTarget;
@@ -27,19 +28,24 @@ public final class RecordingMonitorHook extends MethodHook {
     public RecordingMonitorHook(ClassLoader loader) { super(loader); }
 
     @Override protected HookTarget[] getTargets() throws Throwable {
-        if (!RecordingAdapter.supported(Build.VERSION.SDK_INT)) {
-            Log.w("录音可信配置 SDK " + Build.VERSION.SDK_INT + " UNVERIFIED");
+        int sdk = Build.VERSION.SDK_INT;
+        if (!RecordingAdapter.supported(sdk)) {
+            Log.w("录音可信配置 SDK " + sdk + " UNVERIFIED");
             return new HookTarget[0];
         }
         adapter = new RecordingAdapter(classLoader);
         Class<?> monitor = Class.forName(RecordingAdapter.MONITOR, false, classLoader);
+        Method[] declared = monitor.getDeclaredMethods();
         List<Method> methods = new ArrayList<>();
         for (String name : METHODS) {
-            List<Method> matches = java.util.Arrays.stream(monitor.getDeclaredMethods())
-                    .filter(method -> RecordingAdapter.signature(method, name)).toList();
-            if (matches.size() != 1 || !XposedInstance.deoptimize(matches.get(0)))
-                return new HookTarget[0];
-            methods.add(matches.get(0));
+            Method[] matches = Arrays.stream(declared)
+                    .filter(method -> RecordingAdapter.signature(method, name)).toArray(Method[]::new);
+            if (matches.length != 1)
+                throw new IllegalStateException("SDK " + sdk + " recorder signature: " + name
+                        + ", matches=" + matches.length);
+            if (!XposedInstance.deoptimize(matches[0]))
+                throw new IllegalStateException("SDK " + sdk + " recorder deopt failed: " + matches[0]);
+            methods.add(matches[0]);
         }
         return methods.stream().map(method -> HookTarget.resolve(method.toString(),
                 loader -> List.of(method), executable -> switch (method.getName()) {
@@ -115,7 +121,10 @@ public final class RecordingMonitorHook extends MethodHook {
 
     @Override protected void onHooked() {
         if (getInstalledHandleCount() == METHODS.size()) RecordingEvidence.ready(adapter);
-        else unhook();
+        else {
+            Log.e("RecordingMonitorHook 必需入口安装不完整: " + getInstalledHandleCount() + "/" + METHODS.size());
+            unhook();
+        }
     }
 
     @Override protected void onUnhooked() { RecordingEvidence.stopForHotReload(); }

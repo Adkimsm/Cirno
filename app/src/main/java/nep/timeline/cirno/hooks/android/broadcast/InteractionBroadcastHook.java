@@ -107,7 +107,7 @@ public final class InteractionBroadcastHook extends MethodHook {
         delivered = (int) CakeReflection.getStaticObjectField(record, "DELIVERY_DELIVERED");
         success = (int) CakeReflection.getStaticObjectField(android.app.ActivityManager.class, "BROADCAST_SUCCESS");
         required = result.size();
-        return result.toArray(HookTarget[]::new);
+        return result.toArray(new HookTarget[0]);
     }
 
     static Object[] entryArgs(int sdk) {

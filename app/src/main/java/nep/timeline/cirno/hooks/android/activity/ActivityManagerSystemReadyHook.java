@@ -58,6 +58,7 @@ public class ActivityManagerSystemReadyHook extends MethodHook {
                 nep.timeline.cirno.services.ServiceExecutionEvidence.rebuildFromSystem();
                 InputMethodData.initFromSettingsWithRetry();
                 NotificationExemptionHandler.onSystemReady();
+                nep.timeline.cirno.master.AndroidHooks.completeComponentStartRecovery();
             }
         })
         };

@@ -140,7 +140,8 @@ fun MaterialApplicationHome(activity: ApplicationActivity) {
                     }
                 }
 
-                MaterialSwitchItem(Icons.Outlined.Block, stringResource(R.string.block_autostart), null, holder.blockAutostart, !holder.userWhitelist) {
+                MaterialSwitchItem(Icons.Outlined.Block, stringResource(R.string.block_autostart),
+                    stringResource(R.string.block_autostart_summary), holder.blockAutostart, !holder.userWhitelist) {
                     holder.onBlockAutostartChanged(it, whitelistExemptionBlocked)
                 }
 

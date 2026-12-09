@@ -101,7 +101,7 @@ public final class ResolverHooks extends MethodHook {
             hooks.add(hook(method(completion, "consume", boolean.class), this::consume));
         }
         required = hooks.size();
-        return hooks.toArray(HookTarget[]::new);
+        return hooks.toArray(new HookTarget[0]);
     }
 
     private HookTarget[] forwarderTargets(int sdk) {

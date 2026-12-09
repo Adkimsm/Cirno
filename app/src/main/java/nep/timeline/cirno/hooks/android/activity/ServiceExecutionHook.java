@@ -51,7 +51,7 @@ public final class ServiceExecutionHook extends MethodHook {
         }
         evidence = new ServiceExecutionEvidence(adapter);
         required = targets.size();
-        return targets.toArray(HookTarget[]::new);
+        return targets.toArray(new HookTarget[0]);
     }
 
     private Method resolve(ServiceExecutionAdapter.Spec spec) throws ReflectiveOperationException {
