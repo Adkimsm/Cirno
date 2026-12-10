@@ -103,7 +103,10 @@ public final class ServiceExecutionEvidence {
         catch (ReflectiveOperationException | RuntimeException error) { failedCapture(token); return null; }
         if (before == null || !before.executing()) return null;
         if (client && !before.from(uid, pid)) {
-            synchronized (lock) { warn("忽略与服务宿主不匹配的回执"); }
+            synchronized (lock) {
+                warn("忽略与服务宿主不匹配的回执 caller=" + uid + "/" + pid
+                        + " host=" + before.uid() + "/" + before.pid());
+            }
             return null;
         }
         return () -> {
@@ -148,7 +151,7 @@ public final class ServiceExecutionEvidence {
             if (bump && snapshot.queryUntil() != 0 && SystemClock.elapsedRealtime() >= snapshot.queryUntil()) {
                 queries.remove(owner);
                 snapshot = new ServiceExecutionSnapshot(state, epoch, snapshot.revision(),
-                        snapshot.deadlineUptime(), snapshot.pendingUntil(), 0, 0, false, snapshot.overflow());
+                        snapshot.deadlineUptime(), snapshot.pendingUntil(), 0, false, snapshot.overflow());
                 owner.setServiceExecutionSnapshot(snapshot);
             }
             boolean overflow = !index.put(entry) || snapshot.overflow();
@@ -303,10 +306,8 @@ public final class ServiceExecutionEvidence {
             long deadline, long pending, long queryUntil, boolean dirty, boolean overflow) {
         boolean ended = !dirty && deadline == 0 && pending == 0
                 && (old.deadlineUptime() > 0 || old.pendingUntil() > 0);
-        long freezeAfter = deadline != 0 || pending != 0 ? 0 : ended
-                ? SystemClock.uptimeMillis() + Math.max(0, FreezerHandler.getFreezeDelayMs()) : old.freezeAfter();
         owner.setServiceExecutionSnapshot(new ServiceExecutionSnapshot(state, epoch, ++revision,
-                deadline, pending, freezeAfter, queryUntil, dirty, overflow));
+                deadline, pending, queryUntil, dirty, overflow));
         if (ended) queueWork(owner, null);
     }
 
@@ -339,7 +340,7 @@ public final class ServiceExecutionEvidence {
         boolean accepted = queries.size() < TARGET_CAPACITY && bindHandler();
         long until = accepted ? now + ServiceExecutionIndex.QUERY_MS : now;
         owner.setServiceExecutionSnapshot(new ServiceExecutionSnapshot(owner.getAppState(), epoch,
-                ++revision, old.deadlineUptime(), old.pendingUntil(), old.freezeAfter(), until, true, old.overflow()));
+                ++revision, old.deadlineUptime(), old.pendingUntil(), until, true, old.overflow()));
         if (!accepted) { warn("执行快照队列不可用，保留已知平台期限"); return; }
         queries.put(owner, new Query(owner.getAppState(), ActivityManagerService.getInstance(), until));
         if (!queryPosted && !(queryPosted = system.post(queryTask))) {
@@ -349,7 +350,7 @@ public final class ServiceExecutionEvidence {
                 if (current(target, ticket.state())) {
                     var rejected = snapshot(target);
                     target.setServiceExecutionSnapshot(new ServiceExecutionSnapshot(ticket.state(), epoch,
-                            ++revision, rejected.deadlineUptime(), rejected.pendingUntil(), rejected.freezeAfter(),
+                            ++revision, rejected.deadlineUptime(), rejected.pendingUntil(),
                             now, true, rejected.overflow()));
                 }
             }
@@ -486,7 +487,9 @@ public final class ServiceExecutionEvidence {
                     if (!current(owner, request.snapshot().state())) continue;
                     var execution = request.execution();
                     if (execution == null) {
-                        if (snapshot(owner) == request.snapshot()) FreezerHandler.sendFreezeMessageIgnoreMessages(owner);
+                        if (snapshot(owner) == request.snapshot()) {
+                            FreezerHandler.sendServiceExecutionEndedFreezeMessage(owner);
+                        }
                         continue;
                     }
                     synchronized (lock) {
@@ -508,7 +511,8 @@ public final class ServiceExecutionEvidence {
                     } finally {
                         if (current(owner, request.snapshot().state())) {
                             long remaining = remaining(owner);
-                            if (remaining > 0) FreezerHandler.sendTemporaryFreezeMessage(owner,
+                            if (remaining > 0 && !freezer.hasMessages(0, owner))
+                                FreezerHandler.sendTemporaryFreezeMessage(owner,
                                     Math.min(remaining, Math.max(1, FreezerHandler.getFreezeDelayMs())));
                         }
                     }

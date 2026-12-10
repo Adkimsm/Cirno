@@ -22,13 +22,24 @@ public class ServiceExecutionIndexTest {
                 new ServiceExecutionIndex.Row(service, new Object(), 12, 10042, 1, 10, 20, false)));
     }
 
-    @Test public void clientAckRequiresBothPidAndUidAndAnExecution() {
+    @Test public void clientAckRequiresUidAndKnownPidAndAnExecution() {
         var active = row(2, 10, 20, false);
         assertTrue(active.from(10042, 12));
         assertFalse(active.from(10042, 13));
         assertFalse(active.from(10041, 12));
-        assertFalse(active.from(10042, 0));
+        assertTrue(active.from(10042, 0));
         assertFalse(row(0, 10, 20, false).from(10042, 12));
+    }
+
+    @Test public void missingBinderPidDoesNotBypassUidOrLiveHostChecks() {
+        assertFalse(row(2, 10, 20, false).from(10041, 0));
+        assertFalse(row(2, 10, 20, false).from(110042, 0));
+        assertFalse(row(2, 10, 20, false).from(10042, -1));
+        assertFalse(row(0, 10, 20, false).from(10042, 0));
+        assertFalse(new ServiceExecutionIndex.Row(service, null, 12, 10042, 1, 10, 20, false)
+                .from(10042, 0));
+        assertFalse(new ServiceExecutionIndex.Row(service, process, 0, 10042, 1, 10, 20, false)
+                .from(10042, 0));
     }
 
     @Test public void cleanupAndPlatformTimeoutRearmDoNotManufactureDispatch() {
@@ -100,21 +111,20 @@ public class ServiceExecutionIndexTest {
         assertEquals(0, held.deadline());
         assertEquals(1510, held.pendingUntil());
         assertEquals(30_001, row(1, 10_000, 20_000, false).deadline());
-        var snapshot = new ServiceExecutionSnapshot(null, 1, 1, 2000, 1510, 0, 3030, true, false);
+        var snapshot = new ServiceExecutionSnapshot(null, 1, 1, 2000, 1510, 3030, true, false);
         assertEquals(1000, snapshot.remaining(1000, 9000));
         assertEquals(30, snapshot.remaining(2500, 3000));
         assertEquals(0, snapshot.remaining(2500, 3030));
         assertFalse(snapshot.needsQuery(2500)); // expired request cannot repeatedly renew grace
     }
 
-    @Test public void deadlineBoundaryRequestsQueryAndCompletionUsesExistingDelay() {
-        var active = new ServiceExecutionSnapshot(null, 1, 1, 201, 0, 0, 0, false, false);
+    @Test public void deadlineBoundaryRequestsQueryAndCompletionDoesNotAddAnotherDelay() {
+        var active = new ServiceExecutionSnapshot(null, 1, 1, 201, 0, 0, false, false);
         assertFalse(active.needsQuery(200));
         assertEquals(1, active.remaining(200, 9000));
         assertTrue(active.needsQuery(201));
-        var ended = new ServiceExecutionSnapshot(null, 1, 2, 0, 0, 350, 0, false, false);
+        var ended = new ServiceExecutionSnapshot(null, 1, 2, 0, 0, 0, false, false);
         assertFalse(ended.needsQuery(201));
-        assertEquals(149, ended.remaining(201, 9000));
-        assertEquals(0, ended.remaining(351, 9001));
+        assertEquals(0, ended.remaining(201, 9000));
     }
 }

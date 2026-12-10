@@ -21,6 +21,8 @@ public class AppRecord {
     private final List<ProcessRecord> processRecords = new CopyOnWriteArrayList<>();
     private volatile AppState appState;
     private volatile boolean frozen;
+    // A freeze attempt reached its deadline but was held by service execution evidence.
+    private volatile boolean serviceFreezeDeferred;
     private volatile AudioEvidenceSnapshot audioEvidenceSnapshot = AudioEvidenceSnapshot.inactive();
     private volatile LocationEvidenceSnapshot locationEvidenceSnapshot = LocationEvidenceSnapshot.inactive();
     private volatile RecordingEvidenceSnapshot recordingEvidenceSnapshot = RecordingEvidenceSnapshot.inactive();
@@ -70,6 +72,9 @@ public class AppRecord {
     public void setFrozen(boolean frozen) {
         this.frozen = frozen;
     }
+
+    public boolean isServiceFreezeDeferred() { return serviceFreezeDeferred; }
+    public void setServiceFreezeDeferred(boolean deferred) { serviceFreezeDeferred = deferred; }
 
     public AudioEvidenceSnapshot getAudioEvidenceSnapshot() {
         return audioEvidenceSnapshot;
@@ -126,6 +131,7 @@ public class AppRecord {
 
     public void reset() {
         this.frozen = false;
+        this.serviceFreezeDeferred = false;
         this.audioEvidenceSnapshot = AudioEvidenceSnapshot.inactive();
         this.locationEvidenceSnapshot = LocationEvidenceSnapshot.inactive();
         this.recordingEvidenceSnapshot = RecordingEvidenceSnapshot.inactive();

@@ -47,9 +47,11 @@ public class FreezerService {
 
             long serviceRemaining = ServiceExecutionEvidence.remaining(appRecord);
             if (serviceRemaining > 0) {
+                appRecord.setServiceFreezeDeferred(true);
                 FreezerHandler.sendTemporaryFreezeMessage(appRecord, serviceRemaining);
                 return;
             }
+            appRecord.setServiceFreezeDeferred(false);
 
             FreezeExemption exemption = FreezeExemptionChecker.check(appRecord);
             if (exemption != null) {
@@ -88,6 +90,7 @@ public class FreezerService {
                 serviceRemaining = ServiceExecutionEvidence.remaining(appRecord);
                 if (serviceRemaining > 0) {
                     appRecord.setFrozen(hasFrozenProcess(appRecord));
+                    appRecord.setServiceFreezeDeferred(true);
                     FreezerHandler.sendTemporaryFreezeMessage(appRecord, serviceRemaining);
                     return;
                 }
@@ -161,6 +164,7 @@ public class FreezerService {
         FreezerHandler.removeAppMessage(appRecord);
 
         synchronized (appRecord) {
+            appRecord.setServiceFreezeDeferred(false);
             if (!appRecord.isFrozen())
                 return;
 

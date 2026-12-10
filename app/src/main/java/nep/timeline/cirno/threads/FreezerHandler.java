@@ -29,6 +29,16 @@ public class FreezerHandler {
         sendFreezeMessageDelayed(appRecord, Math.max(0L, delayMs));
     }
 
+    /** Keep the original background delay unless a freeze attempt already waited for a service. */
+    public static void sendServiceExecutionEndedFreezeMessage(AppRecord appRecord) {
+        if (appRecord.isServiceFreezeDeferred()) {
+            appRecord.setServiceFreezeDeferred(false);
+            sendTemporaryFreezeMessage(appRecord, 0);
+        } else {
+            sendFreezeMessage(appRecord);
+        }
+    }
+
     public static void sendThawTask(AppRecord appRecord) {
         if (appRecord != null)
             handler.post(() -> nep.timeline.cirno.services.FreezerService.thaw(appRecord));

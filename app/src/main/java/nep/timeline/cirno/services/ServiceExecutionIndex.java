@@ -26,7 +26,8 @@ final class ServiceExecutionIndex {
         }
 
         boolean from(int callerUid, int callerPid) {
-            return executing() && callerPid == pid && callerUid == uid;
+            // Binder does not provide the caller PID for oneway transactions.
+            return executing() && callerUid == uid && (callerPid == 0 || callerPid == pid);
         }
 
         boolean sameProcess(Row other) {
