@@ -22,10 +22,7 @@ public final class ProviderRegistrationHook extends MethodHook {
 
     @Override protected HookTarget[] getTargets() throws Throwable {
         int sdk = Build.VERSION.SDK_INT;
-        if (!LocationRegistrationAdapter.supported(sdk)) {
-            Log.w("定位 provider registration SDK " + sdk + " UNVERIFIED");
-            return new HookTarget[0];
-        }
+        if (!LocationRegistrationAdapter.supported(sdk)) return new HookTarget[0];
         Class<?> manager = Class.forName(LocationRegistrationAdapter.LPM, false, classLoader);
         Class<?> registration = Class.forName(LocationRegistrationAdapter.REGISTRATION, false, classLoader);
         LocationRegistrationAdapter.findField(manager, "mName");

@@ -38,10 +38,12 @@ public class LocationRegistrationAdapterTest {
         }
     }
 
-    @Test public void sdk37IsNotGuessedFromAndroid16() {
-        assertEquals(0, matches(New.class, 37));
+    @Test public void newerSdkUsesLatestRegistrationBranch() {
+        assertEquals(3, matches(New.class, 37));
+        assertTrue(LocationRegistrationAdapter.supported(37));
+        assertTrue(LocationRegistrationAdapter.supported(100));
         assertEquals(0, matches(Old.class, 30));
-        try { new LocationRegistrationAdapter(37); fail(); }
+        try { new LocationRegistrationAdapter(30); fail(); }
         catch (IllegalArgumentException expected) { }
     }
 

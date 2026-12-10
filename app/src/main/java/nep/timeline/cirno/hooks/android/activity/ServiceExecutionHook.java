@@ -26,10 +26,7 @@ public final class ServiceExecutionHook extends MethodHook {
 
     @Override protected HookTarget[] getTargets() throws Throwable {
         int sdk = Build.VERSION.SDK_INT;
-        if (!ServiceExecutionAdapter.supported(sdk)) {
-            Log.w("服务执行保护 SDK " + sdk + " UNVERIFIED");
-            return new HookTarget[0];
-        }
+        if (!ServiceExecutionAdapter.supported(sdk)) return new HookTarget[0];
         ServiceExecutionAdapter adapter = new ServiceExecutionAdapter(classLoader, sdk);
         List<HookTarget> targets = new ArrayList<>();
         // Deoptimize direct callers as well as the private observation points.

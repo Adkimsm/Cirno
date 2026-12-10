@@ -11,7 +11,7 @@ public final class QuietProfileContinuationHook extends ComponentGateHook {
     public QuietProfileContinuationHook(ClassLoader loader) { super(loader); }
 
     @Override protected HookTarget[] getTargets() {
-        if (Build.VERSION.SDK_INT < 31 || Build.VERSION.SDK_INT > 36) return new HookTarget[0];
+        if (Build.VERSION.SDK_INT < 31) return new HookTarget[0];
         var request = method("com.android.server.pm.UserManagerService", "requestQuietModeEnabled", boolean.class,
                 String.class, boolean.class, int.class, IntentSender.class, int.class);
         deopt(request);

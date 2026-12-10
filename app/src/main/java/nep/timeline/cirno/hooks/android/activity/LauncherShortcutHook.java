@@ -33,7 +33,7 @@ public final class LauncherShortcutHook extends ComponentGateHook {
 
     @Override protected HookTarget[] getTargets() {
         int sdk = Build.VERSION.SDK_INT;
-        if (sdk < 31 || sdk > 36) return new HookTarget[0];
+        if (sdk < 31) return new HookTarget[0];
         Method entry = method(LAUNCHER, "startShortcut", boolean.class, String.class, String.class,
                 String.class, String.class, Rect.class, Bundle.class, int.class);
         Method checked = method(LAUNCHER, "startShortcutIntentsAsPublisher", boolean.class, Intent[].class,

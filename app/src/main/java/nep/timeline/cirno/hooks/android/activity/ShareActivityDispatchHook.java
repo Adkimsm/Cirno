@@ -36,7 +36,7 @@ public final class ShareActivityDispatchHook extends ComponentGateHook {
 
     @Override protected HookTarget[] getTargets() {
         int sdk = Build.VERSION.SDK_INT;
-        if (sdk < 31 || sdk > 36) return new HookTarget[0];
+        if (sdk < 31) return new HookTarget[0];
         var method = method("com.android.server.wm.ActivityTaskManagerService", "startActivityAsCaller", int.class, senderArgs(sdk));
         var user = method("com.android.server.wm.ActivityTaskManagerService", "startActivityAsUser", int.class, userSenderArgs());
         deopt(method);

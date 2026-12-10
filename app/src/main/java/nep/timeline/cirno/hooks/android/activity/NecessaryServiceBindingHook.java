@@ -40,7 +40,7 @@ public final class NecessaryServiceBindingHook extends ComponentGateHook {
 
     @Override protected HookTarget[] getTargets() {
         int sdk = Build.VERSION.SDK_INT;
-        if (sdk < 31 || sdk > 36) return new HookTarget[0];
+        if (sdk < 31) return new HookTarget[0];
         Method ime = sdk <= 32
                 ? method(IME + "InputMethodManagerService", "bindCurrentInputMethodServiceLocked", boolean.class,
                         Intent.class, ServiceConnection.class, int.class)
@@ -48,8 +48,8 @@ public final class NecessaryServiceBindingHook extends ComponentGateHook {
                         ServiceConnection.class, int.class);
         Method access = method(ACCESSIBILITY, "bindLocked", void.class);
         Method managed = method(MANAGED, "registerServiceLocked", void.class, ComponentName.class, int.class, boolean.class);
-        Method wallpaper = method(WALLPAPER, sdk == 36 ? "bindWallpaperDescriptionLocked" : "bindWallpaperComponentLocked",
-                boolean.class, sdk == 36 ? "android.app.wallpaper.WallpaperDescription" : ComponentName.class,
+        Method wallpaper = method(WALLPAPER, sdk >= 36 ? "bindWallpaperDescriptionLocked" : "bindWallpaperComponentLocked",
+                boolean.class, sdk >= 36 ? "android.app.wallpaper.WallpaperDescription" : ComponentName.class,
                 boolean.class, boolean.class, sdk <= 33 ? WALLPAPER + "$WallpaperData" : "com.android.server.wallpaper.WallpaperData",
                 "android.os.IRemoteCallback");
         wallpaperConnection = CakeReflection.findClass(WALLPAPER + "$WallpaperConnection", classLoader);
@@ -136,7 +136,7 @@ public final class NecessaryServiceBindingHook extends ComponentGateHook {
         var args = chain.getArgs();
         Object owner = chain.getThisObject();
         Object data = args.get(3);
-        ComponentName component = sdk == 36 ? (ComponentName) CakeReflection.callMethod(args.get(0), "getComponent")
+        ComponentName component = sdk >= 36 ? (ComponentName) CakeReflection.callMethod(args.get(0), "getComponent")
                 : (ComponentName) args.get(0);
         if (component == null) component = (ComponentName) CakeReflection.getObjectField(owner, "mDefaultWallpaperComponent");
         return new Binding(this, component, CakeReflection.getIntField(data, "userId"), "android.permission.BIND_WALLPAPER",

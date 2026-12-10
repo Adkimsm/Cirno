@@ -53,18 +53,18 @@ public final class InteractionBroadcastHook extends MethodHook {
 
     @Override protected HookTarget[] getTargets() {
         int sdk = Build.VERSION.SDK_INT;
-        if (sdk < 31 || sdk > 36) return new HookTarget[0];
+        if (sdk < 31) return new HookTarget[0];
         var result = new ArrayList<HookTarget>();
         Method entry = method(AM + "ActivityManagerService$LocalService", "broadcastIntentInPackage", int.class, entryArgs(sdk));
         Method collect = sdk <= 34
                 ? method(AM + "ActivityManagerService", "collectReceiverComponents", List.class,
                         Intent.class, String.class, int.class, int[].class, int[].class)
-                : method(sdk == 36 ? AM + "BroadcastController" : AM + "ActivityManagerService", "collectReceiverComponents",
+                : method(sdk >= 36 ? AM + "BroadcastController" : AM + "ActivityManagerService", "collectReceiverComponents",
                         List.class, Intent.class, String.class, int.class, int.class, int[].class, int[].class);
         result.add(hook(entry, chain -> entry(chain, sdk)));
         result.add(hook(method(AM + "ActivityManagerService", "broadcastIntentWithFeature", int.class,
                 directEntryArgs(sdk)), this::directEntry));
-        if (sdk == 36) method(AM + "BroadcastController", "broadcastIntentWithFeature", int.class, directEntryArgs(sdk));
+        if (sdk >= 36) method(AM + "BroadcastController", "broadcastIntentWithFeature", int.class, directEntryArgs(sdk));
         result.add(hook(collect, chain -> collect(chain, sdk)));
         if (sdk <= 34) {
             String legacy = AM + (sdk < 34 ? "BroadcastQueue" : "BroadcastQueueImpl");
@@ -417,7 +417,7 @@ public final class InteractionBroadcastHook extends MethodHook {
         Object snapshot = sdk <= 32 ? null : CakeReflection.callMethod(CakeReflection.callMethod(ams, "getPackageManagerInternal"), "snapshot");
         Object[] args = sdk <= 32 ? new Object[]{query, type, false, user} : new Object[]{snapshot, query, type, false, user};
         synchronized (ams) {
-            Object owner = sdk == 36 ? CakeReflection.getObjectField(ams, "mBroadcastController") : ams;
+            Object owner = sdk >= 36 ? CakeReflection.getObjectField(ams, "mBroadcastController") : ams;
             Object resolver = CakeReflection.getObjectField(owner, "mReceiverResolver");
             Object matches = CakeReflection.callMethod(resolver, "queryIntent", argTypes, args);
             if (matches == null) return List.of();

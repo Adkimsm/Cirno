@@ -29,10 +29,7 @@ public final class RecordingMonitorHook extends MethodHook {
 
     @Override protected HookTarget[] getTargets() throws Throwable {
         int sdk = Build.VERSION.SDK_INT;
-        if (!RecordingAdapter.supported(sdk)) {
-            Log.w("录音可信配置 SDK " + sdk + " UNVERIFIED");
-            return new HookTarget[0];
-        }
+        if (!RecordingAdapter.supported(sdk)) return new HookTarget[0];
         adapter = new RecordingAdapter(classLoader);
         Class<?> monitor = Class.forName(RecordingAdapter.MONITOR, false, classLoader);
         Method[] declared = monitor.getDeclaredMethods();

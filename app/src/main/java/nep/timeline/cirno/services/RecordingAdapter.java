@@ -8,7 +8,7 @@ import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Fixed RecordingActivityMonitor contract shared by AOSP SDK 31 through 36. */
+/** Fixed RecordingActivityMonitor contract shared by AOSP SDK 31 and later. */
 public final class RecordingAdapter {
     public static final String MONITOR = "com.android.server.audio.RecordingActivityMonitor";
     public static final String AUDIO_SERVICE = "com.android.server.audio.AudioService";
@@ -31,7 +31,7 @@ public final class RecordingAdapter {
             throw new NoSuchMethodException("Recording owner types");
     }
 
-    public static boolean supported(int sdk) { return sdk >= 31 && sdk <= 36; }
+    public static boolean supported(int sdk) { return sdk >= 31; }
 
     public static boolean signature(Method method, String name) {
         Class<?>[] args = switch (name) {

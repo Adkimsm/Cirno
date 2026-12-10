@@ -42,7 +42,7 @@ public final class NotificationInteractionHook extends MethodHook {
 
     @Override protected HookTarget[] getTargets() {
         int sdk = Build.VERSION.SDK_INT;
-        if (sdk < 31 || sdk > 36) return new HookTarget[0];
+        if (sdk < 31) return new HookTarget[0];
         String animatorName = "com.android.systemui.animation.Activity" + (sdk >= 35 ? "Transition" : "Launch") + "Animator";
         Class<?> starter = CakeReflection.findClass(animatorName + "$PendingIntentStarter", classLoader);
         Method send = require(starter, "startPendingIntent", int.class, "android.view.RemoteAnimationAdapter");

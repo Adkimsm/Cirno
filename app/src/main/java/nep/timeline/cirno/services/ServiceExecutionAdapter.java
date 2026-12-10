@@ -8,7 +8,7 @@ import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Fixed AOSP 12/12L/13/14/15/16 contracts, not an overload guessing adapter. */
+/** Fixed AOSP service lifecycle contracts, not an overload guessing adapter. */
 public final class ServiceExecutionAdapter {
     public static final String AM = "com.android.server.am.";
     public record Spec(String owner, String name, String result, List<String> arguments) {}
@@ -16,14 +16,15 @@ public final class ServiceExecutionAdapter {
             pid, uid, killed, thread, processServices, foreground, executing, pending, timeout,
             backgroundTimeout;
 
-    public static boolean supported(int sdk) { return sdk >= 31 && sdk <= 36; }
+    public static boolean supported(int sdk) { return sdk >= 31; }
 
     public static List<Spec> specifications(int sdk) {
         if (!supported(sdk)) return List.of();
         String s = AM + "ServiceRecord", p = AM + "ProcessRecord";
         List<Spec> specs = new ArrayList<>();
         specs.add(spec("ActiveServices", "bumpServiceExecutingLocked", sdk >= 35 ? "void" : "boolean",
-                sdk >= 35 ? new String[]{s, "boolean", "java.lang.String", "int", "boolean"}
+                sdk >= 37 ? new String[]{s, "boolean", "java.lang.String", "int", "boolean", "int"}
+                        : sdk >= 35 ? new String[]{s, "boolean", "java.lang.String", "int", "boolean"}
                         : new String[]{s, "boolean", "java.lang.String", sdk >= 34 ? "int" : "java.lang.String"}));
         specs.add(spec("ActiveServices", "serviceDoneExecutingLocked", "void",
                 sdk >= 35 ? new String[]{s, "int", "int", "int", "boolean", "android.content.Intent"}
@@ -33,12 +34,12 @@ public final class ServiceExecutionAdapter {
                         : new String[]{s, "boolean", "boolean", "boolean"}));
         specs.add(spec("ActiveServices", "publishServiceLocked", "void", s, "android.content.Intent", "android.os.IBinder"));
         specs.add(spec("ActiveServices", "unbindFinishedLocked", "void",
-                sdk == 36 ? new String[]{s, "android.content.Intent"} : new String[]{s, "android.content.Intent", "boolean"}));
+                sdk >= 36 ? new String[]{s, "android.content.Intent"} : new String[]{s, "android.content.Intent", "boolean"}));
         specs.add(spec("ActiveServices", "serviceProcessGoneLocked", "void", s, "boolean"));
         specs.add(spec("ActiveServices", "killServicesLocked", "void", p, "boolean"));
         specs.add(spec("ActivityManagerService", "publishService", "void", "android.os.IBinder", "android.content.Intent", "android.os.IBinder"));
         specs.add(spec("ActivityManagerService", "unbindFinished", "void",
-                sdk == 36 ? new String[]{"android.os.IBinder", "android.content.Intent"}
+                sdk >= 36 ? new String[]{"android.os.IBinder", "android.content.Intent"}
                         : new String[]{"android.os.IBinder", "android.content.Intent", "boolean"}));
         specs.add(spec("ActivityManagerService", "serviceDoneExecuting", "void",
                 sdk >= 35 ? new String[]{"android.os.IBinder", "int", "int", "int", "android.content.Intent"}

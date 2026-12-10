@@ -81,8 +81,7 @@ public class SendMediaButtonHook extends MethodHook {
                 targets.add(controlTarget(SESSION_CB, owner, false));
         }
 
-        // New entry contracts are verified only against the fixed AOSP 12–16 sources.
-        if (Build.VERSION.SDK_INT >= 31 && Build.VERSION.SDK_INT <= 36) {
+        if (Build.VERSION.SDK_INT >= 31) {
             targets.add(HookTarget.resolve(DISPATCH + "#dispatchMediaKeyEventLocked",
                     loader -> requiredMethods(DISPATCH, loader, MediaHookSignatures::isDispatch),
                     method -> {
@@ -130,7 +129,7 @@ public class SendMediaButtonHook extends MethodHook {
                 trustedPolicyFlag = CakeReflection.getStaticIntField(constants, "FLAG_TRUSTED");
                 for (String flag : new String[]{"FLAG_INJECTED", "FLAG_FILTERED", "FLAG_VIRTUAL", "FLAG_INJECTED_FROM_ACCESSIBILITY"})
                     rejectedPolicyFlags |= CakeReflection.getStaticIntField(constants, flag);
-                if (Build.VERSION.SDK_INT == 36)
+                if (Build.VERSION.SDK_INT >= 36)
                     rejectedPolicyFlags |= CakeReflection.getStaticIntField(constants, "FLAG_INJECTED_FROM_ACCESSIBILITY_TOOL");
                 if (observe.getReturnType() == int.class && forward.getReturnType() == void.class && repeat.getReturnType() == void.class
                         && eventId.getReturnType() == int.class && mediaKey.getReturnType() == boolean.class
@@ -148,8 +147,6 @@ public class SendMediaButtonHook extends MethodHook {
                 if (observeKey == null || forwardKey == null || repeatKey == null)
                     throw new IllegalStateException("Hardware media policy signature/deopt failed");
             } catch (Throwable error) { Log.e("Hardware media key evidence unavailable", error); }
-        } else {
-            Log.w("媒体 dispatch/receiver 新入口 UNVERIFIED，保留既有控制恢复");
         }
         return targets.toArray(new HookTarget[0]);
     }
@@ -227,7 +224,7 @@ public class SendMediaButtonHook extends MethodHook {
     }
 
     @Override protected void onHooked() {
-        if (Build.VERSION.SDK_INT < 31 || Build.VERSION.SDK_INT > 36) return;
+        if (Build.VERSION.SDK_INT < 31) return;
         boolean dispatchInstalled = isExecutableHooked(dispatchMethod);
         boolean holderInstalled = isExecutableHooked(holderMethod);
         if (!dispatchInstalled) Log.e("Media dispatch 必需入口未安装: " + DISPATCH);

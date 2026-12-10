@@ -23,11 +23,9 @@ public class RecordingAdapterTest {
         public void dispatchCallbacks(Object configs) {}
     }
 
-    @Test public void allSixSdkContractsAreExplicitlySupported() {
-        for (int sdk = 31; sdk <= 36; sdk++) assertTrue(RecordingAdapter.supported(sdk));
+    @Test public void sdk31AndLaterUseTheCurrentRecordingContract() {
+        for (int sdk = 31; sdk <= 100; sdk++) assertTrue(RecordingAdapter.supported(sdk));
         assertFalse(RecordingAdapter.supported(30));
-        assertFalse(RecordingAdapter.supported(37));
-        assertFalse(RecordingAdapter.supported(100));
     }
 
     @Test public void fullSignaturesAndReturnTypesAreRequired() {

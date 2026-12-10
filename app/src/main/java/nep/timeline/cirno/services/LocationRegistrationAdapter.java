@@ -13,7 +13,7 @@ import java.util.Map;
 import nep.timeline.cirno.entity.AppRecord;
 import nep.timeline.cirno.virtuals.ProcessRecord;
 
-/** Fixed AOSP 12–16 contracts. Reflection failures are uncertainty, not an empty system map. */
+/** Fixed AOSP location contracts. Reflection failures are uncertainty, not an empty system map. */
 public final class LocationRegistrationAdapter {
     public static final String LMS = "com.android.server.location.LocationManagerService";
     public static final String LPM = "com.android.server.location.provider.LocationProviderManager";
@@ -26,7 +26,7 @@ public final class LocationRegistrationAdapter {
         this.sdk = sdk;
     }
 
-    public static boolean supported(int sdk) { return sdk >= 31 && sdk <= 36; }
+    public static boolean supported(int sdk) { return sdk >= 31; }
 
     public static boolean isEvent(Method method, int sdk, Class<?> registration) {
         if (!supported(sdk) || method.getReturnType() != void.class || method.isBridge()) return false;
