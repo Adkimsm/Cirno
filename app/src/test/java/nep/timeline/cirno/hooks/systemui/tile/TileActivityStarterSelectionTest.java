@@ -21,11 +21,25 @@ public class TileActivityStarterSelectionTest {
                 TileInteractionHook.activityStarterClass(36, () -> true));
     }
 
+    @Test public void androidSeventeenAttemptsTheSameSceneSelectedImplementation() {
+        assertEquals(PHONE + "LegacyActivityStarterInternalImpl",
+                TileInteractionHook.activityStarterClass(37, () -> false));
+        assertEquals(PHONE + "ActivityStarterInternalImpl",
+                TileInteractionHook.activityStarterClass(37, () -> true));
+    }
+
+    @Test public void futureVersionsAttemptTheLatestSceneSelectedImplementation() {
+        assertEquals(PHONE + "LegacyActivityStarterInternalImpl",
+                TileInteractionHook.activityStarterClass(38, () -> false));
+        assertEquals(PHONE + "ActivityStarterInternalImpl",
+                TileInteractionHook.activityStarterClass(38, () -> true));
+    }
+
     @Test public void unknownSceneFlagCannotGuessACompatibleImplementation() {
         var failure = new IllegalStateException("unreadable flag");
         assertSame(failure, assertThrows(IllegalStateException.class,
                 () -> TileInteractionHook.activityStarterClass(36, () -> { throw failure; })));
         assertThrows(IllegalArgumentException.class,
-                () -> TileInteractionHook.activityStarterClass(37, () -> false));
+                () -> TileInteractionHook.activityStarterClass(33, () -> false));
     }
 }

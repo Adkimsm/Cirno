@@ -17,7 +17,7 @@ public final class TileWindowTokenHook extends ComponentGateHook {
 
     @Override protected HookTarget[] getTargets() {
         int sdk = Build.VERSION.SDK_INT;
-        if (sdk < 31 || sdk > 36) return new HookTarget[0];
+        if (sdk < 31) return new HookTarget[0];
         String wm = "com.android.server.wm.";
         requireField(wm + "WindowManagerService", "mRoot", wm + "RootWindowContainer");
         requireField(wm + "WindowManagerService", "mGlobalLock", wm + "WindowManagerGlobalLock");

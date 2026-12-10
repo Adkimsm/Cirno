@@ -7,7 +7,7 @@ public class SystemUIHooks {
     private static nep.timeline.cirno.hooks.systemui.tile.TileInteractionHook tileInteractions;
 
     public static void start(ClassLoader classLoader) {
-        if (android.os.Build.VERSION.SDK_INT < 31 || android.os.Build.VERSION.SDK_INT > 36) return;
+        if (android.os.Build.VERSION.SDK_INT < 31) return;
         nep.timeline.cirno.hooks.systemui.SystemUiInteractionClient.start();
         notifications = new NotificationInteractionHook(classLoader);
         notifications.install();

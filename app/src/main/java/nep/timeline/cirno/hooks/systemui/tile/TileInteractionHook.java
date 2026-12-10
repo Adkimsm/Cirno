@@ -86,7 +86,7 @@ public final class TileInteractionHook extends MethodHook {
 
     @Override protected HookTarget[] getTargets() {
         int sdk = Build.VERSION.SDK_INT;
-        if (sdk < 31 || sdk > 36) return new HookTarget[0];
+        if (sdk < 31) return new HookTarget[0];
         Class<?> owner = CakeReflection.findClass(OWNER, classLoader);
         tileServicesClass = CakeReflection.findClass("com.android.systemui.qs.external.TileServices", classLoader);
         requireField(tileServicesClass, "mServices", android.util.ArrayMap.class);
@@ -202,7 +202,7 @@ public final class TileInteractionHook extends MethodHook {
         String phone = "com.android.systemui.statusbar.phone.";
         if (sdk == 34) return phone + "ActivityStarterImpl$ActivityStarterInternal";
         if (sdk == 35) return phone + "LegacyActivityStarterInternalImpl";
-        if (sdk == 36) return phone + (sceneEnabled.getAsBoolean()
+        if (sdk >= 36) return phone + (sceneEnabled.getAsBoolean()
                 ? "ActivityStarterInternalImpl" : "LegacyActivityStarterInternalImpl");
         throw new IllegalArgumentException("Unverified tile Activity starter SDK " + sdk);
     }

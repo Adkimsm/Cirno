@@ -76,7 +76,7 @@ public final class ActivityStartGateHook extends ComponentGateHook {
     }
 
     @Override protected HookTarget[] getTargets() {
-        if (sdk < 31 || sdk > 36) return new HookTarget[0];
+        if (sdk < 31) return new HookTarget[0];
         String request = STARTER + "$Request";
         requireField(request, "caller", "android.app.IApplicationThread");
         requireField(request, "realCallingUid", int.class);
@@ -103,7 +103,7 @@ public final class ActivityStartGateHook extends ComponentGateHook {
         Method execute = method(STARTER, "executeRequest", int.class, request);
         Method inner = method(STARTER, "startActivityInner", int.class, innerArgs(sdk));
         Method unchecked = method(STARTER, "startActivityUnchecked", int.class,
-                sdk == 36 ? append(innerArgs(sdk), WM + "Transition", boolean.class) : innerArgs(sdk));
+                sdk >= 36 ? append(innerArgs(sdk), WM + "Transition", boolean.class) : innerArgs(sdk));
         initial = method(STARTER, "setInitialState", void.class, initialArgs(sdk));
         permission = method(SUPERVISOR, "checkStartAnyActivityPermission", boolean.class, Intent.class,
                 ActivityInfo.class, String.class, int.class, int.class, int.class, String.class, String.class,
@@ -113,7 +113,7 @@ public final class ActivityStartGateHook extends ComponentGateHook {
         if (sdk >= 34) signature.add(FRAGMENT);
         signature.addAll(Arrays.asList(int.class, int.class, ActivityOptions.class));
         if (sdk >= 35) signature.add(AREA);
-        if (sdk == 36) signature.add(boolean.class);
+        if (sdk >= 36) signature.add(boolean.class);
         redirect = method(INTERCEPTOR, "intercept", boolean.class, signature.toArray());
         for (int i = 0; i < INTERCEPTS.length; i++) {
             systemIntercepts[i] = method(INTERCEPTOR, INTERCEPTS[i], boolean.class);

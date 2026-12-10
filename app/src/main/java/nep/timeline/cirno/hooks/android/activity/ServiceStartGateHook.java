@@ -48,7 +48,7 @@ public final class ServiceStartGateHook extends ComponentGateHook {
     public ServiceStartGateHook(ClassLoader loader) { super(loader); }
 
     @Override protected HookTarget[] getTargets() {
-        if (sdk < 31 || sdk > 36) return new HookTarget[0];
+        if (sdk < 31) return new HookTarget[0];
         requireField(SERVICES, "mAm", AMS);
         requireField(AMS, "mUserController", USER_CONTROLLER);
         requireField(SERVICES, "mServiceMap", SparseArray.class);

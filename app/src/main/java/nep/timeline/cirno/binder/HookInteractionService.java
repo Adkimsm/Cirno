@@ -90,7 +90,7 @@ public final class HookInteractionService extends IHookInteractionService.Stub {
 
     /** Called on the existing Binder handler, outside framework locks. */
     public static void appendPublication(Context context, Bundle registration) {
-        if (Build.VERSION.SDK_INT < 31 || Build.VERSION.SDK_INT > 36) return;
+        if (Build.VERSION.SDK_INT < 31) return;
         HookInteractionService service = forPublication(context);
         if (service != null) {
             service.connectSources();

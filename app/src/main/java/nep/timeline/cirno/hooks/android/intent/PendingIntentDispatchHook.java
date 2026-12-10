@@ -208,7 +208,7 @@ public final class PendingIntentDispatchHook extends MethodHook {
 
     @Override protected HookTarget[] getTargets() throws Throwable {
         int sdk = Build.VERSION.SDK_INT;
-        if (sdk < 31 || sdk > 36) return new HookTarget[0];
+        if (sdk < 31) return new HookTarget[0];
         boolean hasThread = sdk >= 34;
         Class<?> ams = Class.forName(AMS, false, classLoader);
         Class<?> record = Class.forName(RECORD, false, classLoader);

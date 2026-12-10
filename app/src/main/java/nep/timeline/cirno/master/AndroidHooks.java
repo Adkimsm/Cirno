@@ -252,7 +252,7 @@ public class AndroidHooks {
         // Vpn
         new VpnStateHook(classLoader).install();
         // Intent
-        boolean componentStartsSupported = Build.VERSION.SDK_INT >= 31 && Build.VERSION.SDK_INT <= 36;
+        boolean componentStartsSupported = Build.VERSION.SDK_INT >= 31;
         // PendingIntent creation is not evidence that its creator is the dispatch target.
         // Install exact-target recovery in both builds; installation is not gate activation.
         if (componentStartsSupported) {
