@@ -84,9 +84,9 @@ public final class InteractionBroadcastHook extends MethodHook {
         if (sdk >= 34) {
             String queue = AM + (sdk < 36 ? "BroadcastQueueModernImpl" : "BroadcastQueueImpl");
             result.add(hook(method(queue, "enqueueBroadcastLocked", void.class, RECORD), this::enqueue));
-            result.add(hook(method(RECORD, "setDeliveryState", boolean.class, int.class, int.class, String.class), this::deliveryState));
+            result.add(hook(method(RECORD, "setDeliveryState", boolean.class, deliveryStateArgs(sdk)), this::deliveryState));
             terminal = method(RECORD, "isDeliveryStateTerminal", boolean.class, int.class);
-            result.add(hook(method(queue, "dispatchReceivers", boolean.class, AM + "BroadcastProcessQueue", RECORD, int.class), chain -> {
+            result.add(hook(method(queue, "dispatchReceivers", boolean.class, dispatchArgs(sdk)), chain -> {
                 try { beforeDelivery(chain.getArgs().get(1), CakeReflection.getObjectField(chain.getArgs().get(0), "app"),
                         (int) chain.getArgs().get(2)); }
                 catch (Throwable ignored) { /* platform still dispatches */ }
@@ -105,6 +105,17 @@ public final class InteractionBroadcastHook extends MethodHook {
         success = (int) CakeReflection.getStaticObjectField(android.app.ActivityManager.class, "BROADCAST_SUCCESS");
         required = result.size();
         return result.toArray(new HookTarget[0]);
+    }
+
+    static Object[] deliveryStateArgs(int sdk) {
+        // Android 17 appends the queue slot; the receiver index remains first.
+        return sdk >= 37 ? new Object[]{int.class, int.class, String.class, int.class}
+                : new Object[]{int.class, int.class, String.class};
+    }
+
+    static Object[] dispatchArgs(int sdk) {
+        return sdk >= 37 ? new Object[]{AM + "BroadcastProcessQueue", RECORD, int.class, Intent.class}
+                : new Object[]{AM + "BroadcastProcessQueue", RECORD, int.class};
     }
 
     static Object[] collectArgs(int sdk) {

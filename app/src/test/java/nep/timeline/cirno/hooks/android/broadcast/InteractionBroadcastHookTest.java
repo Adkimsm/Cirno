@@ -5,6 +5,26 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class InteractionBroadcastHookTest {
+    @Test public void sdk37DeliveryStateAddsQueueSlotWithoutMovingReceiverIndex() {
+        for (int sdk = 34; sdk <= 38; sdk++) {
+            assertArrayEquals(sdk >= 37
+                            ? new Object[]{int.class, int.class, String.class, int.class}
+                            : new Object[]{int.class, int.class, String.class},
+                    InteractionBroadcastHook.deliveryStateArgs(sdk));
+        }
+    }
+
+    @Test public void sdk37DispatchAddsReceiverIntentWithoutMovingRecordOrIndex() {
+        for (int sdk = 34; sdk <= 38; sdk++) {
+            var args = InteractionBroadcastHook.dispatchArgs(sdk);
+            assertEquals("com.android.server.am.BroadcastProcessQueue", args[0]);
+            assertEquals("com.android.server.am.BroadcastRecord", args[1]);
+            assertSame(int.class, args[2]);
+            assertEquals(sdk >= 37 ? 4 : 3, args.length);
+            if (sdk >= 37) assertSame(android.content.Intent.class, args[3]);
+        }
+    }
+
     @Test public void entryTracksPlatformUserArgumentAcrossSdkVariants() {
         for (int sdk = 31; sdk <= 37; sdk++) {
             var args = InteractionBroadcastHook.entryArgs(sdk);
