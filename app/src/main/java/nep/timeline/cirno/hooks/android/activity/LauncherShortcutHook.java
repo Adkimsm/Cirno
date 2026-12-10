@@ -11,6 +11,8 @@ import android.os.IBinder;
 import android.os.UserHandle;
 
 import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.List;
 
 import io.github.libxposed.api.XposedInterface.Chain;
 import nep.timeline.cirno.binder.NotificationIntents;
@@ -34,21 +36,40 @@ public final class LauncherShortcutHook extends ComponentGateHook {
     @Override protected HookTarget[] getTargets() {
         int sdk = Build.VERSION.SDK_INT;
         if (sdk < 31) return new HookTarget[0];
-        Method entry = method(LAUNCHER, "startShortcut", boolean.class, String.class, String.class,
-                String.class, String.class, Rect.class, Bundle.class, int.class);
-        Method checked = method(LAUNCHER, "startShortcutIntentsAsPublisher", boolean.class, Intent[].class,
-                String.class, String.class, Bundle.class, int.class);
-        Method local = method(WM + "ActivityTaskManagerService$LocalService", "startActivitiesAsPackage", int.class,
-                String.class, String.class, int.class, Intent[].class, Bundle.class);
+        Method entry = method(LAUNCHER, "startShortcut", boolean.class, entryArgs(sdk));
+        Method checked = method(LAUNCHER, "startShortcutIntentsAsPublisher", boolean.class, publisherArgs(sdk));
+        Method local = sdk >= 37
+                ? method(WM + "ActivityTaskManagerService$LocalService", "startActivitiesAsPackage", int.class,
+                        IBinder.class, String.class, String.class, int.class, Intent[].class, Bundle.class)
+                : method(WM + "ActivityTaskManagerService$LocalService", "startActivitiesAsPackage", int.class,
+                        String.class, String.class, int.class, Intent[].class, Bundle.class);
         Method start = method(CONTROLLER, "startActivities", int.class, "android.app.IApplicationThread", int.class,
                 int.class, int.class, String.class, String.class, Intent[].class, String[].class, IBinder.class,
                 WM + "SafeActivityOptions", int.class, String.class, "com.android.server.am.PendingIntentRecord",
                 sdk == 34 || sdk == 35 ? "android.app.BackgroundStartPrivileges" : boolean.class);
         obtain = method(CONTROLLER, "obtainStarter", STARTER, Intent.class, String.class);
         for (Method required : new Method[]{entry, checked, local, start, obtain}) deopt(required);
-        if (sdk >= 33) deopt(method(LAUNCHER, "startShortcutInner", boolean.class, int.class, int.class, int.class,
+        if (sdk >= 37) deopt(method(LAUNCHER, "startShortcutInner", boolean.class, IBinder.class,
+                int.class, int.class, int.class, String.class, String.class, String.class, String.class,
+                Rect.class, Bundle.class, int.class));
+        else if (sdk >= 33) deopt(method(LAUNCHER, "startShortcutInner", boolean.class, int.class, int.class, int.class,
                 String.class, String.class, String.class, String.class, Rect.class, Bundle.class, int.class));
-        return new HookTarget[]{outer(entry, this::entry), outer(checked, this::checked), outer(start, this::start)};
+        return new HookTarget[]{outer(entry, chain -> entry(chain, sdk)),
+                outer(checked, chain -> checked(chain, sdk)), outer(start, chain -> start(chain, sdk))};
+    }
+
+    static Object[] entryArgs(int sdk) {
+        var args = new ArrayList<Object>();
+        if (sdk >= 37) args.add(IBinder.class);
+        args.addAll(List.of(String.class, String.class, String.class, String.class, Rect.class, Bundle.class, int.class));
+        return args.toArray();
+    }
+
+    static Object[] publisherArgs(int sdk) {
+        var args = new ArrayList<Object>();
+        if (sdk >= 37) args.add(IBinder.class);
+        args.addAll(List.of(Intent[].class, String.class, String.class, Bundle.class, int.class));
+        return args.toArray();
     }
 
     @Override protected void onHooked() {
@@ -56,12 +77,14 @@ public final class LauncherShortcutHook extends ComponentGateHook {
         else unhook();
     }
 
-    private Object entry(Chain chain) throws Throwable {
+    private Object entry(Chain chain, int sdk) throws Throwable {
         Origin next = null;
         if (isOperational()) try {
             var args = chain.getArgs();
+            int offset = sdk >= 37 ? 1 : 0;
             next = new Origin(chain.getThisObject(), Binder.getCallingUid(), Binder.getCallingPid(),
-                    (String) args.get(1), (int) args.get(6));
+                    (String) args.get(offset + 1), (int) args.get(offset + 6),
+                    sdk >= 37 ? (IBinder) args.get(0) : null);
         } catch (Throwable ignored) { /* leave uncorrelated */ }
         Origin old = ORIGIN.get();
         set(ORIGIN, next);
@@ -69,14 +92,16 @@ public final class LauncherShortcutHook extends ComponentGateHook {
         finally { set(ORIGIN, old); }
     }
 
-    private Object checked(Chain chain) throws Throwable {
+    private Object checked(Chain chain, int sdk) throws Throwable {
         Origin origin = ORIGIN.get();
         Batch next = null;
         if (isOperational() && origin != null && origin.owner() == chain.getThisObject()) try {
             var args = chain.getArgs();
-            Intent[] intents = (Intent[]) args.get(0);
-            if (intents.length > 0 && intents.length <= MAX_STEPS && origin.user() == (int) args.get(4)
-                    && origin.publisher().equals(args.get(1))) next = new Batch(this, origin, intents);
+            int offset = sdk >= 37 ? 1 : 0;
+            Intent[] intents = (Intent[]) args.get(offset);
+            if (intents.length > 0 && intents.length <= MAX_STEPS && origin.user() == (int) args.get(offset + 4)
+                    && origin.publisher().equals(args.get(offset + 1))
+                    && (sdk < 37 || origin.activityToken() == args.get(0))) next = new Batch(this, origin, intents);
         } catch (Throwable ignored) { /* leave uncorrelated */ }
         Batch old = BATCH.get();
         set(BATCH, next);
@@ -84,13 +109,14 @@ public final class LauncherShortcutHook extends ComponentGateHook {
         finally { set(BATCH, old); }
     }
 
-    private Object start(Chain chain) throws Throwable {
+    private Object start(Chain chain, int sdk) throws Throwable {
         Batch batch = BATCH.get();
         if (!isOperational() || batch == null) return chain.proceed();
         boolean own = false;
         try {
             var args = chain.getArgs();
             own = batch.controller == null && batch.intents == args.get(6) && args.get(12) == null
+                    && (sdk < 37 || batch.origin.activityToken() == args.get(8))
                     && batch.origin.publisher().equals(args.get(4)) && batch.origin.user() == (int) args.get(10);
             if (own) batch.controller = chain.getThisObject();
         } catch (Throwable ignored) { /* leave uncorrelated */ }
@@ -137,7 +163,7 @@ public final class LauncherShortcutHook extends ComponentGateHook {
         else local.set(value);
     }
 
-    private record Origin(Object owner, int uid, int pid, String publisher, int user) {}
+    private record Origin(Object owner, int uid, int pid, String publisher, int user, IBinder activityToken) {}
     private record Step(Object starter, Intent intent) {}
     private static final class Batch {
         final LauncherShortcutHook hook;

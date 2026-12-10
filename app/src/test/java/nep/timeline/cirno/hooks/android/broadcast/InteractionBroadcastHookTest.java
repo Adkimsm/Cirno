@@ -6,7 +6,7 @@ import static org.junit.Assert.*;
 
 public class InteractionBroadcastHookTest {
     @Test public void entryTracksPlatformUserArgumentAcrossSdkVariants() {
-        for (int sdk = 31; sdk <= 36; sdk++) {
+        for (int sdk = 31; sdk <= 37; sdk++) {
             var args = InteractionBroadcastHook.entryArgs(sdk);
             assertSame(int.class, args[sdk >= 34 ? 16 : 15]);
             assertEquals(sdk >= 33 ? 19 : 18, args.length);
@@ -16,12 +16,26 @@ public class InteractionBroadcastHookTest {
     }
 
     @Test public void directEntryTracksIntentTypeAndUserAcrossSdkVariants() {
-        for (int sdk = 31; sdk <= 36; sdk++) {
+        for (int sdk = 31; sdk <= 37; sdk++) {
             var args = InteractionBroadcastHook.directEntryArgs(sdk);
             assertEquals(sdk >= 33 ? 16 : 15, args.length);
             assertSame(android.content.Intent.class, args[2]);
             assertSame(String.class, args[3]);
             assertSame(int.class, args[args.length - 1]);
+        }
+    }
+
+    @Test public void sdk37CollectAddsIncludedPackagesWithoutMovingUsers() {
+        for (int sdk = 31; sdk <= 37; sdk++) {
+            var args = InteractionBroadcastHook.collectArgs(sdk);
+            assertSame(android.content.Intent.class, args[0]);
+            assertSame(String.class, args[1]);
+            assertSame(int.class, args[2]);
+            if (sdk >= 35) assertSame(int.class, args[3]);
+            assertSame(int[].class, args[sdk >= 35 ? 4 : 3]);
+            assertSame(int[].class, args[sdk >= 35 ? 5 : 4]);
+            assertEquals(sdk >= 37 ? 7 : sdk >= 35 ? 6 : 5, args.length);
+            if (sdk >= 37) assertSame(String[].class, args[6]);
         }
     }
 

@@ -14,6 +14,8 @@ import android.os.UserHandle;
 
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.Executor;
@@ -35,17 +37,34 @@ public final class NecessaryServiceBindingHook extends ComponentGateHook {
     private static final ThreadLocal<Transport> TRANSPORT = new ThreadLocal<>();
     private Method contextBind, dispatcher;
     private Class<?> wallpaperConnection;
+    private Class<?> imeMainConnection, imeVisibleConnection, imeBackgroundConnection;
+    private int required;
 
     public NecessaryServiceBindingHook(ClassLoader loader) { super(loader); }
 
     @Override protected HookTarget[] getTargets() {
         int sdk = Build.VERSION.SDK_INT;
         if (sdk < 31) return new HookTarget[0];
-        Method ime = sdk <= 32
-                ? method(IME + "InputMethodManagerService", "bindCurrentInputMethodServiceLocked", boolean.class,
-                        Intent.class, ServiceConnection.class, int.class)
-                : method(IME + "InputMethodBindingController", "bindCurrentInputMethodService", boolean.class,
-                        ServiceConnection.class, int.class);
+        var imeMethods = new ArrayList<Method>();
+        if (sdk >= 37) {
+            String owner = IME + "InputMethodBindingController";
+            imeMethods.add(method(owner, "bindConnection", boolean.class, ServiceConnection.class, int.class));
+            imeMethods.add(method(owner, "bindConnection", boolean.class, ServiceConnection.class, long.class));
+            imeMainConnection = CakeReflection.findClass(owner + "$MainConnection", classLoader);
+            imeVisibleConnection = CakeReflection.findClass(owner + "$VisibleConnection", classLoader);
+            imeBackgroundConnection = CakeReflection.findClass(owner + "$BackgroundConnection", classLoader);
+            requireField(owner, "mCurImeIntent", Intent.class);
+            deopt(method(owner, "bindMainConnection", boolean.class));
+            deopt(method(owner, "bindIme", "com.android.internal.inputmethod.InputBindResult"));
+            deopt(method(owner, "setImeVisibleOrReconnect", void.class));
+            deopt(method(owner, "setActive", void.class));
+        } else {
+            imeMethods.add(sdk <= 32
+                    ? method(IME + "InputMethodManagerService", "bindCurrentInputMethodServiceLocked", boolean.class,
+                            Intent.class, ServiceConnection.class, int.class)
+                    : method(IME + "InputMethodBindingController", "bindCurrentInputMethodService", boolean.class,
+                            ServiceConnection.class, int.class));
+        }
         Method access = method(ACCESSIBILITY, "bindLocked", void.class);
         Method managed = method(MANAGED, "registerServiceLocked", void.class, ComponentName.class, int.class, boolean.class);
         Method wallpaper = method(WALLPAPER, sdk >= 36 ? "bindWallpaperDescriptionLocked" : "bindWallpaperComponentLocked",
@@ -58,7 +77,8 @@ public final class NecessaryServiceBindingHook extends ComponentGateHook {
                 ServiceConnection.class, flags, String.class, Handler.class, Executor.class, UserHandle.class);
         dispatcher = method("android.app.LoadedApk", "getServiceDispatcherCommon", CONNECTION,
                 ServiceConnection.class, Context.class, Handler.class, Executor.class, flags);
-        for (Method required : new Method[]{ime, access, managed, wallpaper, contextBind, dispatcher}) deopt(required);
+        for (Method ime : imeMethods) deopt(ime);
+        for (Method target : new Method[]{access, managed, wallpaper, contextBind, dispatcher}) deopt(target);
         for (Class<?> receiver : new Class<?>[]{Handler.class, Executor.class})
             deopt(method("android.app.LoadedApk", "getServiceDispatcher", CONNECTION, ServiceConnection.class,
                     Context.class, receiver, flags));
@@ -66,14 +86,19 @@ public final class NecessaryServiceBindingHook extends ComponentGateHook {
                 Intent.class, ServiceConnection.class, int.class, UserHandle.class));
         deopt(method("android.app.ContextImpl", "bindServiceAsUser", boolean.class,
                 Intent.class, ServiceConnection.class, int.class, Handler.class, UserHandle.class));
-        return new HookTarget[]{outer(ime, chain -> source(chain, () -> ime(chain, sdk))),
-                outer(access, chain -> source(chain, () -> accessibility(chain.getThisObject()))),
+        if (sdk >= 37) deopt(method("android.app.ContextImpl", "bindServiceAsUser", boolean.class,
+                Intent.class, ServiceConnection.class, "android.content.Context$BindServiceFlags", UserHandle.class));
+        var targets = new ArrayList<HookTarget>();
+        for (Method ime : imeMethods) targets.add(outer(ime, chain -> source(chain, () -> ime(chain, sdk))));
+        targets.addAll(List.of(outer(access, chain -> source(chain, () -> accessibility(chain.getThisObject()))),
                 outer(managed, chain -> source(chain, () -> managed(chain))),
-                outer(wallpaper, chain -> source(chain, () -> wallpaper(chain, sdk)))};
+                outer(wallpaper, chain -> source(chain, () -> wallpaper(chain, sdk)))));
+        required = targets.size();
+        return targets.toArray(new HookTarget[0]);
     }
 
     @Override protected void onHooked() {
-        if (getInstalledHandleCount() == 4)
+        if (getInstalledHandleCount() == required)
             installInner(new Boundary(contextBind, this::transport, false), new Boundary(dispatcher, this::dispatcher, false));
         else unhook();
     }
@@ -90,15 +115,26 @@ public final class NecessaryServiceBindingHook extends ComponentGateHook {
 
     private Binding ime(Chain chain, int sdk) {
         Object owner = chain.getThisObject();
-        Intent intent = (Intent) CakeReflection.getObjectField(owner, "mCurIntent");
+        Intent intent = (Intent) CakeReflection.getObjectField(owner, sdk >= 37 ? "mCurImeIntent" : "mCurIntent");
         Object connection = chain.getArgs().get(sdk <= 32 ? 1 : 0);
-        if (intent == null || (sdk <= 32 && chain.getArgs().get(0) != intent)
+        if (intent == null) return null;
+        if (sdk >= 37) {
+            // Connections are published to the controller fields only after binding succeeds.
+            if (!matchesImeConnection(owner, connection, imeMainConnection, imeVisibleConnection,
+                    imeBackgroundConnection)) return null;
+        } else if ((sdk <= 32 && chain.getArgs().get(0) != intent)
                 || (connection != (sdk <= 32 ? owner : CakeReflection.getObjectField(owner, "mMainConnection"))
                         && connection != CakeReflection.getObjectField(owner, "mVisibleConnection"))) return null;
         int user = sdk >= 35 ? CakeReflection.getIntField(owner, "mUserId")
                 : (int) CakeReflection.callMethod(CakeReflection.getObjectField(owner, "mSettings"), "getCurrentUserId");
         return new Binding(this, intent.getComponent(), user, "android.permission.BIND_INPUT_METHOD", owner,
                 connection, intent, -1, null);
+    }
+
+    static boolean matchesImeConnection(Object owner, Object connection, Class<?> main, Class<?> visible,
+            Class<?> background) {
+        return visible.isInstance(connection) || ((main.isInstance(connection) || background.isInstance(connection))
+                && CakeReflection.getSurroundingThis(connection) == owner);
     }
 
     private Binding accessibility(Object owner) {

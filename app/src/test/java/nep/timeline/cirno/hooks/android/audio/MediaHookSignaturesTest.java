@@ -7,6 +7,8 @@ import android.os.Handler;
 import android.os.ResultReceiver;
 import android.view.KeyEvent;
 
+import com.android.server.media.MediaSessionService;
+
 import org.junit.Test;
 
 import java.lang.reflect.Method;
@@ -33,6 +35,19 @@ public class MediaHookSignaturesTest {
         boolean send(Context context, KeyEvent event, String pkg, int result,
                 PendingIntent.OnFinished finished, Handler handler, int duration) { return true; }
     }
+    static class Holder37 {
+        boolean send(Context context, KeyEvent event, MediaSessionService service, String pkg,
+                int pid, int uid, String reportedPkg, int result,
+                PendingIntent.OnFinished finished, Handler handler) { return true; }
+    }
+    static class WrongHolder37 {
+        boolean send(Context context, KeyEvent event, Object service, String pkg,
+                int pid, int uid, String reportedPkg, int result,
+                PendingIntent.OnFinished finished, Handler handler) { return true; }
+        void send(Context context, KeyEvent event, MediaSessionService service, String pkg,
+                int pid, int uid, String reportedPkg, int result,
+                PendingIntent.OnFinished finished, Handler handler) {}
+    }
     static class Controls {
         boolean sendMediaButton(String pkg, int pid, int uid, boolean system,
                 KeyEvent event, int sequence, ResultReceiver receiver) { return true; }
@@ -54,8 +69,20 @@ public class MediaHookSignaturesTest {
     }
 
     @Test public void holderRequiresLongDurationAndPlatformCallbackTypes() {
-        assertEquals(1, Arrays.stream(Holder.class.getDeclaredMethods())
-                .filter(MediaHookSignatures::isHolderSend).count());
+        for (int sdk = 31; sdk <= 36; sdk++) {
+            int version = sdk;
+            assertEquals(1, Arrays.stream(Holder.class.getDeclaredMethods())
+                    .filter(method -> MediaHookSignatures.isHolderSend(method, version)).count());
+            assertFalse(MediaHookSignatures.isHolderSend(Holder37.class.getDeclaredMethods()[0], sdk));
+        }
+    }
+
+    @Test public void sdk37HolderRequiresExactCallerAndServiceArguments() {
+        assertTrue(MediaHookSignatures.isHolderSend(Holder37.class.getDeclaredMethods()[0], 37));
+        for (Method method : Holder.class.getDeclaredMethods())
+            assertFalse(MediaHookSignatures.isHolderSend(method, 37));
+        for (Method method : WrongHolder37.class.getDeclaredMethods())
+            assertFalse(MediaHookSignatures.isHolderSend(method, 37));
     }
 
     @Test public void sessionAndControllerContractsAreNotMixed() {

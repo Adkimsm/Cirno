@@ -56,11 +56,8 @@ public final class InteractionBroadcastHook extends MethodHook {
         if (sdk < 31) return new HookTarget[0];
         var result = new ArrayList<HookTarget>();
         Method entry = method(AM + "ActivityManagerService$LocalService", "broadcastIntentInPackage", int.class, entryArgs(sdk));
-        Method collect = sdk <= 34
-                ? method(AM + "ActivityManagerService", "collectReceiverComponents", List.class,
-                        Intent.class, String.class, int.class, int[].class, int[].class)
-                : method(sdk >= 36 ? AM + "BroadcastController" : AM + "ActivityManagerService", "collectReceiverComponents",
-                        List.class, Intent.class, String.class, int.class, int.class, int[].class, int[].class);
+        Method collect = method(sdk >= 36 ? AM + "BroadcastController" : AM + "ActivityManagerService",
+                "collectReceiverComponents", List.class, collectArgs(sdk));
         result.add(hook(entry, chain -> entry(chain, sdk)));
         result.add(hook(method(AM + "ActivityManagerService", "broadcastIntentWithFeature", int.class,
                 directEntryArgs(sdk)), this::directEntry));
@@ -108,6 +105,14 @@ public final class InteractionBroadcastHook extends MethodHook {
         success = (int) CakeReflection.getStaticObjectField(android.app.ActivityManager.class, "BROADCAST_SUCCESS");
         required = result.size();
         return result.toArray(new HookTarget[0]);
+    }
+
+    static Object[] collectArgs(int sdk) {
+        var args = new ArrayList<Object>(List.of(Intent.class, String.class, int.class));
+        if (sdk >= 35) args.add(int.class);
+        args.addAll(List.of(int[].class, int[].class));
+        if (sdk >= 37) args.add(String[].class);
+        return args.toArray();
     }
 
     static Object[] entryArgs(int sdk) {

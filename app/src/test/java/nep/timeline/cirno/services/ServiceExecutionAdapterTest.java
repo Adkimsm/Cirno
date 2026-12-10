@@ -17,12 +17,34 @@ public class ServiceExecutionAdapterTest {
                     : sdk >= 35 ? List.of(service, "boolean", "java.lang.String", "int", "boolean")
                     : List.of(service, "boolean", "java.lang.String", sdk == 34 ? "int" : "java.lang.String"), bump.arguments());
             var unbind = specs.stream().filter(s -> s.name().equals("unbindFinishedLocked")).findFirst().orElseThrow();
-            assertEquals(sdk >= 36 ? List.of(service, "android.content.Intent")
+            assertEquals(sdk >= 37 ? List.of(service, ServiceExecutionAdapter.AM + "IntentBindRecord")
+                    : sdk >= 36 ? List.of(service, "android.content.Intent")
                     : List.of(service, "android.content.Intent", "boolean"), unbind.arguments());
             assertEquals(2L, specs.stream().filter(s -> s.name().equals("serviceDoneExecutingLocked")).count());
             assertEquals(sdk >= 35, specs.stream().anyMatch(s -> s.name().equals("scheduleServiceTimeoutIfNeededLocked")));
             var direct = ServiceExecutionAdapter.dispatchCallers(sdk);
             assertEquals(sdk >= 35 ? "int" : "void", direct.stream().filter(s -> s.name().equals("removeConnectionLocked")).findFirst().orElseThrow().result());
+        }
+    }
+
+    @Test public void sdk37UsesBindingTokensAndRemovesDoneIntent() {
+        for (int sdk : new int[]{36, 37}) {
+            var specs = ServiceExecutionAdapter.specifications(sdk);
+            var publish = specs.stream().filter(s -> s.name().equals("publishService")).findFirst().orElseThrow();
+            assertEquals(sdk >= 37 ? "android.os.IBinder" : "android.content.Intent", publish.arguments().get(1));
+            var unbind = specs.stream().filter(s -> s.name().equals("unbindFinished")).findFirst().orElseThrow();
+            assertEquals(sdk >= 37 ? "android.os.IBinder" : "android.content.Intent", unbind.arguments().get(1));
+            var lockedPublish = specs.stream().filter(s -> s.name().equals("publishServiceLocked")).findFirst().orElseThrow();
+            assertEquals(sdk >= 37 ? ServiceExecutionAdapter.AM + "IntentBindRecord" : "android.content.Intent",
+                    lockedPublish.arguments().get(1));
+            var done = specs.stream().filter(s -> s.name().equals("serviceDoneExecuting")).findFirst().orElseThrow();
+            assertEquals(sdk >= 37 ? 4 : 5, done.arguments().size());
+            var lockedDone = specs.stream().filter(s -> s.name().equals("serviceDoneExecutingLocked")
+                    && s.arguments().get(1).equals("int")).findFirst().orElseThrow();
+            assertEquals(sdk >= 37 ? 5 : 6, lockedDone.arguments().size());
+            var bringDown = ServiceExecutionAdapter.dispatchCallers(sdk).stream()
+                    .filter(s -> s.name().equals("bringDownServiceLocked")).findFirst().orElseThrow();
+            assertEquals(sdk >= 37 ? 3 : 2, bringDown.arguments().size());
         }
     }
 

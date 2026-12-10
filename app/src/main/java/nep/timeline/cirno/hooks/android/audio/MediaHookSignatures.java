@@ -3,7 +3,7 @@ package nep.timeline.cirno.hooks.android.audio;
 import java.lang.reflect.Method;
 import java.util.Arrays;
 
-/** Exact contracts shared by SDK 31–36, not a name/argument-count fallback. */
+/** Exact platform contracts, not a name/argument-count fallback. */
 final class MediaHookSignatures {
     private MediaHookSignatures() {}
 
@@ -12,7 +12,12 @@ final class MediaHookSignatures {
                 "java.lang.String", "int", "int", "boolean", "android.view.KeyEvent", "boolean");
     }
 
-    static boolean isHolderSend(Method method) {
+    static boolean isHolderSend(Method method, int sdk) {
+        if (sdk >= 37)
+            return matches(method, "send", boolean.class, "android.content.Context",
+                    "android.view.KeyEvent", "com.android.server.media.MediaSessionService",
+                    "java.lang.String", "int", "int", "java.lang.String", "int",
+                    "android.app.PendingIntent$OnFinished", "android.os.Handler");
         return matches(method, "send", boolean.class, "android.content.Context",
                 "android.view.KeyEvent", "java.lang.String", "int",
                 "android.app.PendingIntent$OnFinished", "android.os.Handler", "long");

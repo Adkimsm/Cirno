@@ -90,7 +90,8 @@ public class SendMediaButtonHook extends MethodHook {
                         return dispatchCallback();
                     }));
             targets.add(HookTarget.resolve(HOLDER + "#send",
-                    loader -> requiredMethods(HOLDER, loader, MediaHookSignatures::isHolderSend),
+                    loader -> requiredMethods(HOLDER, loader,
+                            method -> MediaHookSignatures.isHolderSend(method, Build.VERSION.SDK_INT)),
                     method -> {
                         if (!XposedInstance.deoptimize(method)) throw new IllegalStateException("Media receiver deopt failed: " + method);
                         holderMethod = (Method) method;

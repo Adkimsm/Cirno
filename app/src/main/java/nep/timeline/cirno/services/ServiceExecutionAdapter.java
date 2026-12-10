@@ -27,22 +27,28 @@ public final class ServiceExecutionAdapter {
                         : sdk >= 35 ? new String[]{s, "boolean", "java.lang.String", "int", "boolean"}
                         : new String[]{s, "boolean", "java.lang.String", sdk >= 34 ? "int" : "java.lang.String"}));
         specs.add(spec("ActiveServices", "serviceDoneExecutingLocked", "void",
-                sdk >= 35 ? new String[]{s, "int", "int", "int", "boolean", "android.content.Intent"}
+                sdk >= 37 ? new String[]{s, "int", "int", "int", "boolean"}
+                        : sdk >= 35 ? new String[]{s, "int", "int", "int", "boolean", "android.content.Intent"}
                         : new String[]{s, "int", "int", "int", "boolean"}));
         specs.add(spec("ActiveServices", "serviceDoneExecutingLocked", "void",
                 sdk >= 34 ? new String[]{s, "boolean", "boolean", "boolean", "int"}
                         : new String[]{s, "boolean", "boolean", "boolean"}));
-        specs.add(spec("ActiveServices", "publishServiceLocked", "void", s, "android.content.Intent", "android.os.IBinder"));
+        specs.add(spec("ActiveServices", "publishServiceLocked", "void", s,
+                sdk >= 37 ? AM + "IntentBindRecord" : "android.content.Intent", "android.os.IBinder"));
         specs.add(spec("ActiveServices", "unbindFinishedLocked", "void",
-                sdk >= 36 ? new String[]{s, "android.content.Intent"} : new String[]{s, "android.content.Intent", "boolean"}));
+                sdk >= 37 ? new String[]{s, AM + "IntentBindRecord"}
+                        : sdk >= 36 ? new String[]{s, "android.content.Intent"} : new String[]{s, "android.content.Intent", "boolean"}));
         specs.add(spec("ActiveServices", "serviceProcessGoneLocked", "void", s, "boolean"));
         specs.add(spec("ActiveServices", "killServicesLocked", "void", p, "boolean"));
-        specs.add(spec("ActivityManagerService", "publishService", "void", "android.os.IBinder", "android.content.Intent", "android.os.IBinder"));
+        specs.add(spec("ActivityManagerService", "publishService", "void", "android.os.IBinder",
+                sdk >= 37 ? "android.os.IBinder" : "android.content.Intent", "android.os.IBinder"));
         specs.add(spec("ActivityManagerService", "unbindFinished", "void",
-                sdk >= 36 ? new String[]{"android.os.IBinder", "android.content.Intent"}
+                sdk >= 37 ? new String[]{"android.os.IBinder", "android.os.IBinder"}
+                        : sdk >= 36 ? new String[]{"android.os.IBinder", "android.content.Intent"}
                         : new String[]{"android.os.IBinder", "android.content.Intent", "boolean"}));
         specs.add(spec("ActivityManagerService", "serviceDoneExecuting", "void",
-                sdk >= 35 ? new String[]{"android.os.IBinder", "int", "int", "int", "android.content.Intent"}
+                sdk >= 37 ? new String[]{"android.os.IBinder", "int", "int", "int"}
+                        : sdk >= 35 ? new String[]{"android.os.IBinder", "int", "int", "int", "android.content.Intent"}
                         : new String[]{"android.os.IBinder", "int", "int", "int"}));
         if (sdk >= 35) specs.add(spec("ProcessServiceRecord", "scheduleServiceTimeoutIfNeededLocked", "void"));
         return List.copyOf(specs);
@@ -60,7 +66,8 @@ public final class ServiceExecutionAdapter {
                 ? new String[]{s, p, "android.app.IApplicationThread", "int", AM + "UidRecord", "boolean", "boolean", "int"}
                 : new String[]{s, p, "android.app.IApplicationThread", "int", AM + "UidRecord", "boolean", "boolean"}));
         result.add(spec("ActiveServices", "sendServiceArgsLocked", "void", s, "boolean", "boolean"));
-        result.add(spec("ActiveServices", "bringDownServiceLocked", "void", s, "boolean"));
+        result.add(spec("ActiveServices", "bringDownServiceLocked", "void", sdk >= 37
+                ? new String[]{s, "boolean", "int"} : new String[]{s, "boolean"}));
         result.add(spec("ActiveServices", "removeConnectionLocked", sdk >= 35 ? "int" : "void",
                 AM + "ConnectionRecord", p, "com.android.server.wm.ActivityServiceConnectionsHolder", "boolean"));
         if (sdk >= 35) {
@@ -92,22 +99,25 @@ public final class ServiceExecutionAdapter {
         Class<?> process = Class.forName(AM + "ProcessRecord", false, loader);
         Class<?> service = Class.forName(AM + "ServiceRecord", false, loader);
         Class<?> psr = Class.forName(AM + "ProcessServiceRecord", false, loader);
+        Class<?> serviceState = sdk >= 37 ? Class.forName(AM + "psc.ServiceRecordInternal", false, loader) : service;
+        Class<?> processState = sdk >= 37 ? Class.forName(AM + "psc.ProcessRecordInternal", false, loader) : process;
+        Class<?> psrState = sdk >= 37 ? Class.forName(AM + "psc.ProcessServiceRecordInternal", false, loader) : psr;
         handler = field(ams, "mHandler", null);
         if (!Handler.class.isAssignableFrom(handler.getType())) throw new NoSuchFieldException("mHandler type");
         psrApp = sdk >= 35 ? field(psr, "mApp", process) : null;
         constants = sdk >= 34 ? field(ams, "mConstants", Class.forName(AM + "ActivityManagerConstants", false, loader)) : null;
-        app = field(service, "app", process);
+        app = field(serviceState, sdk >= 37 ? "mHostProcess" : "app", processState);
         nesting = field(service, "executeNesting", int.class);
         start = field(service, "executingStart", long.class);
         pid = field(process, "mPid", int.class);
-        uid = field(process, "uid", int.class);
-        killed = field(process, "mKilled", boolean.class);
+        uid = field(processState, "uid", int.class);
+        killed = field(processState, "mKilled", boolean.class);
         thread = field(process, "mThread", null);
         if (!Class.forName("android.app.IApplicationThread", false, loader).isAssignableFrom(thread.getType()))
             throw new NoSuchFieldException("mThread type");
         processServices = field(process, "mServices", psr);
-        foreground = field(psr, "mExecServicesFg", boolean.class);
-        executing = field(psr, "mExecutingServices", ArraySet.class);
+        foreground = field(psrState, "mExecServicesFg", boolean.class);
+        executing = field(psrState, "mExecutingServices", ArraySet.class);
         pending = sdk >= 35 ? field(psr, "mScheduleServiceTimeoutPending", boolean.class) : null;
         Class<?> timeoutOwner = sdk >= 34 ? constants.getType() : active;
         timeout = field(timeoutOwner, "SERVICE_TIMEOUT", sdk >= 34 ? long.class : int.class);
