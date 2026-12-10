@@ -131,7 +131,7 @@ fun MaterialApplicationHome(activity: ApplicationActivity) {
                         MaterialSwitchItem(
                             icon = Icons.Outlined.NotificationsActive,
                             title = stringResource(R.string.ongoing_notification),
-                            summary = stringResource(R.string.ongoing_notification_summary),
+                            summary = null,
                             checked = holder.ongoingNotification,
                             enabled = !holder.userWhitelist && !holder.whitelistOrOngoingNotificationUpdating,
                         ) {
@@ -141,7 +141,7 @@ fun MaterialApplicationHome(activity: ApplicationActivity) {
                 }
 
                 MaterialSwitchItem(Icons.Outlined.Block, stringResource(R.string.block_autostart),
-                    stringResource(R.string.block_autostart_summary), holder.blockAutostart, !holder.userWhitelist) {
+                    null, holder.blockAutostart, !holder.userWhitelist) {
                     holder.onBlockAutostartChanged(it, whitelistExemptionBlocked)
                 }
 

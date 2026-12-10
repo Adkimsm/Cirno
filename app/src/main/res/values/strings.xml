@@ -50,11 +50,9 @@
   <string name="netreceive_unfreeze">NetReceive unfreeze</string>
   <string name="network_speed_check">Network speed detection</string>
   <string name="ongoing_notification">Ongoing notifications</string>
-  <string name="ongoing_notification_summary">Exempt the app from freezing while it has an ongoing notification.</string>
   <string name="ongoing_notification_update_failed">Failed to update the ongoing notification exemption</string>
   <string name="network_speed_threshold">Network speed threshold</string>
   <string name="block_autostart">Block Auto-start</string>
-  <string name="block_autostart_summary">Filters auto-start broadcasts. On supported paths with ready interaction sources, frozen apps restrict background Activity and ordinary Service launches by default. Enabling this also restricts unfrozen or stopped apps, including existing configurations. Turning it off does not exempt frozen apps. User-initiated actions remain exempt; platform permissions still apply. New component restrictions stay disabled on unsupported or unready paths.</string>
   <string name="background_oom_level">Background level</string>
   <string name="background_oom_level_default">Default</string>
   <string name="background_oom_level_keep_alive">Keep alive (0)</string>

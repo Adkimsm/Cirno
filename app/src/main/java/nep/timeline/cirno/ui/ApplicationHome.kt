@@ -189,7 +189,6 @@ fun ApplicationHome(activity: ApplicationActivity) {
                                 val ongoingNotificationError = stringResource(R.string.ongoing_notification_update_failed)
                                 SwitchPreference(
                                     title = stringResource(R.string.ongoing_notification),
-                                    summary = stringResource(R.string.ongoing_notification_summary),
                                     checked = holder.ongoingNotification,
                                     enabled = !holder.userWhitelist && !holder.whitelistOrOngoingNotificationUpdating,
                                     onCheckedChange = { holder.onOngoingNotificationChanged(it, ongoingNotificationError) },
@@ -199,7 +198,6 @@ fun ApplicationHome(activity: ApplicationActivity) {
 
                         SwitchPreference(
                             title = stringResource(R.string.block_autostart),
-                            summary = stringResource(R.string.block_autostart_summary),
                             checked = holder.blockAutostart,
                             enabled = !holder.userWhitelist,
                             onCheckedChange = {
