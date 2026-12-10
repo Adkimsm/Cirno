@@ -33,6 +33,84 @@ public class TileCallbackTest {
         public boolean isAvailable() { return true; }
     }
     public static final class DisplayState { public int state; }
+    public static final class BinderWrapper {
+        public Object mService;
+    }
+    public static final class BinderManager {
+        public java.util.Optional<BinderWrapper> mOptionalWrapper;
+    }
+
+    @SuppressWarnings("unchecked")
+    @Test public void binderBoundaryChecksExactProxyAndTokenAndFinishesOnlySuccessfulSends() throws Throwable {
+        var hook = new TileInteractionHook(getClass().getClassLoader());
+        setField(hook, "ready", true);
+        setField(hook, "binderClick", true);
+        var manager = new BinderManager();
+        var wrapper = new BinderWrapper();
+        Object proxy = new Object();
+        wrapper.mService = proxy;
+        manager.mOptionalWrapper = java.util.Optional.of(wrapper);
+        var dialog = new Binder();
+        var finishCount = new AtomicInteger();
+        var outcome = new AtomicInteger(-1);
+        var prepareCount = new AtomicInteger();
+        var api = (nep.timeline.cirno.binder.IHookInteractionService) java.lang.reflect.Proxy.newProxyInstance(
+                getClass().getClassLoader(), new Class<?>[]{nep.timeline.cirno.binder.IHookInteractionService.class},
+                (target, method, args) -> {
+                    if (method.getName().equals("prepare")) {
+                        prepareCount.incrementAndGet();
+                        var reply = new android.os.Bundle();
+                        reply.putLong(nep.timeline.cirno.binder.InteractionProtocol.SERVER_EPOCH, 7);
+                        reply.putInt(nep.timeline.cirno.binder.InteractionProtocol.STATUS,
+                                nep.timeline.cirno.binder.InteractionProtocol.READY);
+                        return reply;
+                    }
+                    if (method.getName().equals("finish")) {
+                        finishCount.incrementAndGet();
+                        outcome.set((int) args[2]);
+                        return null;
+                    }
+                    throw new AssertionError(method.getName());
+                });
+        var connection = new nep.timeline.cirno.hooks.systemui.SystemUiInteractionClient.Connection(api, new Binder(), 7, 0);
+        Class<?> type = Class.forName(TileInteractionHook.class.getName() + "$Click");
+        var constructor = type.getDeclaredConstructors()[0];
+        constructor.setAccessible(true);
+        Object click = constructor.newInstance(manager, new ComponentName("app", "app.Tile"), 0, null,
+                dialog, new Binder(), connection);
+        var deadline = type.getDeclaredField("expiresAt");
+        deadline.setAccessible(true);
+        deadline.setLong(click, SystemClock.elapsedRealtime() + 5_000);
+        var operation = type.getDeclaredField("operation");
+        operation.setAccessible(true);
+        operation.set(click, new Binder());
+        var map = TileInteractionHook.class.getDeclaredField("clicks");
+        map.setAccessible(true);
+        var entries = (IdentityHashMap<Object, Object>) map.get(hook);
+        var delivering = TileInteractionHook.class.getDeclaredField("deliveringClick");
+        delivering.setAccessible(true);
+        var source = (ThreadLocal<Object>) delivering.get(hook);
+        entries.put(manager, click);
+        source.set(click);
+        try {
+            invoke(hook, "sendClick", new Object(), new Object[]{dialog}, () -> {});
+            invoke(hook, "sendClick", proxy, new Object[]{new Binder()}, () -> {});
+            assertEquals(0, prepareCount.get());
+            invoke(hook, "sendClick", proxy, new Object[]{dialog}, () -> {}); // void Binder return is success
+            assertEquals(1, prepareCount.get());
+            assertEquals(1, finishCount.get());
+            assertEquals(1, outcome.get());
+            assertFalse(entries.containsKey(manager));
+            entries.put(manager, click);
+            try {
+                invoke(hook, "sendClick", proxy, new Object[]{dialog}, () -> { throw new android.os.RemoteException("dead"); });
+                fail("Original Binder failure must propagate");
+            } catch (android.os.RemoteException expected) {
+                assertEquals(2, finishCount.get());
+                assertEquals(0, outcome.get());
+            }
+        } finally { source.remove(); entries.clear(); }
+    }
     public static final class RetryManager {
         public boolean mBound = true, mIsBound;
         public boolean mUnbindImmediate;
@@ -384,7 +462,8 @@ public class TileCallbackTest {
                 invoke(hook, "queueClick", manager, new Object[]{2}, () -> {});
             });
         } finally { building.remove(); }
-        invoke(hook, "drainClicks", manager, new Object[0], () ->
+        // The same scope works when R8 merges the drain into onServiceConnected's two-argument body.
+        invoke(hook, "drainClicks", manager, new Object[]{new ComponentName("app", "app.Tile"), new Binder()}, () ->
                 invoke(hook, "onClick", manager, dialogArgs, () -> assertSame(click, delivering.get())));
         invoke(hook, "drainClicks", manager, new Object[0], () ->
                 invoke(hook, "onClick", manager, dialogArgs, () -> assertNull(delivering.get())));

@@ -47,6 +47,8 @@ public final class TileInteractionHook extends MethodHook {
     private int onClickMessage;
     private Class<?> tileServicesClass;
     private String platformServiceKey;
+    private boolean binderClick;
+    private boolean activityReady;
 
     private record ClickDrain(Click source) {}
 
@@ -87,6 +89,12 @@ public final class TileInteractionHook extends MethodHook {
     @Override protected HookTarget[] getTargets() {
         int sdk = Build.VERSION.SDK_INT;
         if (sdk < 31) return new HookTarget[0];
+        if (sdk >= 37) try {
+            return modernTargets();
+        } catch (Throwable error) {
+            diagnostic(android.util.Log.ERROR, "Android 17 磁贴必需入口解析失败，未启用磁贴授权", error);
+            throw error;
+        }
         Class<?> owner = CakeReflection.findClass(OWNER, classLoader);
         tileServicesClass = CakeReflection.findClass("com.android.systemui.qs.external.TileServices", classLoader);
         requireField(tileServicesClass, "mServices", android.util.ArrayMap.class);
@@ -195,7 +203,176 @@ public final class TileInteractionHook extends MethodHook {
                     "android.content.IIntentReceiver", String.class, Bundle.class), this::sendActivity));
         }
         targetCount = targets.size();
+        // Preserve the legacy source report; Android 17 probes Activity support independently.
+        activityReady = true;
         return targets.toArray(new HookTarget[0]);
+    }
+
+    /** Android 17: use surviving platform boundaries, not optimizer-dependent helpers. */
+    private HookTarget[] modernTargets() {
+        Class<?> owner = CakeReflection.findClass(OWNER, classLoader);
+        Class<?> custom = CakeReflection.findClass("com.android.systemui.qs.external.CustomTile", classLoader);
+        Class<?> manager = CakeReflection.findClass("com.android.systemui.qs.external.TileServiceManager", classLoader);
+        Class<?> service = CakeReflection.findClass("android.service.quicksettings.IQSTileService", null);
+        tileServicesClass = CakeReflection.findClass("com.android.systemui.qs.external.TileServices", classLoader);
+        platformServiceKey = (String) CakeReflection.getStaticObjectField(android.service.quicksettings.TileService.class, "EXTRA_SERVICE");
+        requireField(tileServicesClass, "mServices", android.util.ArrayMap.class);
+        requireField(owner, "mIntent", Intent.class);
+        requireField(owner, "mUser", UserHandle.class);
+        requireField(owner, "mToken", IBinder.class);
+        requireField(owner, "mHandler", Handler.class);
+        requireField(owner, "mBound", java.util.concurrent.atomic.AtomicBoolean.class);
+        requireField(owner, "mIsBound", java.util.concurrent.atomic.AtomicBoolean.class);
+        requireField(owner, "mUnbindImmediate", java.util.concurrent.atomic.AtomicBoolean.class);
+        requireField(owner, "mOptionalWrapper", java.util.Optional.class);
+        requireAssignableField(owner, "mExecutor", java.util.concurrent.Executor.class);
+        requireField(manager, "mStateManager", owner);
+        requireField(custom, "mTile", android.service.quicksettings.Tile.class);
+        requireField(custom, "mComponent", ComponentName.class);
+        requireField(custom, "mUser", int.class);
+        requireField(custom, "mToken", IBinder.class);
+        requireField(custom, "mUserContext", Context.class);
+        requireField(custom, "mServiceManager", manager);
+        TilePlatformMethods.requireServiceType(CakeReflection.findField(custom, "mService").getType(), service, owner);
+        Class<?> wrapper = CakeReflection.findClass("com.android.systemui.qs.external.QSTileServiceWrapper", classLoader);
+        requireAssignableField(wrapper, "mService", service);
+        Method send = platform(CakeReflection.findClass("android.service.quicksettings.IQSTileService$Stub$Proxy", null),
+                "onClick", void.class, IBinder.class);
+        Method drain = TilePlatformMethods.find(owner, "handlePendingMessages", void.class);
+        if (drain == null) drain = platform(owner, "onServiceConnected", void.class, ComponentName.class, IBinder.class);
+        else deopt(drain);
+        diagnostic(android.util.Log.INFO, "Android 17 磁贴结构: 点击消息处理=" + drain.getName(), null);
+        var message = CakeReflection.findFieldIfExists(owner, "MSG_ON_CLICK");
+        // AOSP lifecycle message ID, also verified in optimized Android 17 bytecode.
+        onClickMessage = message == null ? 2 : (int) CakeReflection.getStaticObjectField(owner, "MSG_ON_CLICK");
+        binderClick = true;
+        var targets = new java.util.ArrayList<HookTarget>();
+        targets.add(hook(platform(owner, "setBindService", void.class, boolean.class), this::bind));
+        targets.add(hook(platform(CakeReflection.findClass("android.app.ContextImpl", null), "bindServiceAsUser", boolean.class,
+                Intent.class, android.content.ServiceConnection.class, int.class, UserHandle.class), this::contextBind));
+        platform(android.content.ContextWrapper.class, "bindServiceAsUser", boolean.class,
+                Intent.class, android.content.ServiceConnection.class, int.class, UserHandle.class);
+        targets.add(hook(platform(custom, "handleDestroy", void.class), this::destroyTile));
+        targets.add(hook(platform(owner, "onReceive", void.class, Context.class, Intent.class), this::invalidate));
+        targets.add(hook(platform(custom, "handleClick", void.class,
+                CakeReflection.findClass("com.android.systemui.animation.Expandable", classLoader)), this::click));
+        targets.add(hook(platform(CakeReflection.findClass("android.view.IWindowManager$Stub$Proxy", null), "addWindowToken",
+                void.class, IBinder.class, int.class, int.class, Bundle.class), this::addWindow));
+        targets.add(hook(platform(owner, "onClick", void.class, IBinder.class), this::onClick));
+        targets.add(hook(send, this::sendClick));
+        targets.add(hook(platform(owner, "queueMessage", void.class, int.class), this::queueClick));
+        targets.add(hook(drain, this::drainClicks));
+        targets.add(hook(platform(owner, "executeSetBindService", void.class, boolean.class), this::scheduleBind));
+        Class<?> executor = CakeReflection.findClass("com.android.systemui.util.concurrency.ExecutorImpl", classLoader);
+        targets.add(hook(platform(executor, "execute", void.class, Runnable.class), chain -> post(chain, 0, true)));
+        targets.add(hook(platform(executor, "executeDelayed", Runnable.class, Runnable.class, long.class,
+                java.util.concurrent.TimeUnit.class), chain -> post(chain, 0, true)));
+        Class<?> delayable = CakeReflection.findClass("com.android.systemui.util.concurrency.DelayableExecutor", classLoader);
+        Method millis = TilePlatformMethods.find(delayable, "executeDelayed", Runnable.class, Runnable.class, long.class);
+        if (millis != null && !java.lang.reflect.Modifier.isAbstract(millis.getModifiers())) {
+            deopt(millis);
+            targets.add(hook(millis, chain -> post(chain, 0, true)));
+        }
+        addModernActivityTargets(targets, custom);
+        targetCount = targets.size();
+        return targets.toArray(new HookTarget[0]);
+    }
+
+    private void addModernActivityTargets(java.util.ArrayList<HookTarget> targets, Class<?> custom) {
+        var activityTargets = new java.util.ArrayList<HookTarget>();
+        try {
+            requireField(custom, "mUiHandler", Handler.class);
+            activityTargets.add(hook(platform(custom, "startActivityAndCollapse", void.class, PendingIntent.class), this::activity));
+            activityTargets.add(hook(platform(Handler.class, "post", boolean.class, Runnable.class), chain -> post(chain, 0, false)));
+            Class<?> controller = CakeReflection.findClass("com.android.systemui.animation.ActivityTransitionAnimator$Controller", classLoader);
+            Class<?> facade = CakeReflection.findClass("com.android.systemui.statusbar.phone.ActivityStarterImpl", classLoader);
+            requireAssignableField(facade, "mainExecutor", java.util.concurrent.Executor.class);
+            activityTargets.add(hook(platform(facade, "startPendingIntentMaybeDismissingKeyguard", void.class,
+                    PendingIntent.class, Runnable.class, controller), this::activityStarter));
+            int internals = 0;
+            for (String name : new String[]{"ActivityStarterInternalImpl", "LegacyActivityStarterInternalImpl"}) {
+                Class<?> internal = CakeReflection.findClassIfExists("com.android.systemui.statusbar.phone." + name, classLoader);
+                if (internal == null || TilePlatformMethods.find(internal, "startPendingIntentDismissingKeyguard", void.class,
+                        PendingIntent.class, boolean.class, Runnable.class, android.view.View.class, controller,
+                        boolean.class, boolean.class, Intent.class, Bundle.class, String.class) == null) continue;
+                var executorField = CakeReflection.findFieldIfExists(internal, "mainExecutor");
+                if (executorField == null || !java.util.concurrent.Executor.class.isAssignableFrom(executorField.getType())) continue;
+                activityTargets.add(hook(platform(internal, "startPendingIntentDismissingKeyguard", void.class,
+                        PendingIntent.class, boolean.class, Runnable.class, android.view.View.class, controller,
+                        boolean.class, boolean.class, Intent.class, Bundle.class, String.class), this::activityStarter));
+                activityTargets.add(hook(platform(internal, "executeRunnableDismissingKeyguard", void.class, Runnable.class,
+                        Runnable.class, boolean.class, boolean.class, boolean.class, boolean.class, String.class), this::dismiss));
+                internals++;
+            }
+            if (internals == 0) throw new IllegalStateException("No verified tile Activity executor");
+            // Sending stays in the carried platform runnable even when the animator is inlined.
+            activityTargets.add(hook(checked(CakeReflection.findClass("android.app.IActivityManager$Stub$Proxy", null),
+                    "sendIntentSender", int.class, "android.app.IApplicationThread", "android.content.IIntentSender",
+                    IBinder.class, int.class, Intent.class, String.class, "android.content.IIntentReceiver", String.class, Bundle.class), this::sendActivity));
+            targets.addAll(activityTargets);
+            activityReady = true;
+        } catch (Throwable error) {
+            diagnostic(android.util.Log.WARN, "Activity 型磁贴入口不可用，保留服务型磁贴支持", error);
+        }
+    }
+
+    private static Method platform(Class<?> owner, String name, Class<?> returns, Class<?>... args) {
+        Method method = TilePlatformMethods.require(owner, name, returns, args);
+        deopt(method);
+        return method;
+    }
+
+    private static void deopt(Method method) {
+        if (!XposedInstance.deoptimize(method)) throw new IllegalStateException("Tile deopt failed: " + method);
+    }
+
+    private static void requireAssignableField(Class<?> owner, String name, Class<?> type) {
+        if (!type.isAssignableFrom(CakeReflection.findField(owner, name).getType()))
+            throw new IllegalStateException("Unexpected tile field: " + owner.getName() + "#" + name);
+    }
+
+    public int installedSources() {
+        if (!isOperational()) return 0;
+        return InteractionProtocol.TILE_BIND_ATTEMPT | InteractionProtocol.TILE_CLICK | InteractionProtocol.TILE_ON_CLICK
+                | InteractionProtocol.TILE_CANDIDATE | (activityReady ? InteractionProtocol.TILE_ACTIVITY : 0);
+    }
+
+    private static void diagnostic(int priority, String message, Throwable error) {
+        XposedInstance.log(priority, "Cirno.Tile", message, error);
+        if (error == null) android.util.Log.println(priority, "Cirno.Tile", message);
+        else android.util.Log.w("Cirno.Tile", message, error);
+    }
+
+    private void installModernViews() {
+        int installed = 0;
+        Class<?> tile = CakeReflection.findClass("com.android.systemui.plugins.qs.QSTile", classLoader);
+        Class<?> state = CakeReflection.findClass(tile.getName() + "$State", classLoader);
+        // Presentation is optional: a missing vendor view must not disable normal tile clicks.
+        for (String name : new String[]{"QSTileViewImpl", "MiuiQSTileBaseView"}) {
+            Class<?> view = CakeReflection.findClassIfExists("com.android.systemui.qs.tileimpl." + name, classLoader);
+            if (view == null) continue;
+            try {
+                Method init = platform(view, "init", void.class, tile);
+                if (registerHook(init, init, (CakeHooker.ReplacementCallback) chain -> {
+                    Object result = initView(chain);
+                    try {
+                        Method update = null;
+                        for (Class<?> type = chain.getThisObject().getClass(); type != null && update == null; type = type.getSuperclass())
+                            update = TilePlatformMethods.find(type, "handleStateChanged", void.class, state);
+                        if (update != null && !isTargetHooked(update)) {
+                            deopt(update);
+                            registerHook(update, update, (CakeHooker.ReplacementCallback) this::updateView);
+                        }
+                    } catch (Throwable error) {
+                        diagnostic(android.util.Log.WARN, "磁贴状态视图适配失败", error);
+                    }
+                    return result;
+                }) != null) installed++;
+            } catch (Throwable error) {
+                diagnostic(android.util.Log.WARN, "磁贴视图适配不可用: " + name, error);
+            }
+        }
+        if (installed == 0) diagnostic(android.util.Log.WARN, "未找到已验证的磁贴视图，保留正常状态磁贴点击", null);
     }
 
     static String activityStarterClass(int sdk, BooleanSupplier sceneEnabled) {
@@ -215,6 +392,9 @@ public final class TileInteractionHook extends MethodHook {
             return;
         }
         ready = isActive();
+        diagnostic(android.util.Log.INFO, "安装完成，服务发送=" + (binderClick ? "Binder" : "wrapper")
+                + "，Activity=" + activityReady + "，入口=" + getInstalledHandleCount(), null);
+        if (binderClick) installModernViews();
     }
 
     @Override protected boolean isReady() { return ready; }
@@ -242,15 +422,24 @@ public final class TileInteractionHook extends MethodHook {
     }
 
     private Object invalidate(Chain chain) throws Throwable {
-        deferred.remove(chain.getThisObject());
-        cancelDispatch(chain.getThisObject());
+        invalidateManager(chain.getThisObject());
+        return chain.proceed();
+    }
+
+    private Object destroyTile(Chain chain) throws Throwable {
+        invalidateManager(CakeReflection.getObjectField(CakeReflection.getObjectField(chain.getThisObject(), "mServiceManager"), "mStateManager"));
+        return chain.proceed();
+    }
+
+    private void invalidateManager(Object manager) {
+        deferred.remove(manager);
+        cancelDispatch(manager);
         Click click;
-        synchronized (clicks) { click = clicks.remove(chain.getThisObject()); }
+        synchronized (clicks) { click = clicks.remove(manager); }
         if (click != null) try {
             // TileServices.freeService/destroy may still hold its services monitor.
             ((Handler) CakeReflection.getObjectField(click.manager, "mHandler")).post(() -> cancel(click));
         } catch (Throwable ignored) { /* server expiry still revokes it */ }
-        return chain.proceed();
     }
 
     private Object initView(Chain chain) throws Throwable {
@@ -290,7 +479,7 @@ public final class TileInteractionHook extends MethodHook {
                 Object manager = CakeReflection.getObjectField(tile, "mServiceManager");
                 int shown = CakeReflection.getIntField(chain.getArgs().get(0), "state");
                 if (pendingClickAllowed(shown, raw.getState(),
-                        Boolean.TRUE.equals(CakeReflection.callMethod(manager, "hasPendingBind")),
+                        pendingBind(manager),
                         Boolean.TRUE.equals(CakeReflection.callMethod(tile, "isAvailable")))) {
                     // Keep the actual unavailable presentation. Only enable the original click
                     // listener (including accessibility); it still runs falsing/policy checks.
@@ -303,6 +492,12 @@ public final class TileInteractionHook extends MethodHook {
 
     static boolean pendingClickAllowed(int shown, int actual, boolean pending, boolean available) {
         return shown == 0 && (actual == 1 || actual == 2) && pending && available;
+    }
+
+    private boolean pendingBind(Object manager) {
+        Method pending = CakeReflection.findMethodExactIfExists(manager.getClass(), "hasPendingBind");
+        return pending != null ? Boolean.TRUE.equals(CakeReflection.callMethod(manager, "hasPendingBind"))
+                : CakeReflection.getBooleanField(manager, "mPendingBind");
     }
 
     private Object click(Chain chain) throws Throwable {
@@ -318,6 +513,7 @@ public final class TileInteractionHook extends MethodHook {
                 Context context = (Context) CakeReflection.getObjectField(tile, "mUserContext");
                 ComponentName component = (ComponentName) CakeReflection.getObjectField(tile, "mComponent");
                 int user = CakeReflection.getIntField(tile, "mUser");
+                diagnostic(android.util.Log.DEBUG, "收到点击: " + component.flattenToShortString() + " user=" + user, null);
                 var intent = (Intent) CakeReflection.getObjectField(manager, "mIntent");
                 var ownerUser = (UserHandle) CakeReflection.getObjectField(manager, "mUser");
                 if (component.equals(intent.getComponent()) && user == ownerUser.hashCode()
@@ -327,17 +523,32 @@ public final class TileInteractionHook extends MethodHook {
                         next = new Click(manager, component, user, context, (IBinder) CakeReflection.getObjectField(tile, "mToken"),
                                 (IBinder) CakeReflection.getObjectField(manager, "mToken"), connection);
                         if (Build.VERSION.SDK_INT >= 34) {
-                            next.uiHandler = CakeReflection.getObjectField(tile, "mUiHandler");
+                            if (activityReady) next.uiHandler = CakeReflection.getObjectField(tile, "mUiHandler");
                             var pending = (PendingIntent) CakeReflection.callMethod(state, "getActivityLaunchForClick");
                             if (pending != null) next.sender = ((IInterface) CakeReflection.callMethod(pending, "getTarget")).asBinder();
                         }
-                        Bundle reply = connection.api().prepare(connection.token(), next.request(InteractionProtocol.TILE_CANDIDATE));
-                        if (valid(next, reply)) next.nonce = reply.getBinder(InteractionProtocol.TILE_NONCE);
-                        if (next.nonce == null) next = null;
+                        if (next.sender != null && !activityReady) {
+                            diagnostic(android.util.Log.WARN, "Activity 型磁贴未适配: " + component.flattenToShortString(), null);
+                            next = null;
+                        }
+                        if (next != null) {
+                            Bundle reply = connection.api().prepare(connection.token(), next.request(InteractionProtocol.TILE_CANDIDATE));
+                            if (valid(next, reply)) next.nonce = reply.getBinder(InteractionProtocol.TILE_NONCE);
+                            else diagnostic(android.util.Log.WARN, "点击候选被拒绝: " + component.flattenToShortString()
+                                    + " status=" + status(reply), null);
+                            if (next.nonce == null) next = null;
+                        }
+                    } else {
+                        diagnostic(android.util.Log.WARN, "磁贴连接未就绪: " + component.flattenToShortString(), null);
                     }
+                } else {
+                    diagnostic(android.util.Log.WARN, "磁贴组件/用户/服务归属校验失败: " + component.flattenToShortString(), null);
                 }
             }
-        } catch (Throwable ignored) { /* no evidence for this click */ }
+        } catch (Throwable error) {
+            next = null;
+            diagnostic(android.util.Log.WARN, "磁贴点击识别失败", error);
+        }
         Click previous = buildingClick.get();
         set(buildingClick, next);
         boolean completed = false;
@@ -355,7 +566,7 @@ public final class TileInteractionHook extends MethodHook {
                 if (bind && next.sender == null && bindFlag(next.manager, "mBound") && !bindFlag(next.manager, "mIsBound")) {
                     retry(next);
                 }
-            } catch (Throwable ignored) { cancel(next); }
+            } catch (Throwable error) { diagnostic(android.util.Log.WARN, "磁贴点击绑定失败", error); cancel(next); }
             return result;
         }
         finally { set(buildingClick, previous); if (!completed) cancel(next); }
@@ -391,9 +602,11 @@ public final class TileInteractionHook extends MethodHook {
                     }
                     cancel(displaced);
                     if (!stored) cancel(click);
+                    else diagnostic(android.util.Log.DEBUG, "解冻准备完成: " + click.component.flattenToShortString(), null);
                 }
-            }
-        } catch (Throwable ignored) { cancel(click); }
+            } else diagnostic(android.util.Log.WARN, "点击验证/解冻准备失败: " + click.component.flattenToShortString()
+                    + " status=" + status(reply), null);
+        } catch (Throwable error) { diagnostic(android.util.Log.WARN, "磁贴解冻准备异常", error); cancel(click); }
         return result;
     }
 
@@ -472,9 +685,10 @@ public final class TileInteractionHook extends MethodHook {
         boolean claimed = false;
         boolean matches = false;
         if (click != null && currentClick(click.manager) == click) try {
-            Object wrapper = Build.VERSION.SDK_INT <= 34 ? CakeReflection.getObjectField(click.manager, "mWrapper")
+            Object wrapper = !binderClick && Build.VERSION.SDK_INT <= 34 ? CakeReflection.getObjectField(click.manager, "mWrapper")
                     : ((java.util.Optional<?>) CakeReflection.getObjectField(click.manager, "mOptionalWrapper")).orElse(null);
-            matches = wrapper == chain.getThisObject() && chain.getArgs().get(0) == click.dialog;
+            Object expected = binderClick && wrapper != null ? CakeReflection.getObjectField(wrapper, "mService") : wrapper;
+            matches = TilePlatformMethods.matchesSend(expected, chain.getThisObject(), click.dialog, chain.getArgs().get(0));
         } catch (Throwable ignored) { /* unknown wrapper cannot consume this click */ }
         if (matches) try {
             Bundle reply = click.connection.api().prepare(click.connection.token(), click.request(InteractionProtocol.TILE_ON_CLICK));
@@ -482,12 +696,16 @@ public final class TileInteractionHook extends MethodHook {
                 claimed = true;
                 synchronized (clicks) { clicks.remove(click.manager, click); }
             }
-            else cancel(click);
-        } catch (Throwable ignored) { cancel(click); }
+            else {
+                diagnostic(android.util.Log.WARN, "磁贴发送验证失败: " + click.component.flattenToShortString() + " status=" + status(reply), null);
+                cancel(click);
+            }
+        } catch (Throwable error) { diagnostic(android.util.Log.WARN, "磁贴发送准备异常", error); cancel(click); }
         boolean accepted = false;
         try {
             Object result = chain.proceed();
-            accepted = Boolean.TRUE.equals(result);
+            accepted = binderClick || Boolean.TRUE.equals(result);
+            if (claimed) diagnostic(android.util.Log.DEBUG, "磁贴点击已发送: " + click.component.flattenToShortString(), null);
             return result;
         } finally {
             if (claimed) try { click.connection.api().finish(click.connection.token(), click.operation, accepted ? 1 : 0); }
@@ -513,6 +731,8 @@ public final class TileInteractionHook extends MethodHook {
         return reply != null && reply.getLong(InteractionProtocol.SERVER_EPOCH) == click.connection.epoch()
                 && reply.getInt(InteractionProtocol.STATUS, -1) == InteractionProtocol.READY;
     }
+
+    private static int status(Bundle reply) { return reply == null ? -1 : reply.getInt(InteractionProtocol.STATUS, -1); }
 
     private void cancel(Click click) {
         if (click == null || click.operation == null) return;
@@ -652,7 +872,7 @@ public final class TileInteractionHook extends MethodHook {
                     }
                 }
             }
-        } catch (Throwable ignored) { /* preserve the platform send */ }
+        } catch (Throwable error) { diagnostic(android.util.Log.WARN, "磁贴 Activity 发送准备失败", error); }
         try { return forwarded == null ? chain.proceed() : chain.proceed(forwarded); }
         finally {
             if (operation != null) try { click.connection.api().finish(click.connection.token(), operation, 0); }

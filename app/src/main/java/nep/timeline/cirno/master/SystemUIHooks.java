@@ -18,11 +18,7 @@ public class SystemUIHooks {
                         | nep.timeline.cirno.binder.InteractionProtocol.NOTIFICATION_ACTION
                         | nep.timeline.cirno.binder.InteractionProtocol.NOTIFICATION_REMOTE_VIEW
                         | nep.timeline.cirno.binder.InteractionProtocol.NOTIFICATION_REPLY : 0;
-        if (tileInteractions.isOperational()) sources |= nep.timeline.cirno.binder.InteractionProtocol.TILE_BIND_ATTEMPT
-                | nep.timeline.cirno.binder.InteractionProtocol.TILE_CLICK
-                | nep.timeline.cirno.binder.InteractionProtocol.TILE_ON_CLICK
-                | nep.timeline.cirno.binder.InteractionProtocol.TILE_CANDIDATE
-                | nep.timeline.cirno.binder.InteractionProtocol.TILE_ACTIVITY;
+        sources |= tileInteractions.installedSources();
         nep.timeline.cirno.hooks.systemui.SystemUiInteractionClient.setInstalledSources(sources);
         nep.timeline.cirno.hooks.systemui.SystemUiInteractionClient.prime();
     }
