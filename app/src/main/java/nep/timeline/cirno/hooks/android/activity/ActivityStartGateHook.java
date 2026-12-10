@@ -102,8 +102,7 @@ public final class ActivityStartGateHook extends ComponentGateHook {
         requireField(RECORD, "launchedFromPid", int.class);
         Method execute = method(STARTER, "executeRequest", int.class, request);
         Method inner = method(STARTER, "startActivityInner", int.class, innerArgs(sdk));
-        Method unchecked = method(STARTER, "startActivityUnchecked", int.class,
-                sdk >= 36 ? append(innerArgs(sdk), WM + "Transition", boolean.class) : innerArgs(sdk));
+        Method unchecked = method(STARTER, "startActivityUnchecked", int.class, uncheckedArgs(sdk));
         initial = method(STARTER, "setInitialState", void.class, initialArgs(sdk));
         permission = method(SUPERVISOR, "checkStartAnyActivityPermission", boolean.class, Intent.class,
                 ActivityInfo.class, String.class, int.class, int.class, int.class, String.class, String.class,
@@ -153,13 +152,19 @@ public final class ActivityStartGateHook extends ComponentGateHook {
                 TASK, FRAGMENT, sdk == 34 ? int.class : VERDICT, GRANTS, int.class};
     }
 
+    static Object[] uncheckedArgs(int sdk) {
+        if (sdk >= 37) return append(innerArgs(sdk), WM + "Transition", boolean.class, int.class);
+        if (sdk >= 36) return append(innerArgs(sdk), WM + "Transition", boolean.class);
+        return innerArgs(sdk);
+    }
+
     static Object[] initialArgs(int sdk) {
         if (sdk == 31) return new Object[]{RECORD, ActivityOptions.class, TASK, boolean.class, int.class,
                 RECORD, SESSION, INTERACTOR, boolean.class};
         if (sdk <= 33) return new Object[]{RECORD, ActivityOptions.class, TASK, FRAGMENT, boolean.class,
                 int.class, RECORD, SESSION, INTERACTOR, boolean.class};
         return new Object[]{RECORD, ActivityOptions.class, TASK, FRAGMENT, int.class, RECORD, SESSION,
-                INTERACTOR, int.class, int.class};
+                INTERACTOR, sdk >= 37 ? VERDICT : int.class, int.class};
     }
 
     private static Object[] append(Object[] first, Object... rest) {

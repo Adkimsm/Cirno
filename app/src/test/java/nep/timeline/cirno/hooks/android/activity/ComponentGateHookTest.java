@@ -88,6 +88,35 @@ public class ComponentGateHookTest {
         assertEquals(18, ServiceStartGateHook.retrieveArgs(36).length);
     }
 
+    @Test public void androidSeventeenActivitySignaturesIncludeAllowlistAndBalVerdict() {
+        assertArrayEquals(ActivityStartGateHook.innerArgs(35), ActivityStartGateHook.uncheckedArgs(35));
+        var sixteen = ActivityStartGateHook.uncheckedArgs(36);
+        assertEquals(13, sixteen.length);
+        assertEquals("com.android.server.wm.Transition", sixteen[11]);
+        assertSame(boolean.class, sixteen[12]);
+        var seventeen = ActivityStartGateHook.uncheckedArgs(37);
+        assertEquals(14, seventeen.length);
+        assertArrayEquals(sixteen, java.util.Arrays.copyOf(seventeen, sixteen.length));
+        assertSame(int.class, seventeen[13]);
+        assertSame(int.class, ActivityStartGateHook.initialArgs(36)[8]);
+        var initial = ActivityStartGateHook.initialArgs(37);
+        assertEquals(10, initial.length);
+        assertEquals("com.android.server.wm.BackgroundActivityStartController$BalVerdict", initial[8]);
+        assertSame(int.class, initial[9]);
+        assertArrayEquals(seventeen, ActivityStartGateHook.uncheckedArgs(38));
+        assertArrayEquals(initial, ActivityStartGateHook.initialArgs(38));
+    }
+
+    @Test public void androidSeventeenServiceAssociationUsesTypeAndExtrasOverload() {
+        Object[] legacy = {String.class, int.class, String.class, int.class};
+        assertArrayEquals(legacy, ServiceStartGateHook.associationArgs(31));
+        assertArrayEquals(legacy, ServiceStartGateHook.associationArgs(36));
+        Object[] current = {String.class, int.class, String.class, int.class,
+                int.class, android.os.Bundle.class};
+        assertArrayEquals(current, ServiceStartGateHook.associationArgs(37));
+        assertArrayEquals(current, ServiceStartGateHook.associationArgs(38));
+    }
+
     @Test public void newEpochIsNotReadyAndCannotReusePreviousReadiness() {
         long previous = BackgroundStartRuntime.beginInstallation();
         assertTrue(BackgroundStartRuntime.markReady(previous));

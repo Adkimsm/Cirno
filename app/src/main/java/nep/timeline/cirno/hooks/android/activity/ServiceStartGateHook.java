@@ -76,8 +76,7 @@ public final class ServiceStartGateHook extends ComponentGateHook {
                                 String.class, int.class, PRIVILEGES});
         handleUser = method(USER_CONTROLLER, "handleIncomingUser", int.class, int.class, int.class,
                 int.class, boolean.class, int.class, String.class, String.class);
-        associate = method(AMS, "validateAssociationAllowedLocked", boolean.class,
-                String.class, int.class, String.class, int.class);
+        associate = method(AMS, "validateAssociationAllowedLocked", boolean.class, associationArgs(sdk));
         restarter = method(SERVICES + "$ServiceRestarter", "setService", void.class, RECORD);
         for (Method required : new Method[]{amsStart, amsBind, piStart, start, bind, retrieve, handleUser, associate, restarter}) {
             deopt(required);
@@ -105,6 +104,11 @@ public final class ServiceStartGateHook extends ComponentGateHook {
         if (sdk <= 32) return append(base, String.class, int.class);
         if (sdk == 33) return append(base, boolean.class, int.class, String.class, String.class, int.class);
         return append(base, boolean.class, int.class, String.class, THREAD, String.class, int.class);
+    }
+
+    static Object[] associationArgs(int sdk) {
+        Object[] base = {String.class, int.class, String.class, int.class};
+        return sdk >= 37 ? append(base, int.class, Bundle.class) : base;
     }
 
     static Object[] retrieveArgs(int sdk) {
