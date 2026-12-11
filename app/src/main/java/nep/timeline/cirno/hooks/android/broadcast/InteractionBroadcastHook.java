@@ -101,10 +101,20 @@ public final class InteractionBroadcastHook extends MethodHook {
             CakeReflection.findField(CakeReflection.findClass(AM + "ReceiverList", classLoader), field);
         for (String field : new String[]{"intent", "receivers", "delivery", "callingUid", "callerPackage", "userId", "resolvedType"})
             CakeReflection.findField(record, field);
-        delivered = (int) CakeReflection.getStaticObjectField(record, "DELIVERY_DELIVERED");
+        delivered = deliveredState(record);
         success = (int) CakeReflection.getStaticObjectField(android.app.ActivityManager.class, "BROADCAST_SUCCESS");
         required = result.size();
         return result.toArray(new HookTarget[0]);
+    }
+
+    static int deliveredState(Class<?> record) {
+        if (CakeReflection.findFieldIfExists(record, "DELIVERY_DELIVERED") != null)
+            return CakeReflection.getStaticIntField(record, "DELIVERY_DELIVERED");
+        // The constant may be inlined, but verify its meaning before enabling delivery tracking.
+        if (!"DELIVERED".equals(CakeReflection.callStaticMethod(record, "deliveryStateToString",
+                new Class<?>[]{int.class}, 1)))
+            throw new IllegalStateException("Unsupported broadcast delivery state: " + record.getName());
+        return 1;
     }
 
     static Object[] deliveryStateArgs(int sdk) {

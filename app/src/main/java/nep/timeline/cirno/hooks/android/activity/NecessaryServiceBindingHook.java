@@ -48,16 +48,15 @@ public final class NecessaryServiceBindingHook extends ComponentGateHook {
         var imeMethods = new ArrayList<Method>();
         if (sdk >= 37) {
             String owner = IME + "InputMethodBindingController";
-            imeMethods.add(method(owner, "bindConnection", boolean.class, ServiceConnection.class, int.class));
-            imeMethods.add(method(owner, "bindConnection", boolean.class, ServiceConnection.class, long.class));
             imeMainConnection = CakeReflection.findClass(owner + "$MainConnection", classLoader);
             imeVisibleConnection = CakeReflection.findClass(owner + "$VisibleConnection", classLoader);
-            imeBackgroundConnection = CakeReflection.findClass(owner + "$BackgroundConnection", classLoader);
+            imeBackgroundConnection = CakeReflection.findClassIfExists(owner + "$BackgroundConnection", classLoader);
+            imeMethods.addAll(imeBindingMethods(CakeReflection.findClass(owner, classLoader), imeBackgroundConnection != null));
             requireField(owner, "mCurImeIntent", Intent.class);
             deopt(method(owner, "bindMainConnection", boolean.class));
             deopt(method(owner, "bindIme", "com.android.internal.inputmethod.InputBindResult"));
             deopt(method(owner, "setImeVisibleOrReconnect", void.class));
-            deopt(method(owner, "setActive", void.class));
+            if (imeBackgroundConnection != null) deopt(method(owner, "setActive", void.class));
         } else {
             imeMethods.add(sdk <= 32
                     ? method(IME + "InputMethodManagerService", "bindCurrentInputMethodServiceLocked", boolean.class,
@@ -86,7 +85,7 @@ public final class NecessaryServiceBindingHook extends ComponentGateHook {
                 Intent.class, ServiceConnection.class, int.class, UserHandle.class));
         deopt(method("android.app.ContextImpl", "bindServiceAsUser", boolean.class,
                 Intent.class, ServiceConnection.class, int.class, Handler.class, UserHandle.class));
-        if (sdk >= 37) deopt(method("android.app.ContextImpl", "bindServiceAsUser", boolean.class,
+        if (imeBackgroundConnection != null) deopt(method("android.app.ContextImpl", "bindServiceAsUser", boolean.class,
                 Intent.class, ServiceConnection.class, "android.content.Context$BindServiceFlags", UserHandle.class));
         var targets = new ArrayList<HookTarget>();
         for (Method ime : imeMethods) targets.add(outer(ime, chain -> source(chain, () -> ime(chain, sdk))));
@@ -131,9 +130,19 @@ public final class NecessaryServiceBindingHook extends ComponentGateHook {
                 connection, intent, -1, null);
     }
 
+    static List<Method> imeBindingMethods(Class<?> owner, boolean background) {
+        Method primary = CakeReflection.findMethodExact(owner, "bindConnection", ServiceConnection.class, int.class);
+        Method extended = CakeReflection.findMethodExactIfExists(owner, "bindConnection", ServiceConnection.class, long.class);
+        // Android 17 builds ship either the int-only flow or the complete background-binding flow.
+        if (primary.getReturnType() != boolean.class || background != (extended != null)
+                || (extended != null && extended.getReturnType() != boolean.class))
+            throw new IllegalStateException("Unsupported IME binding contract: " + owner.getName());
+        return extended == null ? List.of(primary) : List.of(primary, extended);
+    }
+
     static boolean matchesImeConnection(Object owner, Object connection, Class<?> main, Class<?> visible,
             Class<?> background) {
-        return visible.isInstance(connection) || ((main.isInstance(connection) || background.isInstance(connection))
+        return visible.isInstance(connection) || ((main.isInstance(connection) || (background != null && background.isInstance(connection)))
                 && CakeReflection.getSurroundingThis(connection) == owner);
     }
 

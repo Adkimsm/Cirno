@@ -5,6 +5,31 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class InteractionBroadcastHookTest {
+    static class OptimizedRecord {
+        static String deliveryStateToString(int state) { return state == 1 ? "DELIVERED" : "PENDING"; }
+    }
+
+    static class RecordWithField {
+        static final int DELIVERY_DELIVERED = 7;
+    }
+
+    static class UnknownRecord {
+        static String deliveryStateToString(int state) { return "UNKNOWN"; }
+    }
+
+    @Test public void optimizedRecordVerifiesInlinedDeliveredState() {
+        assertEquals(1, InteractionBroadcastHook.deliveredState(OptimizedRecord.class));
+    }
+
+    @Test public void declaredDeliveredStateRemainsAuthoritative() {
+        assertEquals(7, InteractionBroadcastHook.deliveredState(RecordWithField.class));
+    }
+
+    @Test public void unknownInlinedDeliveredStateIsRejected() {
+        assertThrows(IllegalStateException.class, () -> InteractionBroadcastHook.deliveredState(UnknownRecord.class));
+        assertThrows(NoSuchMethodError.class, () -> InteractionBroadcastHook.deliveredState(Object.class));
+    }
+
     @Test public void sdk37DeliveryStateAddsQueueSlotWithoutMovingReceiverIndex() {
         for (int sdk = 34; sdk <= 38; sdk++) {
             assertArrayEquals(sdk >= 37

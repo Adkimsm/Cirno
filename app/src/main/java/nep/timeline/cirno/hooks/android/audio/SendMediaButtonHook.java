@@ -112,9 +112,9 @@ public class SendMediaButtonHook extends MethodHook {
                         boolean.class, KeyEvent.class, boolean.class, String.class, int.class, boolean.class);
                 requireMediaMethod(keyHandler, "handleLongPressLocked", KeyEvent.class, boolean.class, int.class);
                 Class<?> holder = CakeReflection.findClass(HOLDER, classLoader);
-                activityType = CakeReflection.getStaticIntField(holder, "COMPONENT_TYPE_ACTIVITY");
-                broadcastType = CakeReflection.getStaticIntField(holder, "COMPONENT_TYPE_BROADCAST");
-                serviceType = CakeReflection.getStaticIntField(holder, "COMPONENT_TYPE_SERVICE");
+                activityType = readComponentType(holder, "COMPONENT_TYPE_ACTIVITY", 2);
+                broadcastType = readComponentType(holder, "COMPONENT_TYPE_BROADCAST", 1);
+                serviceType = readComponentType(holder, "COMPONENT_TYPE_SERVICE", 3);
                 for (String field : new String[]{"mPendingIntent", "mComponentName", "mUserId", "mComponentType"})
                     CakeReflection.findField(holder, field);
                 var bluetooth = CakeReflection.findMethodExact(DISPATCH, classLoader, "dispatchMediaKeyEvent",
@@ -150,6 +150,12 @@ public class SendMediaButtonHook extends MethodHook {
             } catch (Throwable error) { Log.e("Hardware media key evidence unavailable", error); }
         }
         return targets.toArray(new HookTarget[0]);
+    }
+
+    static int readComponentType(Class<?> holder, String field, int inlinedValue) {
+        // Platform component types since API 31; optimized services.jar may inline/remove the fields.
+        return CakeReflection.findFieldIfExists(holder, field) == null ? inlinedValue
+                : CakeReflection.getStaticIntField(holder, field);
     }
 
     private Method requireMediaMethod(String owner, String name, Object... args) {

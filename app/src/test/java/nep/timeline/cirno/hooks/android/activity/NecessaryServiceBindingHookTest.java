@@ -5,6 +5,19 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class NecessaryServiceBindingHookTest {
+    static class IntOnlyController {
+        boolean bindConnection(android.content.ServiceConnection connection, int flags) { return true; }
+    }
+
+    static class ExtendedController {
+        boolean bindConnection(android.content.ServiceConnection connection, int flags) { return true; }
+        boolean bindConnection(android.content.ServiceConnection connection, long flags) { return true; }
+    }
+
+    static class InvalidController {
+        int bindConnection(android.content.ServiceConnection connection, int flags) { return 0; }
+    }
+
     static class Controller {
         final class MainConnection { Controller owner() { return Controller.this; } }
         final class BackgroundConnection { Controller owner() { return Controller.this; } }
@@ -30,5 +43,37 @@ public class NecessaryServiceBindingHookTest {
         assertFalse(matches(owner, other.new BackgroundConnection()));
         assertFalse(matches(owner, new Object()));
         assertFalse(matches(owner, null));
+    }
+
+    @Test public void sdk37IntOnlyBuildDoesNotRequireBackgroundBinding() {
+        var methods = NecessaryServiceBindingHook.imeBindingMethods(IntOnlyController.class, false);
+        assertEquals(1, methods.size());
+        assertSame(int.class, methods.getFirst().getParameterTypes()[1]);
+        var owner = new Controller();
+        assertTrue(NecessaryServiceBindingHook.matchesImeConnection(owner, owner.new MainConnection(),
+                Controller.MainConnection.class, Controller.VisibleConnection.class, null));
+        assertTrue(NecessaryServiceBindingHook.matchesImeConnection(owner, new Controller.VisibleConnection(),
+                Controller.MainConnection.class, Controller.VisibleConnection.class, null));
+        for (Object connection : new Object[]{new Controller().new MainConnection(), owner.new BackgroundConnection(), new Object(), null})
+            assertFalse(NecessaryServiceBindingHook.matchesImeConnection(owner, connection,
+                    Controller.MainConnection.class, Controller.VisibleConnection.class, null));
+    }
+
+    @Test public void sdk37BackgroundBuildRequiresBothOverloads() {
+        var methods = NecessaryServiceBindingHook.imeBindingMethods(ExtendedController.class, true);
+        assertEquals(2, methods.size());
+        assertSame(int.class, methods.get(0).getParameterTypes()[1]);
+        assertSame(long.class, methods.get(1).getParameterTypes()[1]);
+    }
+
+    @Test public void sdk37RejectsIncompleteOrUnknownBindingContracts() {
+        assertThrows(IllegalStateException.class,
+                () -> NecessaryServiceBindingHook.imeBindingMethods(IntOnlyController.class, true));
+        assertThrows(IllegalStateException.class,
+                () -> NecessaryServiceBindingHook.imeBindingMethods(ExtendedController.class, false));
+        assertThrows(IllegalStateException.class,
+                () -> NecessaryServiceBindingHook.imeBindingMethods(InvalidController.class, false));
+        assertThrows(NoSuchMethodError.class,
+                () -> NecessaryServiceBindingHook.imeBindingMethods(Object.class, false));
     }
 }
