@@ -31,6 +31,7 @@ import nep.timeline.cirno.reflect.CakeReflection;
 import nep.timeline.cirno.services.ActivityManagerService;
 import nep.timeline.cirno.services.BackgroundStartRuntime;
 import nep.timeline.cirno.services.BackgroundStartProtection;
+import nep.timeline.cirno.services.ProcessIdentityAdapter;
 import nep.timeline.cirno.threads.Handlers;
 
 /** Channel readiness is independent of source registration and of component enforcement. */
@@ -127,8 +128,8 @@ public final class HookInteractionService extends IHookInteractionService.Stub {
             var source = NotificationInteraction.connect(ActivityManagerService.getInstance().getClass().getClassLoader());
             if (isCurrent()) notifications = source;
             updateReadiness();
-        } catch (Throwable ignored) {
-            Log.w("Notification interaction source unavailable");
+        } catch (Throwable error) {
+            Log.w("Notification interaction source unavailable", error);
             updateReadiness();
         }
     }
@@ -294,8 +295,8 @@ public final class HookInteractionService extends IHookInteractionService.Stub {
                         (String) CakeReflection.getObjectField(record, "processName"));
                 if (host == null || !snapshot.hosts.contains(new Installed(host, uid)) || !host.matchesApp(app)
                         || !host.processName.equals(CakeReflection.getObjectField(record, "processName"))) return null;
-                Object thread = CakeReflection.callMethod(record, "getThread");
-                long startSeq = (long) CakeReflection.callMethod(record, "getStartSeq");
+                Object thread = ProcessIdentityAdapter.thread(record);
+                long startSeq = ProcessIdentityAdapter.startSeq(record);
                 if (!(thread instanceof IInterface appThread) || startSeq <= 0) return null;
                 IBinder threadBinder = appThread.asBinder();
                 if (threadBinder == null || !threadBinder.isBinderAlive()) return null;
@@ -852,8 +853,8 @@ public final class HookInteractionService extends IHookInteractionService.Stub {
             Object process = CakeReflection.getObjectField(record, "app");
             if (process == null || CakeReflection.getObjectField(process, "mOwner") != host.process()
                     || CakeReflection.getIntField(process, "mUid") != host.uid()
-                    || (int) CakeReflection.callMethod(process, "getPid") != host.pid()
-                    || !(CakeReflection.callMethod(process, "getThread") instanceof IInterface thread)
+                    || ProcessIdentityAdapter.pid(process) != host.pid()
+                    || !(ProcessIdentityAdapter.thread(process) instanceof IInterface thread)
                     || thread.asBinder() != host.thread()) return null;
             int launchedFrom = CakeReflection.getIntField(record, "launchedFromUid");
             boolean resolver = (boolean) CakeReflection.callMethod(record, "isResolverOrChildActivity");
