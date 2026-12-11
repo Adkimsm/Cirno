@@ -78,7 +78,7 @@ final class NotificationInteraction {
         require(amInternal.getClass(), "getActivityInfoForUser", ActivityInfo.class, ActivityInfo.class, int.class);
         Object controller = CakeReflection.getObjectField(ams, "mPendingIntentController");
         Object userController = CakeReflection.getObjectField(controller, "mUserController");
-        require(userController.getClass(), "getCurrentOrTargetUserId", int.class);
+        verifyCurrentUser(userController.getClass());
         if (Build.VERSION.SDK_INT >= 34) {
             require(android.os.UserManager.class, "isVisibleBackgroundUsersEnabled", boolean.class);
             require(users.getClass(), "isUserVisible", boolean.class, int.class);
@@ -90,6 +90,26 @@ final class NotificationInteraction {
     private static void require(Class<?> owner, String name, Class<?> returns, Object... args) {
         if (CakeReflection.findMethodExact(owner, name, args).getReturnType() != returns)
             throw new IllegalStateException("Unexpected notification resolver contract: " + name);
+    }
+
+    static void verifyCurrentUser(Class<?> owner) {
+        if (CakeReflection.findMethodExactIfExists(owner, "getCurrentOrTargetUserId") != null) {
+            require(owner, "getCurrentOrTargetUserId", int.class);
+        } else if (CakeReflection.findField(owner, "mLock").getType() != Object.class
+                || CakeReflection.findField(owner, "mCurrentUserId").getType() != int.class
+                || CakeReflection.findField(owner, "mTargetUserId").getType() != int.class) {
+            throw new IllegalStateException("Unsupported current user contract: " + owner.getName());
+        }
+    }
+
+    static int currentOrTargetUser(Object controller) {
+        if (CakeReflection.findMethodExactIfExists(controller.getClass(), "getCurrentOrTargetUserId") != null)
+            return (int) CakeReflection.callMethod(controller, "getCurrentOrTargetUserId");
+        synchronized (CakeReflection.getObjectField(controller, "mLock")) {
+            int target = CakeReflection.getIntField(controller, "mTargetUserId");
+            // UserHandle.USER_NULL; sendInner uses the same sentinel and lock after inlining.
+            return target != -10000 ? target : CakeReflection.getIntField(controller, "mCurrentUserId");
+        }
     }
 
     private Object notification(int source, int actionIndex, String key, long postTime, int user, IBinder sender) {
@@ -183,8 +203,7 @@ final class NotificationInteraction {
                     && Boolean.TRUE.equals(CakeReflection.callMethod(userManager, "isUserVisible", callerUser)))
                 return callerUser;
         }
-        return (int) CakeReflection.callMethod(CakeReflection.getObjectField(controller, "mUserController"),
-                "getCurrentOrTargetUserId");
+        return currentOrTargetUser(CakeReflection.getObjectField(controller, "mUserController"));
     }
 
     Candidate resolve(int source, int actionIndex, String key, long postTime, int user, IBinder sender, int callerUid, int callerPid,
