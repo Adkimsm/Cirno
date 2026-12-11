@@ -30,6 +30,7 @@ public final class LauncherShortcutHook extends ComponentGateHook {
     private static final ThreadLocal<Origin> ORIGIN = new ThreadLocal<>();
     private static final ThreadLocal<Batch> BATCH = new ThreadLocal<>();
     private Method obtain;
+    private boolean inlinedPublisher;
 
     public LauncherShortcutHook(ClassLoader loader) { super(loader); }
 
@@ -37,12 +38,16 @@ public final class LauncherShortcutHook extends ComponentGateHook {
         int sdk = Build.VERSION.SDK_INT;
         if (sdk < 31) return new HookTarget[0];
         Method entry = method(LAUNCHER, "startShortcut", boolean.class, entryArgs(sdk));
-        Method checked = method(LAUNCHER, "startShortcutIntentsAsPublisher", boolean.class, publisherArgs(sdk));
+        Method checked = CakeReflection.findMethodExactIfExists(CakeReflection.findClass(LAUNCHER, classLoader),
+                "startShortcutIntentsAsPublisher", publisherArgs(sdk));
+        inlinedPublisher = checked == null;
+        if (checked != null && checked.getReturnType() != boolean.class) throw new IllegalStateException("Shortcut publisher result");
         Method local = sdk >= 37
                 ? method(WM + "ActivityTaskManagerService$LocalService", "startActivitiesAsPackage", int.class,
                         IBinder.class, String.class, String.class, int.class, Intent[].class, Bundle.class)
                 : method(WM + "ActivityTaskManagerService$LocalService", "startActivitiesAsPackage", int.class,
                         String.class, String.class, int.class, Intent[].class, Bundle.class);
+        if (inlinedPublisher) checked = local;
         Method start = method(CONTROLLER, "startActivities", int.class, "android.app.IApplicationThread", int.class,
                 int.class, int.class, String.class, String.class, Intent[].class, String[].class, IBinder.class,
                 WM + "SafeActivityOptions", int.class, String.class, "com.android.server.am.PendingIntentRecord",
@@ -95,12 +100,12 @@ public final class LauncherShortcutHook extends ComponentGateHook {
     private Object checked(Chain chain, int sdk) throws Throwable {
         Origin origin = ORIGIN.get();
         Batch next = null;
-        if (isOperational() && origin != null && origin.owner() == chain.getThisObject()) try {
+        if (isOperational() && origin != null && (inlinedPublisher || origin.owner() == chain.getThisObject())) try {
             var args = chain.getArgs();
             int offset = sdk >= 37 ? 1 : 0;
-            Intent[] intents = (Intent[]) args.get(offset);
-            if (intents.length > 0 && intents.length <= MAX_STEPS && origin.user() == (int) args.get(offset + 4)
-                    && origin.publisher().equals(args.get(offset + 1))
+            Intent[] intents = (Intent[]) args.get(inlinedPublisher ? offset + 3 : offset);
+            if (intents.length > 0 && intents.length <= MAX_STEPS && origin.user() == (int) args.get(inlinedPublisher ? offset + 2 : offset + 4)
+                    && origin.publisher().equals(args.get(inlinedPublisher ? offset : offset + 1))
                     && (sdk < 37 || origin.activityToken() == args.get(0))) next = new Batch(this, origin, intents);
         } catch (Throwable ignored) { /* leave uncorrelated */ }
         Batch old = BATCH.get();

@@ -39,6 +39,7 @@ public final class NecessaryServiceBindingHook extends ComponentGateHook {
     private Class<?> wallpaperConnection;
     private Class<?> imeMainConnection, imeVisibleConnection, imeBackgroundConnection;
     private int required;
+    private boolean inlinedAccessibility;
 
     public NecessaryServiceBindingHook(ClassLoader loader) { super(loader); }
 
@@ -53,9 +54,9 @@ public final class NecessaryServiceBindingHook extends ComponentGateHook {
             imeBackgroundConnection = CakeReflection.findClassIfExists(owner + "$BackgroundConnection", classLoader);
             imeMethods.addAll(imeBindingMethods(CakeReflection.findClass(owner, classLoader), imeBackgroundConnection != null));
             requireField(owner, "mCurImeIntent", Intent.class);
-            deopt(method(owner, "bindMainConnection", boolean.class));
-            deopt(method(owner, "bindIme", "com.android.internal.inputmethod.InputBindResult"));
-            deopt(method(owner, "setImeVisibleOrReconnect", void.class));
+            deoptIfPresent(owner, "bindMainConnection", boolean.class);
+            deoptIfPresent(owner, "bindIme", "com.android.internal.inputmethod.InputBindResult");
+            deoptIfPresent(owner, "setImeVisibleOrReconnect", void.class);
             if (imeBackgroundConnection != null) deopt(method(owner, "setActive", void.class));
         } else {
             imeMethods.add(sdk <= 32
@@ -64,12 +65,22 @@ public final class NecessaryServiceBindingHook extends ComponentGateHook {
                     : method(IME + "InputMethodBindingController", "bindCurrentInputMethodService", boolean.class,
                             ServiceConnection.class, int.class));
         }
-        Method access = method(ACCESSIBILITY, "bindLocked", void.class);
-        Method managed = method(MANAGED, "registerServiceLocked", void.class, ComponentName.class, int.class, boolean.class);
-        Method wallpaper = method(WALLPAPER, sdk >= 36 ? "bindWallpaperDescriptionLocked" : "bindWallpaperComponentLocked",
-                boolean.class, sdk >= 36 ? "android.app.wallpaper.WallpaperDescription" : ComponentName.class,
+        Method access = CakeReflection.findMethodExactIfExists(CakeReflection.findClass(ACCESSIBILITY, classLoader), "bindLocked");
+        inlinedAccessibility = access == null;
+        if (inlinedAccessibility) {
+            var state = CakeReflection.findClass("com.android.server.accessibility.AccessibilityUserState", classLoader);
+            if (!Set.class.isAssignableFrom(CakeReflection.findField(state, "mEnabledServices").getType()))
+                throw new IllegalStateException("Accessibility enabled services contract");
+        } else if (access.getReturnType() != void.class) throw new IllegalStateException("Accessibility binding result");
+        Method managed = methodWithFallback(MANAGED, "registerServiceLocked", void.class,
+                new Object[]{ComponentName.class, int.class, boolean.class}, new Object[]{int.class, ComponentName.class, boolean.class});
+        Object[] wallpaperArgs = {sdk >= 36 ? "android.app.wallpaper.WallpaperDescription" : ComponentName.class,
                 boolean.class, boolean.class, sdk <= 33 ? WALLPAPER + "$WallpaperData" : "com.android.server.wallpaper.WallpaperData",
-                "android.os.IRemoteCallback");
+                "android.os.IRemoteCallback"};
+        Object[] extendedWallpaper = java.util.Arrays.copyOf(wallpaperArgs, wallpaperArgs.length + 1);
+        extendedWallpaper[wallpaperArgs.length] = "android.app.WallpaperInfo";
+        Method wallpaper = methodWithFallback(WALLPAPER, sdk >= 36 ? "bindWallpaperDescriptionLocked" : "bindWallpaperComponentLocked",
+                boolean.class, wallpaperArgs, extendedWallpaper);
         wallpaperConnection = CakeReflection.findClass(WALLPAPER + "$WallpaperConnection", classLoader);
         Class<?> flags = sdk >= 34 ? long.class : int.class;
         contextBind = method("android.app.ContextImpl", "bindServiceCommon", boolean.class, Intent.class,
@@ -77,7 +88,7 @@ public final class NecessaryServiceBindingHook extends ComponentGateHook {
         dispatcher = method("android.app.LoadedApk", "getServiceDispatcherCommon", CONNECTION,
                 ServiceConnection.class, Context.class, Handler.class, Executor.class, flags);
         for (Method ime : imeMethods) deopt(ime);
-        for (Method target : new Method[]{access, managed, wallpaper, contextBind, dispatcher}) deopt(target);
+        for (Method target : new Method[]{access, managed, wallpaper, contextBind, dispatcher}) if (target != null) deopt(target);
         for (Class<?> receiver : new Class<?>[]{Handler.class, Executor.class})
             deopt(method("android.app.LoadedApk", "getServiceDispatcher", CONNECTION, ServiceConnection.class,
                     Context.class, receiver, flags));
@@ -89,11 +100,16 @@ public final class NecessaryServiceBindingHook extends ComponentGateHook {
                 Intent.class, ServiceConnection.class, "android.content.Context$BindServiceFlags", UserHandle.class));
         var targets = new ArrayList<HookTarget>();
         for (Method ime : imeMethods) targets.add(outer(ime, chain -> source(chain, () -> ime(chain, sdk))));
-        targets.addAll(List.of(outer(access, chain -> source(chain, () -> accessibility(chain.getThisObject()))),
-                outer(managed, chain -> source(chain, () -> managed(chain))),
+        if (access != null) targets.add(outer(access, chain -> source(chain, () -> accessibility(chain.getThisObject()))));
+        targets.addAll(List.of(outer(managed, chain -> source(chain, () -> managed(chain))),
                 outer(wallpaper, chain -> source(chain, () -> wallpaper(chain, sdk)))));
         required = targets.size();
         return targets.toArray(new HookTarget[0]);
+    }
+
+    private void deoptIfPresent(String owner, String name, Object returns) {
+        Method found = CakeReflection.findMethodExactIfExists(CakeReflection.findClass(owner, classLoader), name);
+        if (found != null) deopt(method(owner, name, returns));
     }
 
     @Override protected void onHooked() {
@@ -149,7 +165,8 @@ public final class NecessaryServiceBindingHook extends ComponentGateHook {
     private Binding accessibility(Object owner) {
         Object state = ((WeakReference<?>) CakeReflection.getObjectField(owner, "mUserStateWeakReference")).get();
         ComponentName component = (ComponentName) CakeReflection.getObjectField(owner, "mComponentName");
-        if (state == null || !(CakeReflection.callMethod(state, "getEnabledServicesLocked") instanceof Set<?> enabled)
+        if (state == null || !((inlinedAccessibility ? CakeReflection.getObjectField(state, "mEnabledServices")
+                : CakeReflection.callMethod(state, "getEnabledServicesLocked")) instanceof Set<?> enabled)
                 || !enabled.contains(component)) return null;
         var info = (android.accessibilityservice.AccessibilityServiceInfo) CakeReflection.getObjectField(owner, "mAccessibilityServiceInfo");
         ServiceInfo target = info.getResolveInfo().serviceInfo;
@@ -164,8 +181,9 @@ public final class NecessaryServiceBindingHook extends ComponentGateHook {
         Object config = CakeReflection.getObjectField(owner, "mConfig");
         String permission = (String) CakeReflection.getObjectField(config, "bindPermission");
         if (!BIND_LISTENER.equals(permission) && !BIND_ASSISTANT.equals(permission)) return null;
-        ComponentName component = (ComponentName) args.get(0);
-        int user = (int) args.get(1);
+        boolean userFirst = args.get(0) instanceof Integer;
+        ComponentName component = (ComponentName) args.get(userFirst ? 1 : 0);
+        int user = (int) args.get(userFirst ? 0 : 1);
         if ((boolean) args.get(2) || component == null
                 || (!approved(owner, component.flattenToString(), user) && !approved(owner, component.getPackageName(), user)))
             return null;
@@ -190,6 +208,11 @@ public final class NecessaryServiceBindingHook extends ComponentGateHook {
 
     private Object transport(Chain chain) throws Throwable {
         Binding source = ORIGIN.get();
+        if (source == null && inlinedAccessibility && isOperational()) try {
+            Object connection = chain.getArgs().get(1);
+            if (CakeReflection.findClass(ACCESSIBILITY, classLoader).isInstance(connection))
+                source = accessibility(connection);
+        } catch (Throwable ignored) { /* no verified accessibility binding */ }
         Transport current = null;
         if (source != null && source.hook().isOperational()) try {
             var args = chain.getArgs();

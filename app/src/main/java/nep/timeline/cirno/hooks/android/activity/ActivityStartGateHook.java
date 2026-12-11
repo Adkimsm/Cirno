@@ -20,6 +20,8 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.IdentityHashMap;
 
+import nep.timeline.cirno.services.ProcessIdentityAdapter;
+
 import io.github.libxposed.api.XposedInterface.Chain;
 import nep.timeline.cirno.framework.HookTarget;
 import nep.timeline.cirno.binder.HookInteractionService;
@@ -62,6 +64,7 @@ public final class ActivityStartGateHook extends ComponentGateHook {
     private final IdentityHashMap<Object, PageHost> finishedPages = new IdentityHashMap<>();
     private final int sdk = Build.VERSION.SDK_INT;
     private Method permission, initial, redirect, installer, reviewSender, continuationSender, finishPage, sendResult, abortOptions, findSource;
+    private boolean mergedIntercepts, reorderedReview;
     private final Method[] systemIntercepts = new Method[INTERCEPTS.length + 1];
     private int aborted, started, taskToFront, deliveredToTop, activitySenderType;
 
@@ -102,11 +105,13 @@ public final class ActivityStartGateHook extends ComponentGateHook {
         requireField(RECORD, "launchedFromPid", int.class);
         Method execute = method(STARTER, "executeRequest", int.class, request);
         Method inner = method(STARTER, "startActivityInner", int.class, innerArgs(sdk));
-        Method unchecked = method(STARTER, "startActivityUnchecked", int.class, uncheckedArgs(sdk));
+        Method unchecked = methodWithFallback(STARTER, "startActivityUnchecked", int.class, uncheckedArgs(sdk), uncheckedArgs(36));
         initial = method(STARTER, "setInitialState", void.class, initialArgs(sdk));
-        permission = method(SUPERVISOR, "checkStartAnyActivityPermission", boolean.class, Intent.class,
+        Object[] permissionArgs = {Intent.class,
                 ActivityInfo.class, String.class, int.class, int.class, int.class, String.class, String.class,
-                boolean.class, boolean.class, PROCESS, RECORD, TASK);
+                boolean.class, boolean.class, PROCESS, RECORD, TASK};
+        permission = methodWithFallback(SUPERVISOR, "checkStartAnyActivityPermission", boolean.class,
+                permissionArgs, Arrays.copyOf(permissionArgs, permissionArgs.length - 1));
         var signature = new ArrayList<>(Arrays.asList(Intent.class, android.content.pm.ResolveInfo.class,
                 ActivityInfo.class, String.class, TASK));
         if (sdk >= 34) signature.add(FRAGMENT);
@@ -115,23 +120,34 @@ public final class ActivityStartGateHook extends ComponentGateHook {
         if (sdk >= 36) signature.add(boolean.class);
         redirect = method(INTERCEPTOR, "intercept", boolean.class, signature.toArray());
         for (int i = 0; i < INTERCEPTS.length; i++) {
-            systemIntercepts[i] = method(INTERCEPTOR, INTERCEPTS[i], boolean.class);
-            deopt(systemIntercepts[i]);
+            systemIntercepts[i] = CakeReflection.findMethodExactIfExists(CakeReflection.findClass(INTERCEPTOR, classLoader), INTERCEPTS[i]);
+            if (systemIntercepts[i] != null) {
+                if (systemIntercepts[i].getReturnType() != boolean.class) throw new IllegalStateException("Interceptor result type");
+                deopt(systemIntercepts[i]);
+            } else mergedIntercepts = true;
         }
-        systemIntercepts[INTERCEPTS.length] = method(INTERCEPTOR,
-                sdk <= 34 ? "interceptLockedManagedProfileIfNeeded" : "interceptLockedProfileIfNeeded", boolean.class);
-        deopt(systemIntercepts[INTERCEPTS.length]);
+        systemIntercepts[INTERCEPTS.length] = CakeReflection.findMethodExactIfExists(CakeReflection.findClass(INTERCEPTOR, classLoader),
+                sdk <= 34 ? "interceptLockedManagedProfileIfNeeded" : "interceptLockedProfileIfNeeded");
+        if (systemIntercepts[INTERCEPTS.length] != null) {
+            if (systemIntercepts[INTERCEPTS.length].getReturnType() != boolean.class) throw new IllegalStateException("Profile interceptor result type");
+            deopt(systemIntercepts[INTERCEPTS.length]);
+        } else mergedIntercepts = true;
         installer = method(STARTER, "createLaunchIntent", Intent.class, "android.content.pm.AuxiliaryResolveInfo",
                 Intent.class, String.class, String.class, Bundle.class, String.class, int.class);
-        continuationSender = method(INTERCEPTOR, "createIntentSenderForOriginalIntent", IntentSender.class, int.class, int.class);
+        continuationSender = methodWithFallback(INTERCEPTOR, "createIntentSenderForOriginalIntent", IntentSender.class,
+                new Object[]{int.class, int.class}, new Object[]{int.class, int.class, int.class});
         finishPage = method(WM + "ActivityClientController", "finishActivity", boolean.class, IBinder.class, int.class, Intent.class, int.class);
-        reviewSender = method(WM + "ActivityTaskManagerService", "getIntentSenderLocked", "android.content.IIntentSender",
+        reviewSender = methodWithFallback(WM + "ActivityTaskManagerService", "getIntentSenderLocked", "android.content.IIntentSender", new Object[]{
                 int.class, String.class, String.class, int.class, int.class, IBinder.class, String.class, int.class,
-                Intent[].class, String[].class, int.class, Bundle.class);
+                Intent[].class, String[].class, int.class, Bundle.class}, new Object[]{
+                int.class, int.class, int.class, int.class, int.class, Bundle.class, IBinder.class,
+                String.class, String.class, String.class, Intent[].class, String[].class});
+        reorderedReview = reviewSender.getParameterTypes()[1] == int.class;
         activitySenderType = CakeReflection.getStaticIntField(ActivityManager.class, "INTENT_SENDER_ACTIVITY");
-        sendResult = method(RECORD, "sendResult", void.class, sdk >= 35
+        Object[] resultArgs = sdk >= 35
                 ? new Object[]{int.class, String.class, int.class, int.class, Intent.class, IBinder.class, GRANTS}
-                : new Object[]{int.class, String.class, int.class, int.class, Intent.class, GRANTS});
+                : new Object[]{int.class, String.class, int.class, int.class, Intent.class, GRANTS};
+        sendResult = methodWithFallback(RECORD, "sendResult", void.class, resultArgs, append(resultArgs, boolean.class));
         abortOptions = method(ActivityOptions.class.getName(), "abort", void.class, ActivityOptions.class);
         findSource = method(sdk == 31 ? WM + "RootWindowContainer" : RECORD, "isInAnyTask", RECORD, IBinder.class);
         aborted = (int) CakeReflection.getStaticObjectField(ActivityManager.class, "START_ABORTED");
@@ -179,6 +195,7 @@ public final class ActivityStartGateHook extends ComponentGateHook {
         boundaries.add(new Boundary(permission, this::permission, false));
         boundaries.add(new Boundary(redirect, this::redirect, false));
         for (int i = 0; i < systemIntercepts.length; i++) {
+            if (systemIntercepts[i] == null) continue;
             int branch = i;
             boundaries.add(new Boundary(systemIntercepts[i], chain -> systemIntercept(chain, branch), false));
         }
@@ -322,8 +339,8 @@ public final class ActivityStartGateHook extends ComponentGateHook {
                 || (info.applicationInfo.flags & ApplicationInfo.FLAG_SYSTEM) == 0) return CallerState.UNKNOWN;
         Object host = CakeReflection.getObjectField(source, "app");
         if (host == null || CakeReflection.getIntField(host, "mUid") != uid
-                || (int) CakeReflection.callMethod(host, "getPid") != pid
-                || !(CakeReflection.callMethod(host, "getThread") instanceof IInterface thread)
+                || ProcessIdentityAdapter.pid(host) != pid
+                || !(ProcessIdentityAdapter.thread(host) instanceof IInterface thread)
                 || !thread.asBinder().isBinderAlive()) return CallerState.UNKNOWN;
         ForwardOrigin saved;
         synchronized (forwards) { saved = forwards.remove(source); }
@@ -362,6 +379,14 @@ public final class ActivityStartGateHook extends ComponentGateHook {
             if (Boolean.TRUE.equals(result)) {
                 request.replacementIntent = (Intent) CakeReflection.getObjectField(interceptor, "mIntent");
                 request.replacementInfo = (ActivityInfo) CakeReflection.getObjectField(interceptor, "mAInfo");
+                if (mergedIntercepts && systemDestination(request.replacementInfo, request.replacementIntent)
+                        && (("android".equals(request.replacementInfo.packageName)
+                        && knownSystemPage(request.replacementInfo.name, null))
+                        || "android.app.action.CONFIRM_DEVICE_CREDENTIAL_WITH_USER".equals(request.replacementIntent.getAction())
+                        && request.replacementInfo.packageName.equals(request.replacementIntent.getPackage()))) {
+                    request.systemIntent = request.replacementIntent;
+                    request.systemInfo = request.replacementInfo;
+                }
             }
         } catch (Throwable ignored) { /* no resolved redirect evidence */ }
         return result;
@@ -393,6 +418,14 @@ public final class ActivityStartGateHook extends ComponentGateHook {
         return result;
     }
 
+    static boolean knownSystemPage(String name, String action) {
+        return "com.android.internal.app.UnlaunchableAppActivity".equals(name)
+                || "com.android.internal.app.SuspendedAppActivity".equals(name)
+                || "com.android.internal.app.BlockedAppActivity".equals(name)
+                || "com.android.internal.app.HarmfulAppWarningActivity".equals(name)
+                || "android.app.action.CONFIRM_DEVICE_CREDENTIAL_WITH_USER".equals(action);
+    }
+
     private Object installer(Chain chain) throws Throwable {
         Object result = chain.proceed();
         Request request = requests.get();
@@ -415,9 +448,10 @@ public final class ActivityStartGateHook extends ComponentGateHook {
             var intent = request.replacementIntent == null ? request.intent : request.replacementIntent;
             var info = request.replacementInfo == null ? request.info : request.replacementInfo;
             if (info != null && chain.getThisObject() == CakeReflection.getObjectField(request.starter, "mService")
-                    && (int) args.get(0) == activitySenderType && args.get(8) instanceof Intent[] stack
-                    && stack.length == 1 && stack[0] == intent && args.get(5) == null && (int) args.get(7) == 0
-                    && (int) args.get(10) == (PendingIntent.FLAG_CANCEL_CURRENT | PendingIntent.FLAG_ONE_SHOT)) {
+                    && (int) args.get(0) == activitySenderType && args.get(reorderedReview ? 10 : 8) instanceof Intent[] stack
+                    && stack.length == 1 && stack[0] == intent && args.get(reorderedReview ? 6 : 5) == null
+                    && (int) args.get(reorderedReview ? 3 : 7) == 0
+                    && (int) args.get(reorderedReview ? 4 : 10) == (PendingIntent.FLAG_CANCEL_CURRENT | PendingIntent.FLAG_ONE_SHOT)) {
                 request.reviewToken = sender.asBinder();
                 request.reviewPackage = info.packageName;
                 request.continuationToken = sender.asBinder();
@@ -481,16 +515,16 @@ public final class ActivityStartGateHook extends ComponentGateHook {
     private static boolean matchesPageProcess(Object page, int uid, int pid) {
         var host = CakeReflection.getObjectField(page, "app");
         return host != null && CakeReflection.getIntField(host, "mUid") == uid
-                && (int) CakeReflection.callMethod(host, "getPid") == pid
-                && CakeReflection.callMethod(host, "getThread") instanceof IInterface thread && thread.asBinder().isBinderAlive();
+                && ProcessIdentityAdapter.pid(host) == pid
+                && ProcessIdentityAdapter.thread(host) instanceof IInterface thread && thread.asBinder().isBinderAlive();
     }
 
     private record PageHost(Object process, IBinder thread, int uid, int pid, long epoch, long expiresAt) {
         boolean matches(int uid, int pid) {
             return this.uid == uid && this.pid == pid && epoch == BackgroundStartRuntime.currentEpoch()
                     && android.os.SystemClock.elapsedRealtime() < expiresAt && thread.isBinderAlive()
-                    && (int) CakeReflection.callMethod(process, "getPid") == pid
-                    && CakeReflection.callMethod(process, "getThread") instanceof IInterface current && current.asBinder() == thread;
+                    && ProcessIdentityAdapter.pid(process) == pid
+                    && ProcessIdentityAdapter.thread(process) instanceof IInterface current && current.asBinder() == thread;
         }
     }
 
@@ -511,7 +545,7 @@ public final class ActivityStartGateHook extends ComponentGateHook {
                         && continuations.containsPage(page, BackgroundStartRuntime.currentEpoch(), android.os.SystemClock.elapsedRealtime())
                         && matchesPageProcess(page, uid, pid)) {
                     Object host = CakeReflection.getObjectField(page, "app");
-                    captured = new PageHost(host, ((IInterface) CakeReflection.callMethod(host, "getThread")).asBinder(), uid, pid,
+                    captured = new PageHost(host, ((IInterface) ProcessIdentityAdapter.thread(host)).asBinder(), uid, pid,
                             BackgroundStartRuntime.currentEpoch(), android.os.SystemClock.elapsedRealtime() + 5_000L);
                 }
             }
@@ -727,6 +761,7 @@ public final class ActivityStartGateHook extends ComponentGateHook {
                 CakeReflection.setObjectField(record, "resultTo", null);
                 Object[] args = sdk >= 35 ? new Object[]{-1, who, code, Activity.RESULT_CANCELED, null, null, null}
                         : new Object[]{-1, who, code, Activity.RESULT_CANCELED, null, null};
+                if (sendResult.getParameterCount() == args.length + 1) args = append(args, false);
                 sendResult.invoke(receiver, args);
             }
         } catch (Throwable e) {

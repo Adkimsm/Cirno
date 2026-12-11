@@ -61,6 +61,7 @@ public final class PendingIntentDispatchHook extends MethodHook {
         Intent requestIntent;
         ComponentName resolved;
         Object request;
+        final java.util.ArrayList<Object> starters = new java.util.ArrayList<>();
         int uid = -1;
         long version;
 
@@ -218,13 +219,25 @@ public final class PendingIntentDispatchHook extends MethodHook {
         broadcastType = (int) CakeReflection.getStaticObjectField(ActivityManager.class, "INTENT_SENDER_BROADCAST");
         Method entry = require(ams, "sendIntentSender", hasThread,
                 SENDER, IBinder.class, int.class, Intent.class, String.class, RECEIVER, String.class, Bundle.class);
-        Method sendInner = require(record, "sendInner", hasThread,
+        Method sendInner = sendInner(record, hasThread,
                 int.class, Intent.class, String.class, IBinder.class, RECEIVER, String.class,
                 IBinder.class, String.class, int.class, int.class, int.class, Bundle.class);
-        Method forward = require(record, "sendWithResult", hasThread,
-                int.class, Intent.class, String.class, IBinder.class, RECEIVER, String.class, Bundle.class);
+        Method forward;
+        try { forward = require(record, "sendWithResult", hasThread,
+                int.class, Intent.class, String.class, IBinder.class, RECEIVER, String.class, Bundle.class); }
+        catch (NoSuchMethodError absent) {
+            forward = CakeReflection.findMethodExact(record, "send", int.class, Intent.class, String.class,
+                    IBinder.class, RECEIVER, String.class, Bundle.class);
+            if (forward.getReturnType() != void.class) throw new IllegalStateException("PendingIntent send contract");
+        }
         if (!XposedInstance.deoptimize(entry) || !XposedInstance.deoptimize(sendInner) || !XposedInstance.deoptimize(forward))
             throw new IllegalStateException("PendingIntent dispatch deopt");
+        Object[] extendedEntry = java.util.Arrays.copyOf(entry.getParameterTypes(), entry.getParameterCount() + 2, Object[].class);
+        extendedEntry[extendedEntry.length - 2] = int.class;
+        extendedEntry[extendedEntry.length - 1] = int.class;
+        Method oemEntry = CakeReflection.findMethodExactIfExists(ams, "sendIntentSender", extendedEntry);
+        if (oemEntry != null && (oemEntry.getReturnType() != int.class || !XposedInstance.deoptimize(oemEntry)))
+            throw new IllegalStateException("PendingIntent extended dispatch deopt");
         Method activitySender = CakeReflection.findMethodExact(Class.forName(ATMS, false, classLoader),
                 "startActivityIntentSender", activitySenderArgs());
         if (activitySender.getReturnType() != int.class || !XposedInstance.deoptimize(activitySender))
@@ -235,17 +248,28 @@ public final class PendingIntentDispatchHook extends MethodHook {
         HookTarget inner = target(sendInner, chain -> captureInner(chain, hasThread));
         Method batch = CakeReflection.findMethodExact("com.android.server.wm.ActivityStartController", classLoader,
                 "startActivities", activityBatchArgs(sdk));
-        Method info = CakeReflection.findMethodExact("com.android.server.wm.ActivityStarter", classLoader,
-                "setActivityInfo", android.content.pm.ActivityInfo.class);
+        Method info;
+        boolean inlinedInfo;
+        Class<?> starter = CakeReflection.findClass("com.android.server.wm.ActivityStarter", classLoader);
+        info = CakeReflection.findMethodExactIfExists(starter, "setActivityInfo", android.content.pm.ActivityInfo.class);
+        inlinedInfo = info == null;
+        if (inlinedInfo) info = CakeReflection.findMethodExact("com.android.server.wm.ActivityStartController", classLoader,
+                "obtainStarter", Intent.class, String.class);
         CakeReflection.findField(CakeReflection.findClass("com.android.server.wm.ActivityStarter", classLoader), "mController");
         CakeReflection.findField(CakeReflection.findClass("com.android.server.wm.ActivityStarter", classLoader), "mRequest");
         if (batch.getReturnType() != int.class || !info.getReturnType().getName().equals("com.android.server.wm.ActivityStarter")
                 || !XposedInstance.deoptimize(batch) || !XposedInstance.deoptimize(info))
             throw new IllegalStateException("Media Activity stack contract");
         HookTarget mediaBatch = target(batch, this::captureMediaBatch);
-        HookTarget mediaInfo = target(info, this::captureMediaInfo);
-        required = hasThread ? 6 : 5;
-        if (!hasThread) return new HookTarget[] {outer, atms, inner, mediaBatch, mediaInfo};
+        HookTarget mediaInfo = target(info, chain -> captureMediaInfo(chain, inlinedInfo));
+        var targets = new java.util.ArrayList<>(List.of(outer, atms, inner, mediaBatch, mediaInfo));
+        if (inlinedInfo) {
+            Method execute = CakeReflection.findMethodExact(starter, "execute");
+            if (execute.getReturnType() != int.class || !XposedInstance.deoptimize(execute))
+                throw new IllegalStateException("Media Activity batch execution contract");
+            targets.add(target(execute, this::captureResolvedBatch));
+        }
+        if (!hasThread) { required = targets.size(); return targets.toArray(new HookTarget[0]); }
         Constructor<?> constructor = CakeReflection.findConstructorExact(record,
                 "com.android.server.am.PendingIntentController", RECORD + "$Key", int.class);
         if (!XposedInstance.deoptimize(entry)) throw new IllegalStateException("PendingIntent redirect deopt");
@@ -255,7 +279,9 @@ public final class PendingIntentDispatchHook extends MethodHook {
                         if (callback.throwable == null && observing) captureDerived(callback.getThisObject());
                     }
                 });
-        return new HookTarget[] {outer, atms, derived, inner, mediaBatch, mediaInfo};
+        targets.add(derived);
+        required = targets.size();
+        return targets.toArray(new HookTarget[0]);
     }
 
     public static Object[] activityBatchArgs(int sdk) {
@@ -294,32 +320,62 @@ public final class PendingIntentDispatchHook extends MethodHook {
         }
     }
 
-    private Object captureMediaInfo(Chain chain) throws Throwable {
+    private Object captureMediaInfo(Chain chain, boolean inlined) throws Throwable {
         Object result = chain.proceed();
-        var batch = MEDIA_BATCH.get();
-        if (batch == null || batch.media() != MEDIA.get()) return result;
         try {
-            if (CakeReflection.getObjectField(chain.getThisObject(), "mController") != batch.controller()) return result;
-            Object request = CakeReflection.getObjectField(chain.getThisObject(), "mRequest");
+            if (!inlined) captureMediaInfo(chain.getThisObject(), chain.getArgs().get(0));
+            else {
+                var batch = MEDIA_BATCH.get();
+                if (batch != null && batch.media() == MEDIA.get() && batch.controller() == chain.getThisObject()) {
+                    var starters = batch.media().starters;
+                    if (result == null || starters.size() >= batch.intents().length
+                            || starters.stream().anyMatch(saved -> saved == result)) batch.steps().reject();
+                    else starters.add(result);
+                }
+            }
+        } catch (Throwable ignored) { /* keep the original return */ }
+        return result;
+    }
+
+    private Object captureResolvedBatch(Chain chain) throws Throwable {
+        var batch = MEDIA_BATCH.get();
+        if (batch != null && batch.media() == MEDIA.get() && batch.media().built == 0) try {
+            var starters = batch.media().starters;
+            // startActivities builds every request before executing the first starter.
+            if (starters.size() != batch.intents().length || starters.getFirst() != chain.getThisObject())
+                batch.steps().reject();
+            else for (Object starter : starters) {
+                Object request = CakeReflection.getObjectField(starter, "mRequest");
+                captureMediaInfo(starter, CakeReflection.getObjectField(request, "activityInfo"));
+            }
+        } catch (Throwable ignored) { batch.steps().reject(); }
+        return chain.proceed();
+    }
+
+    private void captureMediaInfo(Object starter, Object activityInfo) {
+        var batch = MEDIA_BATCH.get();
+        if (batch == null || batch.media() != MEDIA.get()) return;
+        try {
+            if (CakeReflection.getObjectField(starter, "mController") != batch.controller()) return;
+            Object request = CakeReflection.getObjectField(starter, "mRequest");
             var intent = (Intent) CakeReflection.getObjectField(request, "intent");
-            var info = (ComponentInfo) chain.getArgs().get(0);
+            var info = (ComponentInfo) activityInfo;
             int index = batchIndex(batch);
             if (index < 0 || info == null || !batch.media().receiver.matchesUser(UserHandle.getUserHandleForUid(info.applicationInfo.uid).hashCode())) {
                 batch.steps().reject();
-                return result;
+                return;
             }
             var expected = NotificationIntents.routingCopy(batch.intents()[index]);
             if (expected.getComponent() != null && !expected.getComponent().equals(new ComponentName(info.packageName, info.name))) {
                 batch.steps().reject();
-                return result;
+                return;
             }
             expected.setComponent(new ComponentName(info.packageName, info.name));
             if (!NotificationIntents.sameResolvedFilter(expected, intent)
-                    || !batch.steps().add(chain.getThisObject(), mediaTarget(info, UserHandle.getUserHandleForUid(info.applicationInfo.uid).hashCode())))
+                    || !batch.steps().add(starter, mediaTarget(info, UserHandle.getUserHandleForUid(info.applicationInfo.uid).hashCode())))
                 batch.steps().reject();
             else batch.media().built++;
         } catch (Throwable ignored) { batch.steps().reject(); }
-        return result;
     }
 
     private static int batchIndex(MediaBatch batch) { return batch.media().built < batch.intents().length ? batch.media().built : -1; }
@@ -343,6 +399,16 @@ public final class PendingIntentDispatchHook extends MethodHook {
         Method method = CakeReflection.findMethodExact(owner, name, args);
         if (method.getReturnType() != int.class) throw new IllegalStateException("PendingIntent signature: " + name);
         return method;
+    }
+
+    static Method sendInner(Class<?> owner, boolean hasThread, Object... primary) {
+        try { return require(owner, "sendInner", hasThread, primary); }
+        catch (NoSuchMethodError absent) {
+            Object[] extended = java.util.Arrays.copyOf(primary, primary.length + 2);
+            extended[primary.length] = int.class;
+            extended[primary.length + 1] = int.class;
+            return require(owner, "sendInner", hasThread, extended);
+        }
     }
 
     @Override protected void onHooked() {

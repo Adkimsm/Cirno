@@ -24,7 +24,7 @@ public final class TileWindowTokenHook extends ComponentGateHook {
         requireField(wm + "WindowToken", "windowType", int.class);
         method(wm + "RootWindowContainer", "getWindowToken", wm + "WindowToken", IBinder.class);
         method(wm + "WindowContainer", "getDisplayContent", wm + "DisplayContent");
-        method(wm + "DisplayContent", "getDisplayId", int.class);
+        verifyDisplay(CakeReflection.findClass(wm + "DisplayContent", classLoader));
         var add = method(wm + "WindowManagerService", "addWindowToken", void.class,
                 IBinder.class, int.class, int.class, Bundle.class);
         deopt(add);
@@ -35,6 +35,19 @@ public final class TileWindowTokenHook extends ComponentGateHook {
 
     @Override protected void onHooked() {
         if (getInstalledHandleCount() == 2) installInner(); else unhook();
+    }
+
+    static void verifyDisplay(Class<?> display) {
+        var getter = CakeReflection.findMethodExactIfExists(display, "getDisplayId");
+        if (getter != null ? getter.getReturnType() != int.class
+                : CakeReflection.findField(display, "mDisplayId").getType() != int.class)
+            throw new IllegalStateException("Unsupported display identity: " + display.getName());
+    }
+
+    static int displayId(Object display) {
+        if (CakeReflection.findMethodExactIfExists(display.getClass(), "getDisplayId") != null)
+            return (int) CakeReflection.callMethod(display, "getDisplayId");
+        return CakeReflection.getIntField(display, "mDisplayId");
     }
 
     private Object remove(Chain chain) throws Throwable {
@@ -78,7 +91,7 @@ public final class TileWindowTokenHook extends ComponentGateHook {
                 int qsType = (int) CakeReflection.getStaticObjectField(android.view.WindowManager.LayoutParams.class, "TYPE_QS_DIALOG");
                 Object display = window == null ? null : CakeReflection.callMethod(window, "getDisplayContent");
                 if (window != null && display != null && CakeReflection.getIntField(window, "windowType") == qsType
-                        && (int) CakeReflection.callMethod(display, "getDisplayId") == (int) chain.getArgs().get(2))
+                        && displayId(display) == (int) chain.getArgs().get(2))
                     HookInteractionService.confirmTileWindow(evidence, wms, window);
             }
         } catch (Throwable ignored) { /* normal return without a real token is not success evidence */ }
