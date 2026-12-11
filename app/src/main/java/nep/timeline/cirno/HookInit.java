@@ -214,7 +214,7 @@ public class HookInit extends XposedModule {
     }
 
     private boolean isResolverHost(String packageName) {
-        return android.os.Build.VERSION.SDK_INT >= 31 && android.os.Build.VERSION.SDK_INT <= 36
+        return android.os.Build.VERSION.SDK_INT >= 31
                 && (("android".equals(packageName) && ("android:ui".equals(processName) || "system:ui".equals(processName)
                 || "system".equals(processName)))
                 || ("com.android.intentresolver".equals(packageName) && packageName.equals(processName)));

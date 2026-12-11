@@ -59,7 +59,7 @@ public final class ResolverHooks extends MethodHook {
 
     @Override protected HookTarget[] getTargets() {
         int sdk = Build.VERSION.SDK_INT;
-        if (sdk < 31 || sdk > 36 || (!legacy && sdk <= 32)) return new HookTarget[0];
+        if (sdk < 31 || (!legacy && sdk <= 32)) return new HookTarget[0];
         if (forwarder) return forwarderTargets(sdk);
         String base = legacy ? "com.android.internal.app." : "com.android.intentresolver.";
         var chooser = CakeReflection.findClass(base + "ChooserActivity", classLoader);
