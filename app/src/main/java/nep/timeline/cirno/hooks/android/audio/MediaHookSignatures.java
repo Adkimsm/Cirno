@@ -12,15 +12,15 @@ final class MediaHookSignatures {
                 "java.lang.String", "int", "int", "boolean", "android.view.KeyEvent", "boolean");
     }
 
-    static boolean isHolderSend(Method method, int sdk) {
-        if (sdk >= 37)
-            return matches(method, "send", boolean.class, "android.content.Context",
+    static boolean isHolderSend(Method method) {
+        // OEMs can backport the service/caller contract without changing the SDK level.
+        return matches(method, "send", boolean.class, "android.content.Context",
                     "android.view.KeyEvent", "com.android.server.media.MediaSessionService",
                     "java.lang.String", "int", "int", "java.lang.String", "int",
-                    "android.app.PendingIntent$OnFinished", "android.os.Handler");
-        return matches(method, "send", boolean.class, "android.content.Context",
-                "android.view.KeyEvent", "java.lang.String", "int",
-                "android.app.PendingIntent$OnFinished", "android.os.Handler", "long");
+                    "android.app.PendingIntent$OnFinished", "android.os.Handler")
+                || matches(method, "send", boolean.class, "android.content.Context",
+                    "android.view.KeyEvent", "java.lang.String", "int",
+                    "android.app.PendingIntent$OnFinished", "android.os.Handler", "long");
     }
 
     static boolean isSessionButton(Method method) {

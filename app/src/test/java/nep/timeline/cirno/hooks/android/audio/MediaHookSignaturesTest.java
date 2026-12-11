@@ -35,18 +35,24 @@ public class MediaHookSignaturesTest {
         boolean send(Context context, KeyEvent event, String pkg, int result,
                 PendingIntent.OnFinished finished, Handler handler, int duration) { return true; }
     }
-    static class Holder37 {
+    static class HolderWithService {
         boolean send(Context context, KeyEvent event, MediaSessionService service, String pkg,
                 int pid, int uid, String reportedPkg, int result,
                 PendingIntent.OnFinished finished, Handler handler) { return true; }
     }
-    static class WrongHolder37 {
+    static class WrongHolderWithService {
         boolean send(Context context, KeyEvent event, Object service, String pkg,
                 int pid, int uid, String reportedPkg, int result,
                 PendingIntent.OnFinished finished, Handler handler) { return true; }
         void send(Context context, KeyEvent event, MediaSessionService service, String pkg,
                 int pid, int uid, String reportedPkg, int result,
                 PendingIntent.OnFinished finished, Handler handler) {}
+        boolean send(Context context, KeyEvent event, MediaSessionService service, String pkg,
+                int pid, int uid, int result, String reportedPkg,
+                PendingIntent.OnFinished finished, Handler handler) { return true; }
+        boolean send(Context context, KeyEvent event, MediaSessionService service, String pkg,
+                int pid, int uid, String reportedPkg, int result,
+                Object finished, Handler handler) { return true; }
     }
     static class Controls {
         boolean sendMediaButton(String pkg, int pid, int uid, boolean system,
@@ -69,20 +75,18 @@ public class MediaHookSignaturesTest {
     }
 
     @Test public void holderRequiresLongDurationAndPlatformCallbackTypes() {
-        for (int sdk = 31; sdk <= 36; sdk++) {
-            int version = sdk;
-            assertEquals(1, Arrays.stream(Holder.class.getDeclaredMethods())
-                    .filter(method -> MediaHookSignatures.isHolderSend(method, version)).count());
-            assertFalse(MediaHookSignatures.isHolderSend(Holder37.class.getDeclaredMethods()[0], sdk));
-        }
+        assertEquals(1, Arrays.stream(Holder.class.getDeclaredMethods())
+                .filter(MediaHookSignatures::isHolderSend).count());
     }
 
-    @Test public void sdk37HolderRequiresExactCallerAndServiceArguments() {
-        assertTrue(MediaHookSignatures.isHolderSend(Holder37.class.getDeclaredMethods()[0], 37));
-        for (Method method : Holder.class.getDeclaredMethods())
-            assertFalse(MediaHookSignatures.isHolderSend(method, 37));
-        for (Method method : WrongHolder37.class.getDeclaredMethods())
-            assertFalse(MediaHookSignatures.isHolderSend(method, 37));
+    @Test public void backportedHolderAcceptsExactServiceContractWithoutSdkCheck() {
+        // This ten-argument contract also occurs on SDK 36 OEM services.jar builds.
+        assertTrue(MediaHookSignatures.isHolderSend(HolderWithService.class.getDeclaredMethods()[0]));
+    }
+
+    @Test public void serviceHolderRejectsWrongTypesReturnAndArgumentOrder() {
+        for (Method method : WrongHolderWithService.class.getDeclaredMethods())
+            assertFalse(MediaHookSignatures.isHolderSend(method));
     }
 
     @Test public void sessionAndControllerContractsAreNotMixed() {
