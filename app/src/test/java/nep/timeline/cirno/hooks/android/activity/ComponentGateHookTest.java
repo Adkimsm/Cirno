@@ -2,6 +2,7 @@ package nep.timeline.cirno.hooks.android.activity;
 
 import android.app.ActivityOptions;
 import android.content.Intent;
+import android.os.IBinder;
 
 import java.lang.reflect.Proxy;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -177,6 +178,61 @@ public class ComponentGateHookTest {
         assertArrayEquals(sixteen, java.util.Arrays.copyOf(seventeen, sixteen.length));
         assertSame(boolean.class, seventeen[11]);
         assertArrayEquals(seventeen, ActivityStartGateHook.redirectArgs(38));
+    }
+
+    @Test public void activityInterceptorCandidatesPreferFlymeEntryAndPreserveStandardFallbacks() {
+        for (int sdk = 31; sdk <= 38; sdk++) {
+            var candidates = ActivityStartGateHook.redirectCandidates(sdk);
+            assertEquals(3, candidates.length);
+            var flyme = candidates[0];
+            assertEquals(15, flyme.length);
+            assertArrayEquals(ActivityStartGateHook.redirectArgs(37), java.util.Arrays.copyOf(flyme, 12));
+            assertSame(Intent.class, flyme[0]);
+            assertSame(android.content.pm.ActivityInfo.class, flyme[2]);
+            assertSame(IBinder.class, flyme[12]);
+            assertSame(int.class, flyme[13]);
+            assertEquals("com.android.server.wm.ActivityRecord", flyme[14]);
+            assertArrayEquals(ActivityStartGateHook.redirectArgs(sdk), candidates[1]);
+            assertArrayEquals(ActivityStartGateHook.redirectArgs(Math.min(sdk, 36)), candidates[2]);
+        }
+    }
+
+    static class FlymeInterceptorContract {
+        boolean intercept(Intent intent, android.content.pm.ResolveInfo resolveInfo,
+                android.content.pm.ActivityInfo activityInfo, String resolvedType, Object task,
+                Object fragment, int pid, int uid, ActivityOptions options, Object area) { return false; }
+
+        boolean intercept(Intent intent, android.content.pm.ResolveInfo resolveInfo,
+                android.content.pm.ActivityInfo activityInfo, String resolvedType, Object task,
+                Object fragment, int pid, int uid, ActivityOptions options, Object area,
+                boolean componentSpecified, boolean appSwitch, IBinder resultTo, int requestCode,
+                Object resultRecord) { return false; }
+    }
+
+    static class StandardInterceptorContract {
+        boolean intercept(Intent intent, android.content.pm.ResolveInfo resolveInfo,
+                android.content.pm.ActivityInfo activityInfo, String resolvedType, Object task,
+                Object fragment, int pid, int uid, ActivityOptions options, Object area,
+                boolean componentSpecified) { return false; }
+    }
+
+    @Test public void activityInterceptorFallbackSelectsActualFlymeEntryInsteadOfUnusedWrapper() {
+        var hook = new ComponentGateHook(getClass().getClassLoader()) {
+            @Override protected HookTarget[] getTargets() { return new HookTarget[0]; }
+        };
+        for (int sdk = 35; sdk <= 38; sdk++) {
+            // System-server-only types use placeholders in the local reflection contracts.
+            var candidates = java.util.Arrays.stream(ActivityStartGateHook.redirectCandidates(sdk))
+                    .map(args -> java.util.Arrays.stream(args)
+                            .map(arg -> arg instanceof String ? Object.class : arg).toArray())
+                    .toArray(Object[][]::new);
+            var flyme = hook.methodWithFallback(FlymeInterceptorContract.class.getName(), "intercept",
+                    boolean.class, candidates);
+            assertEquals(15, flyme.getParameterCount());
+            assertSame(IBinder.class, flyme.getParameterTypes()[12]);
+            if (sdk >= 36) assertEquals(11, hook.methodWithFallback(StandardInterceptorContract.class.getName(),
+                    "intercept", boolean.class, candidates).getParameterCount());
+        }
     }
 
     @Test public void androidSeventeenServiceAssociationUsesTypeAndExtrasOverload() {

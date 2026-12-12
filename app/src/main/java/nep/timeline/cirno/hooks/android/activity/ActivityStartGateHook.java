@@ -110,7 +110,7 @@ public final class ActivityStartGateHook extends ComponentGateHook {
         permission = methodWithFallback(SUPERVISOR, "checkStartAnyActivityPermission", boolean.class,
                 permissionArgs());
         redirect = methodWithFallback(INTERCEPTOR, "intercept", boolean.class,
-                redirectArgs(sdk), redirectArgs(Math.min(sdk, 36)));
+                redirectCandidates(sdk));
         for (int i = 0; i < INTERCEPTS.length; i++) {
             systemIntercepts[i] = CakeReflection.findMethodExactIfExists(CakeReflection.findClass(INTERCEPTOR, classLoader), INTERCEPTS[i]);
             if (systemIntercepts[i] != null) {
@@ -192,6 +192,12 @@ public final class ActivityStartGateHook extends ComponentGateHook {
         if (sdk >= 36) signature.add(boolean.class);
         if (sdk >= 37) signature.add(boolean.class);
         return signature.toArray();
+    }
+
+    static Object[][] redirectCandidates(int sdk) {
+        // Flyme calls the extended entry directly; its ten-argument overload is only a wrapper.
+        return new Object[][]{append(redirectArgs(37), IBinder.class, int.class, RECORD),
+                redirectArgs(sdk), redirectArgs(Math.min(sdk, 36))};
     }
 
     private static Object[] append(Object[] first, Object... rest) {
