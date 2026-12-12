@@ -8,6 +8,7 @@ import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.stream.Collectors;
 
 import nep.timeline.cirno.framework.HookTarget;
 import nep.timeline.cirno.framework.MethodHook;
@@ -177,7 +178,7 @@ public final class RecordingMonitorHook extends MethodHook {
                 // Reuse the actual callback after hot reload; anonymous class numbers vary by build.
                 var fields = Arrays.stream(errorRegistration.getDeclaringClass().getDeclaredFields())
                         .filter(field -> java.lang.reflect.Modifier.isStatic(field.getModifiers())
-                                && field.getType() == errorRegistration.getParameterTypes()[0]).toList();
+                                && field.getType() == errorRegistration.getParameterTypes()[0]).collect(Collectors.toList());
                 if (fields.size() != 1) throw new IllegalStateException("Audio error callback storage");
                 fields.get(0).setAccessible(true);
                 installErrorCallback(fields.get(0).get(null));
@@ -196,7 +197,7 @@ public final class RecordingMonitorHook extends MethodHook {
         try {
             Class<?> audio = Class.forName(RecordingAdapter.AUDIO_SERVICE, false, classLoader);
             var owners = Arrays.stream(source.getClass().getDeclaredFields())
-                    .filter(field -> field.getType() == audio && !java.lang.reflect.Modifier.isStatic(field.getModifiers())).toList();
+                    .filter(field -> field.getType() == audio && !java.lang.reflect.Modifier.isStatic(field.getModifiers())).collect(Collectors.toList());
             if (owners.size() != 1) throw new IllegalStateException("Audio error callback owner");
             var owner = owners.get(0);
             owner.setAccessible(true);

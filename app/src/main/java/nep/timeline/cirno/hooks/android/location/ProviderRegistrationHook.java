@@ -6,6 +6,7 @@ import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.stream.Collectors;
 
 import nep.timeline.cirno.framework.HookTarget;
 import nep.timeline.cirno.framework.MethodHook;
@@ -63,14 +64,14 @@ public final class ProviderRegistrationHook extends MethodHook {
         for (String name : List.of("onRegistrationAdded", "onRegistrationRemoved", "onRegistrationReplaced")) {
             List<Method> matches = Arrays.stream(manager.getDeclaredMethods())
                     .filter(method -> method.getName().equals(name)
-                            && LocationRegistrationAdapter.isEvent(method, sdk, registration)).toList();
+                            && LocationRegistrationAdapter.isEvent(method, sdk, registration)).collect(Collectors.toList());
             if (matches.isEmpty()) {
                 Class<?> removable = CakeReflection.findClass(
                         "com.android.server.location.listeners.RemovableListenerRegistration", manager.getClassLoader());
                 if (!removable.isAssignableFrom(registration)) throw new IllegalStateException("Location registration hierarchy");
                 matches = Arrays.stream(manager.getDeclaredMethods())
                         .filter(method -> method.getName().equals(name)
-                                && LocationRegistrationAdapter.isEvent(method, sdk, removable)).toList();
+                                && LocationRegistrationAdapter.isEvent(method, sdk, removable)).collect(Collectors.toList());
             }
             if (matches.size() != 1) throw new IllegalStateException("SDK " + sdk + " location registration signature: " + name);
             methods.add(matches.get(0));
