@@ -14,7 +14,6 @@ import nep.timeline.cirno.entity.AppRecord;
 import nep.timeline.cirno.entity.RecordingEvidenceSnapshot;
 import nep.timeline.cirno.log.Log;
 import nep.timeline.cirno.log.Diagnostics;
-import nep.timeline.cirno.reflect.CakeReflection;
 import nep.timeline.cirno.threads.FreezerHandler;
 import nep.timeline.cirno.threads.Handlers;
 import nep.timeline.cirno.virtuals.ProcessRecord;
@@ -166,6 +165,16 @@ public final class RecordingEvidence {
         synchronized (LOCK) {
             if (!running) return;
             monitor = source; revision++;
+            requestQueryLocked();
+        }
+    }
+
+    /** AudioService owns the local monitor; this reference comes from its hooked instance field. */
+    public static void monitorAvailable(Object source) {
+        synchronized (LOCK) {
+            if (!running || source == null) return;
+            monitor = source;
+            revision++;
             requestQueryLocked();
         }
     }
@@ -347,14 +356,8 @@ public final class RecordingEvidence {
                 }
                 source = monitor; currentAdapter = adapter; capturedRevision = revision;
             }
-            if (source == null) {
-                stage = "获取 AudioService/录音 monitor";
-                Class<?> manager = CakeReflection.findClass("android.os.ServiceManager", null);
-                Object audio = CakeReflection.callStaticMethod(manager, "getService", "audio");
-                if (audio == null || !audio.getClass().getName().equals(RecordingAdapter.AUDIO_SERVICE))
-                    throw new IllegalStateException("AudioService is not local");
-                source = LocationRegistrationAdapter.field(audio, "mRecordMonitor");
-            }
+            // The local monitor is supplied by the hooked AudioService instance, never a Binder proxy.
+            if (source == null) return;
             long capturedAt = now();
             stage = "读取录音状态列表";
             List<RecordingIndex.Row> rows = currentAdapter.snapshot(source);
