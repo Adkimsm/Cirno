@@ -73,7 +73,7 @@ public final class ProviderRegistrationHook extends MethodHook {
                                 && LocationRegistrationAdapter.isEvent(method, sdk, removable)).toList();
             }
             if (matches.size() != 1) throw new IllegalStateException("SDK " + sdk + " location registration signature: " + name);
-            methods.add(matches.getFirst());
+            methods.add(matches.get(0));
         }
         return methods;
     }

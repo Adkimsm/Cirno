@@ -28,7 +28,7 @@ final class NotificationPlatformAdapter {
             if (!Modifier.isStatic(field.getModifiers()) && field.getType() == type) fields.add(field);
         }
         if (fields.size() != 1) throw new IllegalStateException("Ambiguous capture " + owner + ": " + type);
-        Field field = fields.getFirst();
+        Field field = fields.get(0);
         field.setAccessible(true);
         return field;
     }
@@ -47,7 +47,7 @@ final class NotificationPlatformAdapter {
             if (matchesCaptures) matches.add(method);
         }
         if (matches.size() != 1) throw new IllegalStateException("Notification callback " + name + ": " + matches);
-        return matches.getFirst();
+        return matches.get(0);
     }
 
     static List<Class<?>> callbacks(ClassLoader loader, String owner) {

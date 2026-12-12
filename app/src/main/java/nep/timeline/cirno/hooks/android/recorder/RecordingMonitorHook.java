@@ -179,8 +179,8 @@ public final class RecordingMonitorHook extends MethodHook {
                         .filter(field -> java.lang.reflect.Modifier.isStatic(field.getModifiers())
                                 && field.getType() == errorRegistration.getParameterTypes()[0]).toList();
                 if (fields.size() != 1) throw new IllegalStateException("Audio error callback storage");
-                fields.getFirst().setAccessible(true);
-                installErrorCallback(fields.getFirst().get(null));
+                fields.get(0).setAccessible(true);
+                installErrorCallback(fields.get(0).get(null));
             } catch (ReflectiveOperationException | RuntimeException error) { Log.e("Recording error callback unavailable", error); }
         }
         else {
@@ -198,7 +198,7 @@ public final class RecordingMonitorHook extends MethodHook {
             var owners = Arrays.stream(source.getClass().getDeclaredFields())
                     .filter(field -> field.getType() == audio && !java.lang.reflect.Modifier.isStatic(field.getModifiers())).toList();
             if (owners.size() != 1) throw new IllegalStateException("Audio error callback owner");
-            var owner = owners.getFirst();
+            var owner = owners.get(0);
             owner.setAccessible(true);
             var monitor = audio.getDeclaredField("mRecordMonitor");
             monitor.setAccessible(true);

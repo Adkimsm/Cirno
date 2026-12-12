@@ -342,7 +342,7 @@ public final class PendingIntentDispatchHook extends MethodHook {
         if (batch != null && batch.media() == MEDIA.get() && batch.media().built == 0) try {
             var starters = batch.media().starters;
             // startActivities builds every request before executing the first starter.
-            if (starters.size() != batch.intents().length || starters.getFirst() != chain.getThisObject())
+            if (starters.size() != batch.intents().length || starters.get(0) != chain.getThisObject())
                 batch.steps().reject();
             else for (Object starter : starters) {
                 Object request = CakeReflection.getObjectField(starter, "mRequest");
