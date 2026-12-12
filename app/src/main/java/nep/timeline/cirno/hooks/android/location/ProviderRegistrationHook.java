@@ -4,6 +4,7 @@ import android.os.Build;
 
 import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 import nep.timeline.cirno.framework.HookTarget;
@@ -11,6 +12,7 @@ import nep.timeline.cirno.framework.MethodHook;
 import nep.timeline.cirno.framework.XposedInstance;
 import nep.timeline.cirno.log.Log;
 import nep.timeline.cirno.reflect.CakeHooker;
+import nep.timeline.cirno.reflect.CakeReflection;
 import nep.timeline.cirno.services.LocationEvidence;
 import nep.timeline.cirno.services.LocationRegistrationAdapter;
 
@@ -29,18 +31,8 @@ public final class ProviderRegistrationHook extends MethodHook {
         LocationRegistrationAdapter.findField(manager, "mRegistrations");
         LocationRegistrationAdapter.findField(manager, sdk <= 33 ? "mLock" : "mMultiplexerLock");
         Class<?> listener = Class.forName(LocationRegistrationAdapter.LISTENER, false, classLoader);
-        if (LocationRegistrationAdapter.findField(listener, "mExpirationRealtimeMs").getType()
-                != long.class || listener.getMethod("isRegistered").getReturnType() != boolean.class
-                || listener.getMethod("getRequest").getReturnType() != android.location.LocationRequest.class)
-            throw new IllegalStateException("SDK " + sdk + " incompatible location listener contract: " + listener.getName());
-        List<Method> methods = new ArrayList<>();
-        for (Method method : manager.getDeclaredMethods()) {
-            if (LocationRegistrationAdapter.isEvent(method, sdk, registration)) methods.add(method);
-        }
-        for (String name : List.of("onRegistrationAdded", "onRegistrationRemoved", "onRegistrationReplaced")) {
-            if (methods.stream().filter(method -> method.getName().equals(name)).count() != 1)
-                throw new IllegalStateException("SDK " + sdk + " location registration signature: " + name);
-        }
+        LocationRegistrationAdapter.verifyListener(listener);
+        List<Method> methods = registrationMethods(manager, sdk, registration);
         // Calls can be inlined; a handle without deoptimization is not a supported boundary.
         for (Method method : methods)
             if (!XposedInstance.deoptimize(method))
@@ -63,6 +55,26 @@ public final class ProviderRegistrationHook extends MethodHook {
                         }
                     };
                 })).toArray(HookTarget[]::new);
+    }
+
+    static List<Method> registrationMethods(Class<?> manager, int sdk, Class<?> registration) {
+        var methods = new ArrayList<Method>();
+        for (String name : List.of("onRegistrationAdded", "onRegistrationRemoved", "onRegistrationReplaced")) {
+            List<Method> matches = Arrays.stream(manager.getDeclaredMethods())
+                    .filter(method -> method.getName().equals(name)
+                            && LocationRegistrationAdapter.isEvent(method, sdk, registration)).toList();
+            if (matches.isEmpty()) {
+                Class<?> removable = CakeReflection.findClass(
+                        "com.android.server.location.listeners.RemovableListenerRegistration", manager.getClassLoader());
+                if (!removable.isAssignableFrom(registration)) throw new IllegalStateException("Location registration hierarchy");
+                matches = Arrays.stream(manager.getDeclaredMethods())
+                        .filter(method -> method.getName().equals(name)
+                                && LocationRegistrationAdapter.isEvent(method, sdk, removable)).toList();
+            }
+            if (matches.size() != 1) throw new IllegalStateException("SDK " + sdk + " location registration signature: " + name);
+            methods.add(matches.getFirst());
+        }
+        return methods;
     }
 
     static CakeHooker.ReplacementCallback replacement(int sdk) {

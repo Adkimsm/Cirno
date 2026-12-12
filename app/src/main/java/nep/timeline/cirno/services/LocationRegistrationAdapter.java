@@ -57,15 +57,46 @@ public final class LocationRegistrationAdapter {
         throw new NoSuchFieldException(type.getName() + "." + name);
     }
 
-    private static Object call(Object object, String name) throws ReflectiveOperationException {
-        for (Class<?> current = object.getClass(); current != null; current = current.getSuperclass()) {
+    public static Method findMethod(Class<?> type, String name) throws NoSuchMethodException {
+        for (Class<?> current = type; current != null; current = current.getSuperclass()) {
             try {
                 Method method = current.getDeclaredMethod(name);
                 method.setAccessible(true);
-                return method.invoke(object);
+                return method;
             } catch (NoSuchMethodException ignored) { }
         }
         throw new NoSuchMethodException(name);
+    }
+
+    private static Object call(Object object, String name) throws ReflectiveOperationException {
+        return findMethod(object.getClass(), name).invoke(object);
+    }
+
+    public static void verifyListener(Class<?> listener) throws ReflectiveOperationException {
+        if (findField(listener, "mExpirationRealtimeMs").getType() != long.class
+                || findMethod(listener, "getRequest").getReturnType() != LocationRequest.class)
+            throw new IllegalStateException("Incompatible location listener contract: " + listener.getName());
+        try {
+            if (findMethod(listener, "isRegistered").getReturnType() != boolean.class)
+                throw new IllegalStateException("isRegistered type");
+        } catch (NoSuchMethodException inlined) {
+            if (findField(listener, "mKey").getType() != Object.class
+                    || findField(listener, "mListener").getType() != Object.class)
+                throw new IllegalStateException("Incompatible registration fields");
+        }
+        try { findMethod(listener, "getIdentity"); }
+        catch (NoSuchMethodException inlined) {
+            if (!findField(listener, "mIdentity").getType().getName()
+                    .equals("android.location.util.identity.CallerIdentity"))
+                throw new IllegalStateException("Incompatible location identity");
+        }
+    }
+
+    public static boolean registered(Object registration, Object key) throws ReflectiveOperationException {
+        try { return Boolean.TRUE.equals(call(registration, "isRegistered")); }
+        catch (NoSuchMethodException inlined) {
+            return key != null && field(registration, "mKey") == key && field(registration, "mListener") != null;
+        }
     }
 
     public static boolean continuous(String provider, long interval, boolean listenerType) {
@@ -81,10 +112,12 @@ public final class LocationRegistrationAdapter {
         String provider = (String) field(manager, "mName");
         LocationRequest request = (LocationRequest) call(registration, "getRequest");
         if (request == null || !continuous(provider, request.getIntervalMillis(), true)
-                || !Boolean.TRUE.equals(call(registration, "isRegistered"))) return null;
+                || !registered(registration, key)) return null;
         long expiresAt = (long) field(registration, "mExpirationRealtimeMs");
         if (expiresAt <= SystemClock.elapsedRealtime()) return null;
-        Object identity = call(registration, "getIdentity");
+        Object identity;
+        try { identity = call(registration, "getIdentity"); }
+        catch (NoSuchMethodException inlined) { identity = field(registration, "mIdentity"); }
         int uid = (int) call(identity, "getUid");
         int pid = (int) call(identity, "getPid");
         int userId = (int) call(identity, "getUserId");

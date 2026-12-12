@@ -305,7 +305,7 @@ public final class LocationEvidence {
             synchronized (LOCK) {
                 if (running && generation == expected) index.markAllUnknown(now());
             }
-            warn("定位存活快照失败，不恢复旧 location 状态");
+            warn("定位存活快照失败，不恢复旧 location 状态", error);
         } finally {
             synchronized (LOCK) {
                 if (running && generation == expected) {
@@ -540,10 +540,15 @@ public final class LocationEvidence {
     }
 
     private static void warn(String message) {
+        warn(message, null);
+    }
+
+    private static void warn(String message, Throwable error) {
         long time = now();
         if (time - lastWarning >= 5_000L) {
             lastWarning = time;
-            Log.w(message);
+            if (error == null) Log.w(message);
+            else Log.w(message, error);
         }
     }
 

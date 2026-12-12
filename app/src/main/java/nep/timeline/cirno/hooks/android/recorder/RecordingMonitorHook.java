@@ -22,6 +22,10 @@ import nep.timeline.cirno.services.RecordingRequestScope;
 /** All required observer boundaries install as one adapter, or none becomes ready. */
 public final class RecordingMonitorHook extends MethodHook {
     private RecordingAdapter adapter;
+    private java.lang.reflect.Field audioMonitor;
+    private Method errorRegistration;
+    private volatile Object errorSource;
+    private volatile boolean observersInstalled;
     private static final List<String> METHODS = List.of("trackRecorder", "updateSnapshot",
             "dispatchCallbacks", "onAudioServerDied");
 
@@ -37,6 +41,26 @@ public final class RecordingMonitorHook extends MethodHook {
         for (String name : METHODS) {
             Method[] matches = Arrays.stream(declared)
                     .filter(method -> RecordingAdapter.signature(method, name)).toArray(Method[]::new);
+            if (matches.length == 0 && name.equals("trackRecorder")) {
+                Class<?> audio = Class.forName(RecordingAdapter.AUDIO_SERVICE, false, classLoader);
+                audioMonitor = audio.getDeclaredField("mRecordMonitor");
+                if (audioMonitor.getType() != monitor) throw new IllegalStateException("Audio recording monitor type");
+                audioMonitor.setAccessible(true);
+                matches = Arrays.stream(audio.getDeclaredMethods())
+                        .filter(method -> RecordingAdapter.signature(method, name)).toArray(Method[]::new);
+            }
+            if (matches.length == 0 && name.equals("onAudioServerDied")) {
+                Class<?> audio = Class.forName(RecordingAdapter.AUDIO_SERVICE, false, classLoader);
+                var field = audio.getDeclaredField("mRecordMonitor");
+                if (field.getType() != monitor) throw new IllegalStateException("Audio recording monitor type");
+                Class<?> system = Class.forName("android.media.AudioSystem", false, classLoader);
+                Class<?> callback = Class.forName("android.media.AudioSystem$ErrorCallback", false, classLoader);
+                errorRegistration = system.getDeclaredMethod("setErrorCallback", callback);
+                if (errorRegistration.getReturnType() != void.class || !XposedInstance.deoptimize(errorRegistration))
+                    throw new IllegalStateException("Audio error callback contract");
+                methods.add(errorRegistration);
+                continue;
+            }
             if (matches.length != 1)
                 throw new IllegalStateException("SDK " + sdk + " recorder signature: " + name
                         + ", matches=" + matches.length);
@@ -48,6 +72,11 @@ public final class RecordingMonitorHook extends MethodHook {
                 loader -> List.of(method), executable -> switch (method.getName()) {
                     case "trackRecorder" -> track();
                     case "updateSnapshot" -> update();
+                    case "setErrorCallback" -> new CakeHooker.Callback() {
+                        @Override public void call(CakeHooker.AfterHookCallback callback) {
+                            if (callback.throwable == null) installErrorCallback(callback.getArgs()[0]);
+                        }
+                    };
                     default -> new CakeHooker.Callback() {
                         @Override public void call(CakeHooker.AfterHookCallback callback) {
                             if (callback.throwable != null) return;
@@ -73,10 +102,11 @@ public final class RecordingMonitorHook extends MethodHook {
             Object result = chain.proceed();
             try {
                 if (result instanceof Integer id && id != -1) {
-                    List<?> states = adapter.states(chain.getThisObject());
+                    Object monitor = audioMonitor == null ? chain.getThisObject() : audioMonitor.get(chain.getThisObject());
+                    List<?> states = adapter.states(monitor);
                     synchronized (states) {
                         Object state = adapter.find(states, id, null);
-                        if (state != null) RecordingEvidence.tracked(chain.getThisObject(),
+                        if (state != null) RecordingEvidence.tracked(monitor,
                                 adapter.capture(state), owner, uid, expected);
                     }
                 }
@@ -117,12 +147,52 @@ public final class RecordingMonitorHook extends MethodHook {
     }
 
     @Override protected void onHooked() {
-        if (getInstalledHandleCount() == METHODS.size()) RecordingEvidence.ready(adapter);
+        if (getInstalledHandleCount() == METHODS.size()) {
+            observersInstalled = true;
+            if (errorRegistration == null) RecordingEvidence.ready(adapter);
+            else try {
+                // Reuse the actual callback after hot reload; anonymous class numbers vary by build.
+                var fields = Arrays.stream(errorRegistration.getDeclaringClass().getDeclaredFields())
+                        .filter(field -> java.lang.reflect.Modifier.isStatic(field.getModifiers())
+                                && field.getType() == errorRegistration.getParameterTypes()[0]).toList();
+                if (fields.size() != 1) throw new IllegalStateException("Audio error callback storage");
+                fields.getFirst().setAccessible(true);
+                installErrorCallback(fields.getFirst().get(null));
+            } catch (ReflectiveOperationException | RuntimeException error) { Log.e("Recording error callback unavailable", error); }
+        }
         else {
             Log.e("RecordingMonitorHook 必需入口安装不完整: " + getInstalledHandleCount() + "/" + METHODS.size());
             unhook();
         }
     }
 
-    @Override protected void onUnhooked() { RecordingEvidence.stopForHotReload(); }
+    private void installErrorCallback(Object source) {
+        if (source == null || !isActive()) return;
+        errorSource = source;
+        if (!observersInstalled) return;
+        try {
+            Class<?> audio = Class.forName(RecordingAdapter.AUDIO_SERVICE, false, classLoader);
+            var owners = Arrays.stream(source.getClass().getDeclaredFields())
+                    .filter(field -> field.getType() == audio && !java.lang.reflect.Modifier.isStatic(field.getModifiers())).toList();
+            if (owners.size() != 1) throw new IllegalStateException("Audio error callback owner");
+            var owner = owners.getFirst();
+            owner.setAccessible(true);
+            var monitor = audio.getDeclaredField("mRecordMonitor");
+            monitor.setAccessible(true);
+            Method error = source.getClass().getDeclaredMethod("onError", int.class);
+            if (error.getReturnType() != void.class || !XposedInstance.deoptimize(error))
+                throw new IllegalStateException("Audio error callback signature");
+            if (!isTargetHooked(error) && registerHook(error, error, new CakeHooker.Callback() {
+                @Override public void call(CakeHooker.AfterHookCallback callback) {
+                    if (!isActive() || callback.throwable != null || callback.getThisObject() != errorSource
+                            || !Integer.valueOf(100).equals(callback.getArgs()[0])) return; // AUDIO_STATUS_SERVER_DIED
+                    try { RecordingEvidence.audioServerDied(monitor.get(owner.get(callback.getThisObject()))); }
+                    catch (ReflectiveOperationException ignored) { RecordingEvidence.captureFailed(); }
+                }
+            }) == null) return;
+            RecordingEvidence.ready(adapter);
+        } catch (ReflectiveOperationException | RuntimeException error) { Log.e("Recording error callback installation failed", error); }
+    }
+
+    @Override protected void onUnhooked() { observersInstalled = false; errorSource = null; RecordingEvidence.stopForHotReload(); }
 }

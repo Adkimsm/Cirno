@@ -30,7 +30,7 @@ public final class ServiceExecutionHook extends MethodHook {
         ServiceExecutionAdapter adapter = new ServiceExecutionAdapter(classLoader, sdk);
         List<HookTarget> targets = new ArrayList<>();
         // Deoptimize direct callers as well as the private observation points.
-        for (var spec : ServiceExecutionAdapter.dispatchCallers(sdk)) {
+        for (var spec : ServiceExecutionAdapter.dispatchCallers(classLoader, sdk)) {
             Method method = resolve(spec);
             if (!XposedInstance.deoptimize(method)) throw new IllegalStateException("deopt: " + spec);
             if (spec.name().equals("requestServiceBindingLocked")) {
@@ -52,10 +52,7 @@ public final class ServiceExecutionHook extends MethodHook {
     }
 
     private Method resolve(ServiceExecutionAdapter.Spec spec) throws ReflectiveOperationException {
-        Class<?> type = Class.forName(spec.owner(), false, classLoader);
-        for (Method method : type.getDeclaredMethods())
-            if (ServiceExecutionAdapter.matches(method, spec)) return method;
-        throw new NoSuchMethodException(spec.toString());
+        return ServiceExecutionAdapter.resolve(classLoader, spec);
     }
 
     private Object intercept(ServiceExecutionAdapter.Spec spec, XposedInterface.Chain chain) throws Throwable {

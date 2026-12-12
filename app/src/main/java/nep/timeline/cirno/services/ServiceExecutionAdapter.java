@@ -92,6 +92,49 @@ public final class ServiceExecutionAdapter {
         return true;
     }
 
+    public static Method resolve(ClassLoader loader, Spec spec) throws ReflectiveOperationException {
+        Class<?> type = Class.forName(spec.owner(), false, loader);
+        for (Method method : type.getDeclaredMethods())
+            if (matches(method, spec)) return method;
+        for (Spec fallback : alternatives(spec)) {
+            for (Method method : type.getDeclaredMethods())
+                if (matches(method, fallback)) return method;
+        }
+        throw new NoSuchMethodException(spec.toString());
+    }
+
+    public static List<Spec> dispatchCallers(ClassLoader loader, int sdk) throws ReflectiveOperationException {
+        List<Spec> result = new ArrayList<>();
+        for (Spec spec : dispatchCallers(sdk)) {
+            try { resolve(loader, spec); result.add(spec); }
+            catch (NoSuchMethodException absent) {
+                Spec fallback = switch (spec.name()) {
+                    case "onProcessUnfrozen" -> spec("CachedAppOptimizer$FreezeHandler", "reportUnfreeze", "void",
+                            AM + "ProcessRecord", "int", "int", "java.lang.String", "int");
+                    case "onProcessFrozenCancelled" -> spec("CachedAppOptimizer", "onProcessFrozenCancelled", "void", AM + "ProcessRecord");
+                    default -> throw absent;
+                };
+                resolve(loader, fallback);
+                result.add(fallback);
+            }
+        }
+        return List.copyOf(result);
+    }
+
+    static List<Spec> alternatives(Spec spec) {
+        String s = AM + "ServiceRecord", p = AM + "ProcessRecord";
+        String[] args = switch (spec.name()) {
+            case "bumpServiceExecutingLocked" -> new String[]{s, "boolean", "java.lang.String", "int", "boolean"};
+            case "serviceDoneExecutingLocked" -> spec.arguments().get(1).equals("int")
+                    ? new String[]{s, "int", "int", "int"} : null;
+            case "killServicesLocked" -> new String[]{p, "boolean", "boolean"};
+            case "realStartServiceLocked" -> new String[]{s, p, "android.app.IApplicationThread", "boolean", "int"};
+            case "bringDownServiceLocked" -> new String[]{s, "boolean"};
+            default -> null;
+        };
+        return args == null ? List.of() : List.of(new Spec(spec.owner(), spec.name(), spec.result(), List.of(args)));
+    }
+
     public ServiceExecutionAdapter(ClassLoader loader, int sdk) throws ReflectiveOperationException {
         if (!supported(sdk)) throw new IllegalArgumentException("Unverified SDK " + sdk);
         Class<?> ams = Class.forName(AM + "ActivityManagerService", false, loader);
@@ -99,35 +142,40 @@ public final class ServiceExecutionAdapter {
         Class<?> process = Class.forName(AM + "ProcessRecord", false, loader);
         Class<?> service = Class.forName(AM + "ServiceRecord", false, loader);
         Class<?> psr = Class.forName(AM + "ProcessServiceRecord", false, loader);
-        Class<?> serviceState = sdk >= 37 ? Class.forName(AM + "psc.ServiceRecordInternal", false, loader) : service;
-        Class<?> processState = sdk >= 37 ? Class.forName(AM + "psc.ProcessRecordInternal", false, loader) : process;
-        Class<?> psrState = sdk >= 37 ? Class.forName(AM + "psc.ProcessServiceRecordInternal", false, loader) : psr;
         handler = field(ams, "mHandler", null);
         if (!Handler.class.isAssignableFrom(handler.getType())) throw new NoSuchFieldException("mHandler type");
         psrApp = sdk >= 35 ? field(psr, "mApp", process) : null;
         constants = sdk >= 34 ? field(ams, "mConstants", Class.forName(AM + "ActivityManagerConstants", false, loader)) : null;
-        app = field(serviceState, sdk >= 37 ? "mHostProcess" : "app", processState);
+        app = hostField(service, process, sdk);
         nesting = field(service, "executeNesting", int.class);
         start = field(service, "executingStart", long.class);
         pid = field(process, "mPid", int.class);
-        uid = field(processState, "uid", int.class);
-        killed = field(processState, "mKilled", boolean.class);
+        uid = field(process, "uid", int.class);
+        killed = field(process, "mKilled", boolean.class);
         thread = field(process, "mThread", null);
         if (!Class.forName("android.app.IApplicationThread", false, loader).isAssignableFrom(thread.getType()))
             throw new NoSuchFieldException("mThread type");
         processServices = field(process, "mServices", psr);
-        foreground = field(psrState, "mExecServicesFg", boolean.class);
-        executing = field(psrState, "mExecutingServices", ArraySet.class);
+        foreground = field(psr, "mExecServicesFg", boolean.class);
+        executing = field(psr, "mExecutingServices", ArraySet.class);
         pending = sdk >= 35 ? field(psr, "mScheduleServiceTimeoutPending", boolean.class) : null;
         Class<?> timeoutOwner = sdk >= 34 ? constants.getType() : active;
         timeout = field(timeoutOwner, "SERVICE_TIMEOUT", sdk >= 34 ? long.class : int.class);
         backgroundTimeout = field(timeoutOwner, "SERVICE_BACKGROUND_TIMEOUT", sdk >= 34 ? long.class : int.class);
     }
 
-    private static Field field(Class<?> type, String name, Class<?> expected) throws ReflectiveOperationException {
-        Field result = type.getDeclaredField(name);
-        if (expected != null && result.getType() != expected) throw new NoSuchFieldException(name + " type");
-        result.setAccessible(true);
+    static Field hostField(Class<?> service, Class<?> process, int sdk) throws ReflectiveOperationException {
+        try { return field(service, sdk >= 37 ? "mHostProcess" : "app", process); }
+        catch (NoSuchFieldException ignored) { return field(service, sdk >= 37 ? "app" : "mHostProcess", process); }
+    }
+
+    static Field field(Class<?> type, String name, Class<?> expected) throws ReflectiveOperationException {
+        Field result = LocationRegistrationAdapter.findField(type, name);
+        // Android 17 may declare the host as ProcessRecordInternal in a base class.
+        if (expected != null && result.getType() != expected
+                && !(expected.getName().equals(AM + "ProcessRecord")
+                && result.getType().getName().equals(AM + "psc.ProcessRecordInternal")
+                && result.getType().isAssignableFrom(expected))) throw new NoSuchFieldException(name + " type");
         return result;
     }
 

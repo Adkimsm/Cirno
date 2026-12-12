@@ -48,6 +48,7 @@ public final class InteractionBroadcastHook extends MethodHook {
     private int success, delivered;
     private Method terminal;
     private Class<?> registeredFilter;
+    private boolean threadedEntry;
 
     public InteractionBroadcastHook(ClassLoader loader) { super(loader); }
 
@@ -55,13 +56,23 @@ public final class InteractionBroadcastHook extends MethodHook {
         int sdk = Build.VERSION.SDK_INT;
         if (sdk < 31) return new HookTarget[0];
         var result = new ArrayList<HookTarget>();
-        Method entry = method(AM + "ActivityManagerService$LocalService", "broadcastIntentInPackage", int.class, entryArgs(sdk));
+        Object[] originalEntry = entryArgs(sdk);
+        Object[] withThread = new Object[originalEntry.length + 1];
+        withThread[0] = "android.app.IApplicationThread";
+        System.arraycopy(originalEntry, 0, withThread, 1, originalEntry.length);
+        Method entry = methodWithFallback(AM + "ActivityManagerService$LocalService", "broadcastIntentInPackage",
+                int.class, originalEntry, withThread);
+        threadedEntry = entry.getParameterTypes()[0].getName().equals("android.app.IApplicationThread");
         Method collect = method(sdk >= 36 ? AM + "BroadcastController" : AM + "ActivityManagerService",
                 "collectReceiverComponents", List.class, collectArgs(sdk));
         result.add(hook(entry, chain -> entry(chain, sdk)));
         result.add(hook(method(AM + "ActivityManagerService", "broadcastIntentWithFeature", int.class,
                 directEntryArgs(sdk)), this::directEntry));
-        if (sdk >= 36) method(AM + "BroadcastController", "broadcastIntentWithFeature", int.class, directEntryArgs(sdk));
+        if (sdk >= 36) {
+            Method controller = CakeReflection.findMethodExactIfExists(CakeReflection.findClass(AM + "BroadcastController", classLoader),
+                    "broadcastIntentWithFeature", directEntryArgs(sdk));
+            if (controller != null) method(AM + "BroadcastController", "broadcastIntentWithFeature", int.class, directEntryArgs(sdk));
+        }
         result.add(hook(collect, chain -> collect(chain, sdk)));
         if (sdk <= 34) {
             String legacy = AM + (sdk < 34 ? "BroadcastQueue" : "BroadcastQueueImpl");
@@ -84,14 +95,41 @@ public final class InteractionBroadcastHook extends MethodHook {
         if (sdk >= 34) {
             String queue = AM + (sdk < 36 ? "BroadcastQueueModernImpl" : "BroadcastQueueImpl");
             result.add(hook(method(queue, "enqueueBroadcastLocked", void.class, RECORD), this::enqueue));
-            result.add(hook(method(RECORD, "setDeliveryState", boolean.class, deliveryStateArgs(sdk)), this::deliveryState));
             terminal = method(RECORD, "isDeliveryStateTerminal", boolean.class, int.class);
-            result.add(hook(method(queue, "dispatchReceivers", boolean.class, dispatchArgs(sdk)), chain -> {
-                try { beforeDelivery(chain.getArgs().get(1), CakeReflection.getObjectField(chain.getArgs().get(0), "app"),
-                        (int) chain.getArgs().get(2)); }
-                catch (Throwable ignored) { /* platform still dispatches */ }
-                return chain.proceed();
-            }));
+            Method state = CakeReflection.findMethodExactIfExists(CakeReflection.findClass(RECORD, classLoader),
+                    "setDeliveryState", deliveryStateArgs(sdk));
+            Method dispatch = CakeReflection.findMethodExactIfExists(CakeReflection.findClass(queue, classLoader),
+                    "dispatchReceivers", dispatchArgs(sdk));
+            if (state != null)
+                result.add(hook(method(RECORD, "setDeliveryState", boolean.class, deliveryStateArgs(sdk)), this::deliveryState));
+            if (dispatch != null)
+                result.add(hook(method(queue, "dispatchReceivers", boolean.class, dispatchArgs(sdk)), chain -> {
+                    try { beforeDelivery(chain.getArgs().get(1), CakeReflection.getObjectField(chain.getArgs().get(0), "app"),
+                            (int) chain.getArgs().get(2)); }
+                    catch (Throwable ignored) { /* platform still dispatches */ }
+                    return chain.proceed();
+                }));
+            if (state == null || dispatch == null) {
+                int scheduled = dispatch == null ? scheduledState(CakeReflection.findClass(RECORD, classLoader)) : -1;
+                Method queueState = method(queue, "setDeliveryState", void.class, AM + "BroadcastProcessQueue",
+                        AM + "ProcessRecord", RECORD, int.class, Object.class, int.class, String.class);
+                if (dispatch == null) method(queue, "scheduleReceiverWarmLocked", boolean.class, AM + "BroadcastProcessQueue");
+                result.add(hook(queueState, chain -> {
+                    var args = chain.getArgs();
+                    try {
+                        Object processQueue = args.get(0);
+                        if (dispatch == null && Integer.valueOf(scheduled).equals(args.get(5)) && processQueue != null
+                                && CakeReflection.getObjectField(processQueue, "app") == args.get(1)
+                                && CakeReflection.getObjectField(processQueue, "mActive") == args.get(2)
+                                && CakeReflection.getIntField(processQueue, "mActiveIndex") == (int) args.get(3)
+                                && ((List<?>) CakeReflection.getObjectField(args.get(2), "receivers")).get((int) args.get(3)) == args.get(4))
+                            beforeDelivery(args.get(2), args.get(1), (int) args.get(3));
+                    } catch (Throwable ignored) { /* original queue owns dispatch */ }
+                    Object value = chain.proceed();
+                    if (state == null) observeTerminal(args.get(2), (int) args.get(3), true);
+                    return value;
+                }));
+            }
         }
         var record = CakeReflection.findClass(RECORD, classLoader);
         registeredFilter = CakeReflection.findClass(AM + "BroadcastFilter", classLoader);
@@ -115,6 +153,15 @@ public final class InteractionBroadcastHook extends MethodHook {
                 new Class<?>[]{int.class}, 1)))
             throw new IllegalStateException("Unsupported broadcast delivery state: " + record.getName());
         return 1;
+    }
+
+    static int scheduledState(Class<?> record) {
+        if (CakeReflection.findFieldIfExists(record, "DELIVERY_SCHEDULED") != null)
+            return CakeReflection.getStaticIntField(record, "DELIVERY_SCHEDULED");
+        if (!"SCHEDULED".equals(CakeReflection.callStaticMethod(record, "deliveryStateToString",
+                new Class<?>[]{int.class}, 4)))
+            throw new IllegalStateException("Unsupported broadcast scheduled state: " + record.getName());
+        return 4;
     }
 
     static Object[] deliveryStateArgs(int sdk) {
@@ -162,6 +209,11 @@ public final class InteractionBroadcastHook extends MethodHook {
         return method;
     }
 
+    private Method methodWithFallback(String owner, String name, Class<?> returns, Object[] primary, Object[] fallback) {
+        Method found = CakeReflection.findMethodExactIfExists(CakeReflection.findClass(owner, classLoader), name, primary);
+        return method(owner, name, returns, found == null ? fallback : primary);
+    }
+
     private static HookTarget hook(Method method, CakeHooker.ReplacementCallback callback) {
         return HookTarget.resolve(method.getName(), ignored -> List.of(method), ignored -> callback);
     }
@@ -189,11 +241,13 @@ public final class InteractionBroadcastHook extends MethodHook {
             var args = chain.getArgs();
             var authorization = PendingIntentDispatchHook.authorization(pi.actual());
             var media = PendingIntentDispatchHook.mediaBroadcast();
-            Intent intent = (Intent) args.get(5);
-            String type = (String) args.get(6);
-            int user = (int) args.get(sdk >= 34 ? 16 : 15);
-            if (pi.creatorUid() == (int) args.get(2) && pi.uid() == (int) args.get(3)
-                    && pi.pid() == (int) args.get(4) && Objects.equals(pi.creatorPackage(), args.get(0))) {
+            int offset = threadedEntry ? 1 : 0;
+            Intent intent = (Intent) args.get(offset + 5);
+            String type = (String) args.get(offset + 6);
+            int user = (int) args.get(offset + (sdk >= 34 ? 16 : 15));
+            if ((!threadedEntry || args.get(0) == pi.appThread())
+                    && pi.creatorUid() == (int) args.get(offset + 2) && pi.uid() == (int) args.get(offset + 3)
+                    && pi.pid() == (int) args.get(offset + 4) && Objects.equals(pi.creatorPackage(), args.get(offset))) {
                 if (authorization != null && authorization.matchesBroadcast(intent, type, user))
                     next = new Send(pi, authorization, null, intent, type, user, pi.creatorUid());
                 else if (media != null && media.matchesDispatch(intent, user))

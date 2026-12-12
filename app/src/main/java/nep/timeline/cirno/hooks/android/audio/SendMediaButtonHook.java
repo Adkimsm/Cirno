@@ -45,6 +45,10 @@ public class SendMediaButtonHook extends MethodHook {
     private Method handlerKey, transformKey, voiceStart;
     private Method dispatchMethod, holderMethod;
     private volatile boolean hardwareReady, bluetoothReady;
+    private boolean mergedReceiver, mergedHandler;
+    private boolean mergedPolicy;
+    private final ThreadLocal<PolicyKey> policyKeys = new ThreadLocal<>();
+    private final ThreadLocal<MergedKey> mergedKeys = new ThreadLocal<>();
     private int trustedPolicyFlag, rejectedPolicyFlags, activityType, broadcastType, serviceType;
     private static final List<String> LEGACY_SAMSUNG_CONTROLS = List.of(
             "sendMediaButton", "play", "playFromMediaId", "playFromSearch",
@@ -90,7 +94,14 @@ public class SendMediaButtonHook extends MethodHook {
                         return dispatchCallback();
                     }));
             targets.add(HookTarget.resolve(HOLDER + "#send",
-                    loader -> requiredMethods(HOLDER, loader, MediaHookSignatures::isHolderSend),
+                    loader -> {
+                        var methods = resolveMethods(HOLDER, loader, MediaHookSignatures::isHolderSend);
+                        if (methods.isEmpty()) {
+                            verifyMergedReceiver(loader);
+                            mergedReceiver = true;
+                        }
+                        return methods;
+                    },
                     method -> {
                         if (!XposedInstance.deoptimize(method)) throw new IllegalStateException("Media receiver deopt failed: " + method);
                         holderMethod = (Method) method;
@@ -102,14 +113,23 @@ public class SendMediaButtonHook extends MethodHook {
                 if (eventId.getReturnType() != int.class || mediaKey.getReturnType() != boolean.class)
                     throw new IllegalStateException("Media event identity contract");
                 var keyHandler = DISPATCH + "$KeyEventHandler";
-                handlerKey = requireMediaMethod(keyHandler, "handleMediaKeyEventLocked", String.class, int.class, int.class,
-                        boolean.class, KeyEvent.class, boolean.class);
-                transformKey = requireMediaMethod(keyHandler, "dispatchDownAndUpKeyEventsLocked", String.class, int.class, int.class,
+                Method combined = requireMediaMethod(keyHandler, "handleKeyEventLocked", String.class, int.class, int.class,
                         boolean.class, KeyEvent.class, boolean.class, String.class, int.class, boolean.class);
-                voiceStart = requireMediaMethod(DISPATCH, "startVoiceInput", boolean.class);
-                requireMediaMethod(keyHandler, "handleKeyEventLocked", String.class, int.class, int.class,
-                        boolean.class, KeyEvent.class, boolean.class, String.class, int.class, boolean.class);
-                requireMediaMethod(keyHandler, "handleLongPressLocked", KeyEvent.class, boolean.class, int.class);
+                Class<?> handlerType = CakeReflection.findClass(keyHandler, classLoader);
+                if (CakeReflection.findMethodExactIfExists(handlerType, "handleMediaKeyEventLocked", String.class,
+                        int.class, int.class, boolean.class, KeyEvent.class, boolean.class) != null) {
+                    handlerKey = requireMediaMethod(keyHandler, "handleMediaKeyEventLocked", String.class, int.class, int.class,
+                            boolean.class, KeyEvent.class, boolean.class);
+                    transformKey = requireMediaMethod(keyHandler, "dispatchDownAndUpKeyEventsLocked", String.class, int.class, int.class,
+                            boolean.class, KeyEvent.class, boolean.class, String.class, int.class, boolean.class);
+                    voiceStart = requireMediaMethod(DISPATCH, "startVoiceInput", boolean.class);
+                    requireMediaMethod(keyHandler, "handleLongPressLocked", KeyEvent.class, boolean.class, int.class);
+                } else {
+                    if (CakeReflection.findField(handlerType, "mKeyType").getType() != int.class)
+                        throw new IllegalStateException("Media key handler type");
+                    handlerKey = combined;
+                    mergedHandler = true;
+                }
                 Class<?> holder = CakeReflection.findClass(HOLDER, classLoader);
                 activityType = readComponentType(holder, "COMPONENT_TYPE_ACTIVITY", 2);
                 broadcastType = readComponentType(holder, "COMPONENT_TYPE_BROADCAST", 1);
@@ -124,14 +144,31 @@ public class SendMediaButtonHook extends MethodHook {
                 Class<?> policy = CakeReflection.findClass(POLICY, classLoader);
                 Class<?> constants = CakeReflection.findClass("android.view.WindowManagerPolicyConstants", classLoader);
                 var observe = CakeReflection.findMethodExact(policy, "interceptKeyBeforeQueueing", KeyEvent.class, int.class);
-                var forward = CakeReflection.findMethodExact(policy, "dispatchMediaKeyWithWakeLockToAudioService", KeyEvent.class);
-                var repeat = CakeReflection.findMethodExact(policy, "dispatchMediaKeyRepeatWithWakeLock", KeyEvent.class);
+                var forward = CakeReflection.findMethodExactIfExists(policy, "dispatchMediaKeyWithWakeLockToAudioService", KeyEvent.class);
+                var repeat = CakeReflection.findMethodExactIfExists(policy, "dispatchMediaKeyRepeatWithWakeLock", KeyEvent.class);
                 trustedPolicyFlag = CakeReflection.getStaticIntField(constants, "FLAG_TRUSTED");
                 for (String flag : new String[]{"FLAG_INJECTED", "FLAG_FILTERED", "FLAG_VIRTUAL", "FLAG_INJECTED_FROM_ACCESSIBILITY"})
                     rejectedPolicyFlags |= CakeReflection.getStaticIntField(constants, flag);
                 if (Build.VERSION.SDK_INT >= 36)
                     rejectedPolicyFlags |= CakeReflection.getStaticIntField(constants, "FLAG_INJECTED_FROM_ACCESSIBILITY_TOOL");
-                if (observe.getReturnType() == int.class && forward.getReturnType() == void.class && repeat.getReturnType() == void.class
+                if (forward == null && repeat == null) {
+                    Class<?> policyHandler = CakeReflection.findClass(POLICY + "$PolicyHandler", classLoader);
+                    var message = CakeReflection.findMethodExact(policyHandler, "handleMessage", android.os.Message.class);
+                    var helper = CakeReflection.findMethodExact("android.media.session.MediaSessionLegacyHelper", classLoader,
+                            "sendMediaButtonEvent", KeyEvent.class, boolean.class);
+                    if (observe.getReturnType() != int.class || message.getReturnType() != void.class
+                            || helper.getReturnType() != void.class
+                            || CakeReflection.findField(policyHandler, "this$0").getType() != policy
+                            || CakeReflection.findField(policy, "mHandler").getType() != policyHandler
+                            || !XposedInstance.deoptimize(observe) || !XposedInstance.deoptimize(message)
+                            || !XposedInstance.deoptimize(helper))
+                        throw new IllegalStateException("Inlined media policy contract");
+                    observeKey = observe;
+                    forwardKey = helper;
+                    repeatKey = message;
+                    mergedPolicy = true;
+                } else if (forward != null && repeat != null && observe.getReturnType() == int.class
+                        && forward.getReturnType() == void.class && repeat.getReturnType() == void.class
                         && eventId.getReturnType() == int.class && mediaKey.getReturnType() == boolean.class
                         && XposedInstance.deoptimize(observe) && XposedInstance.deoptimize(forward) && XposedInstance.deoptimize(repeat)) {
                     var dispatch = CakeReflection.findMethodExact(policy, "dispatchMediaKeyWithWakeLock", KeyEvent.class);
@@ -162,6 +199,17 @@ public class SendMediaButtonHook extends MethodHook {
         if (method.getReturnType() != void.class || !XposedInstance.deoptimize(method))
             throw new IllegalStateException("Media event handler contract: " + name);
         return method;
+    }
+
+    private static void verifyMergedReceiver(ClassLoader loader) {
+        Class<?> service = CakeReflection.findClass("com.android.server.media.MediaSessionService", loader);
+        Class<?> user = CakeReflection.findClass("com.android.server.media.MediaSessionService$FullUserRecord", loader);
+        Class<?> holder = CakeReflection.findClass(HOLDER, loader);
+        if (CakeReflection.findField(service, "mCurrentFullUserRecord").getType() != user
+                || CakeReflection.findField(user, "mLastMediaButtonReceiverHolder").getType() != holder
+                || CakeReflection.findField(service, "mHighPriorityMediaKeyReceiver").getType() != ComponentName.class
+                || CakeReflection.findField(service, "mLock").getType() != Object.class)
+            throw new IllegalStateException("Inlined media receiver contract");
     }
 
     private HookTarget controlTarget(String className, String ownerField, boolean controller) {
@@ -232,22 +280,23 @@ public class SendMediaButtonHook extends MethodHook {
     @Override protected void onHooked() {
         if (Build.VERSION.SDK_INT < 31) return;
         boolean dispatchInstalled = isExecutableHooked(dispatchMethod);
-        boolean holderInstalled = isExecutableHooked(holderMethod);
+        boolean holderInstalled = mergedReceiver ? dispatchInstalled : isExecutableHooked(holderMethod);
         if (!dispatchInstalled) Log.e("Media dispatch 必需入口未安装: " + DISPATCH);
         if (!holderInstalled) Log.e("Media receiver 必需入口未安装: " + HOLDER);
         if (!dispatchInstalled || !holderInstalled)
             return;
         if (observeKey != null && forwardKey != null && repeatKey != null) {
             var input = registerHook(observeKey, observeKey, hardwareInput(false));
-            hardwareReady = input != null && registerHook(forwardKey, forwardKey, hardwareInput(true)) != null
-                    && registerHook(repeatKey, repeatKey, repeatInput()) != null && isActive();
+            hardwareReady = input != null && registerHook(forwardKey, forwardKey, mergedPolicy ? policyForward() : hardwareInput(true)) != null
+                    && registerHook(repeatKey, repeatKey, mergedPolicy ? policyMessage() : repeatInput()) != null && isActive();
         }
         if (bluetoothEntry != null && eventId != null && mediaKey != null)
             bluetoothReady = registerHook(bluetoothEntry, bluetoothEntry, bluetoothInput()) != null && isActive();
-        if ((hardwareReady || bluetoothReady) && (handlerKey == null || transformKey == null || voiceStart == null
+        if ((hardwareReady || bluetoothReady) && (handlerKey == null
                 || registerHook(handlerKey, handlerKey, handlerInput()) == null
+                || !mergedHandler && (transformKey == null || voiceStart == null
                 || registerHook(transformKey, transformKey, transformInput()) == null
-                || registerHook(voiceStart, voiceStart, voiceInput()) == null)) {
+                || registerHook(voiceStart, voiceStart, voiceInput()) == null))) {
             hardwareReady = false;
             bluetoothReady = false;
             Log.e("Media handler 必需入口安装不完整，停用本次硬件授权");
@@ -291,6 +340,9 @@ public class SendMediaButtonHook extends MethodHook {
     private boolean dispatchedEvent(KeyEvent key, int uid, int pid) throws ReflectiveOperationException {
         var current = event(key);
         long epoch = BackgroundStartRuntime.currentEpoch(), now = SystemClock.uptimeMillis();
+        var merged = mergedKeys.get();
+        if (merged != null && merged.uid == uid && merged.pid == pid && merged.epoch == epoch
+                && merged.transformed(current, hardwareKeys, now)) return true;
         var transform = transforming.get();
         if (transform != null) return transform.take(current, uid, pid, epoch);
         // Usually authenticated at KeyEventHandler, before voice/tap conversion can replace IDs.
@@ -308,11 +360,32 @@ public class SendMediaButtonHook extends MethodHook {
                 trusted = trustedEvent((KeyEvent) chain.getArgs().get(4), (int) chain.getArgs().get(2), (int) chain.getArgs().get(1));
             } catch (Throwable ignored) { /* preserve original media handling */ }
             var previous = trustedHandler.get();
+            var previousKey = mergedKeys.get();
+            var previousVoice = VOICE.get();
+            if (mergedHandler) {
+                MergedKey next = null;
+                if (trusted) try {
+                    if (CakeReflection.getIntField(chain.getThisObject(), "mKeyType") == 0) {
+                        var key = (KeyEvent) chain.getArgs().get(4);
+                        var actual = event(key);
+                        long epoch = BackgroundStartRuntime.currentEpoch(), now = SystemClock.uptimeMillis();
+                        Object origin = hardwareKeys.authenticatedOrigin(actual, epoch, now);
+                        next = new MergedKey(actual, (int) chain.getArgs().get(2), (int) chain.getArgs().get(1), epoch, origin);
+                        VOICE.set(new MediaVoice(epoch));
+                    }
+                } catch (Throwable ignored) { /* no merged handler authority */ }
+                if (next == null) { mergedKeys.remove(); VOICE.remove(); }
+                else mergedKeys.set(next);
+            }
             trustedHandler.set(trusted);
             try { return chain.proceed(); }
             finally {
                 if (previous == null) trustedHandler.remove();
                 else trustedHandler.set(previous);
+                if (mergedHandler) {
+                    if (previousKey == null) mergedKeys.remove(); else mergedKeys.set(previousKey);
+                    if (previousVoice == null) VOICE.remove(); else VOICE.set(previousVoice);
+                }
             }
         };
     }
@@ -369,6 +442,26 @@ public class SendMediaButtonHook extends MethodHook {
         }
     }
 
+    static final class MergedKey {
+        final int uid, pid;
+        final long epoch;
+        final HardwareMediaKeys.Event original;
+        final Object origin;
+        Transform transform;
+        MergedKey(HardwareMediaKeys.Event event, int uid, int pid, long epoch, Object origin) {
+            this.uid = uid; this.pid = pid; this.epoch = epoch;
+            this.original = event; this.origin = origin;
+        }
+        boolean transformed(HardwareMediaKeys.Event event, HardwareMediaKeys keys, long now) {
+            if (transform == null && original.action() == KeyEvent.ACTION_UP && event.action() == KeyEvent.ACTION_DOWN
+                    && event.repeat() == 0 && event.code() == original.code() && event.device() == original.device()
+                    && event.down() == original.down() && event.time() == original.time()
+                    && keys.takeTransformation(original, origin, epoch, now))
+                transform = new Transform(original, uid, pid, epoch);
+            return transform != null && transform.take(event, uid, pid, epoch);
+        }
+    }
+
     private CakeHooker.ReplacementCallback hardwareInput(boolean forward) {
         return chain -> {
             if (!hardwareReady || !isActive()) return chain.proceed();
@@ -407,6 +500,40 @@ public class SendMediaButtonHook extends MethodHook {
         };
     }
 
+    private record PolicyKey(HardwareMediaKeys.Event event, boolean repeat) {}
+
+    private CakeHooker.ReplacementCallback policyMessage() {
+        return chain -> {
+            PolicyKey next = null;
+            if (hardwareReady && isActive()) try {
+                var message = (android.os.Message) chain.getArgs().get(0);
+                Object policy = CakeReflection.getObjectField(chain.getThisObject(), "this$0");
+                // Stable PhoneWindowManager message contracts: dispatch=3, saved-DOWN repeat=4.
+                if ((message.what == 3 || message.what == 4) && message.obj instanceof KeyEvent key
+                        && CakeReflection.getObjectField(policy, "mHandler") == chain.getThisObject()
+                        && ((android.os.Handler) chain.getThisObject()).getLooper().getThread() == Thread.currentThread())
+                    next = new PolicyKey(event(key), message.what == 4);
+            } catch (Throwable ignored) { /* no verified policy message */ }
+            var previous = policyKeys.get();
+            if (next == null) policyKeys.remove(); else policyKeys.set(next);
+            try { return chain.proceed(); }
+            finally { if (previous == null) policyKeys.remove(); else policyKeys.set(previous); }
+        };
+    }
+
+    private CakeHooker.ReplacementCallback policyForward() {
+        return chain -> {
+            var source = policyKeys.get();
+            if (hardwareReady && isActive() && source != null) try {
+                var actual = event((KeyEvent) chain.getArgs().get(0));
+                long epoch = BackgroundStartRuntime.currentEpoch(), now = SystemClock.uptimeMillis();
+                if (source.repeat()) hardwareKeys.armRepeat(source.event(), actual, epoch, now);
+                else if (source.event().equals(actual)) hardwareKeys.arm(actual, epoch, now);
+            } catch (Throwable ignored) { /* preserve original policy forwarding */ }
+            return chain.proceed();
+        };
+    }
+
     private HardwareMediaKeys.Event event(KeyEvent event) throws ReflectiveOperationException {
         return new HardwareMediaKeys.Event((int) eventId.invoke(event), event.getDeviceId(), event.getKeyCode(), event.getAction(),
                 event.getRepeatCount(), event.getDownTime(), event.getEventTime());
@@ -429,7 +556,7 @@ public class SendMediaButtonHook extends MethodHook {
             }
             if (scope == null) scope = MediaDispatchScope.dispatch(null, false);
             try {
-                return chain.proceed();
+                return mergedReceiver ? holderCallback(true).call(chain) : chain.proceed();
             } finally {
                 if (scope != null)
                     scope.close();
@@ -438,13 +565,25 @@ public class SendMediaButtonHook extends MethodHook {
     }
 
     private CakeHooker.ReplacementCallback holderCallback() {
+        return holderCallback(false);
+    }
+
+    private CakeHooker.ReplacementCallback holderCallback(boolean inlined) {
         return chain -> {
             MediaActivity next = null;
             MediaReceiver receiver = null;
             try {
                 MediaDispatchScope scope = MediaDispatchScope.current();
-                var event = (KeyEvent) chain.getArgs().get(1);
+                var event = (KeyEvent) chain.getArgs().get(inlined ? 4 : 1);
                 Object holder = chain.getThisObject();
+                if (inlined) {
+                    Object service = CakeReflection.getObjectField(holder, "this$0");
+                    if (!Thread.holdsLock(CakeReflection.getObjectField(service, "mLock"))
+                            || CakeReflection.getObjectField(service, "mHighPriorityMediaKeyReceiver") != null)
+                        throw new IllegalStateException("Unverified media receiver selection");
+                    Object user = CakeReflection.getObjectField(service, "mCurrentFullUserRecord");
+                    holder = user == null ? null : CakeReflection.getObjectField(user, "mLastMediaButtonReceiverHolder");
+                }
                 if (scope != null && scope.hardware() && scope.input().matches(event.getDownTime(), event.getEventTime(),
                         event.getAction(), event.getKeyCode(), event.getRepeatCount(), event.getDeviceId(),
                         BackgroundStartRuntime.currentEpoch(), SystemClock.uptimeMillis()) && scope.claimTarget(holder)) {

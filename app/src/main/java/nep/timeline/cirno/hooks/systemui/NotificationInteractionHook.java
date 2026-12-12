@@ -13,8 +13,10 @@ import android.service.notification.StatusBarNotification;
 import android.view.View;
 
 import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -33,31 +35,65 @@ public final class NotificationInteractionHook extends MethodHook {
     private final ThreadLocal<Click> building = new ThreadLocal<>();
     private final ThreadLocal<Click> sending = new ThreadLocal<>();
     private final ThreadLocal<Selection> selected = new ThreadLocal<>();
+    private final ThreadLocal<View> interacting = new ThreadLocal<>();
+    private final ThreadLocal<ReplySelection> replying = new ThreadLocal<>();
     private volatile boolean ready;
     private Method replyMethod;
+    private int requiredHandles;
+    private boolean capturedReply;
     private volatile WorkChallenge workChallenge;
     private String workChallengeAction;
 
     public NotificationInteractionHook(ClassLoader loader) { super(loader); }
 
     @Override protected HookTarget[] getTargets() {
+        try { return resolveTargets(); }
+        catch (RuntimeException | LinkageError error) {
+            android.util.Log.e("Cirno.Notification", "Notification source resolution failed", error);
+            throw error;
+        }
+    }
+
+    private HookTarget[] resolveTargets() {
         int sdk = Build.VERSION.SDK_INT;
         if (sdk < 31) return new HookTarget[0];
         String animatorName = "com.android.systemui.animation.Activity" + (sdk >= 35 ? "Transition" : "Launch") + "Animator";
-        Class<?> starter = CakeReflection.findClass(animatorName + "$PendingIntentStarter", classLoader);
-        Method send = require(starter, "startPendingIntent", int.class, "android.view.RemoteAnimationAdapter");
-        Method wrap = require(CakeReflection.findClass(animatorName, classLoader), "startPendingIntentWithAnimation",
-                void.class, animatorName + "$Controller", boolean.class, String.class, starter);
         Class<?> statusBar = CakeReflection.findClass(
                 "com.android.systemui.statusbar.phone.StatusBarNotificationActivityStarter", classLoader);
         String entry = "com.android.systemui.statusbar.notification.collection.NotificationEntry";
         String row = "com.android.systemui.statusbar.notification.row.ExpandableNotificationRow";
-        Method click = require(statusBar, "handleNotificationClickAfterPanelCollapsed", void.class, sdk == 31
+        Method click = NotificationPlatformAdapter.optional(statusBar, "handleNotificationClickAfterPanelCollapsed", void.class, sdk == 31
                 ? new Object[]{entry, row, "com.android.systemui.statusbar.RemoteInputController",
                         PendingIntent.class, boolean.class, boolean.class}
                 : new Object[]{entry, row, PendingIntent.class, boolean.class, boolean.class});
-        Method launch = require(statusBar, "startNotificationIntent", void.class, PendingIntent.class, Intent.class,
+        Method launch = NotificationPlatformAdapter.optional(statusBar, "startNotificationIntent", void.class, PendingIntent.class, Intent.class,
                 entry, row, boolean.class, boolean.class);
+        Class<?> rowType = CakeReflection.findClass(row, classLoader);
+        Class<?> entryType = CakeReflection.findClass(entry, classLoader);
+        List<HookTarget> targets = new ArrayList<>();
+        List<Class<?>> callbacks = click == null || launch == null
+                ? NotificationPlatformAdapter.callbacks(classLoader, statusBar.getName()) : List.of();
+        if (click != null) targets.add(deoptimized(click, chain -> select(chain, sdk == 31 ? 3 : 2)));
+        else {
+            Method collapsed = NotificationPlatformAdapter.callback(callbacks, "run", void.class, new Class<?>[0],
+                    statusBar, entryType, rowType, PendingIntent.class);
+            targets.add(deoptimized(collapsed, chain -> selectCaptured(chain, entryType, rowType)));
+        }
+        Class<?> starter = CakeReflection.findClassIfExists(animatorName + "$PendingIntentStarter", classLoader);
+        Method wrap = starter == null ? null : NotificationPlatformAdapter.optional(
+                CakeReflection.findClass(animatorName, classLoader), "startPendingIntentWithAnimation",
+                void.class, animatorName + "$Controller", boolean.class, String.class, starter);
+        if (launch != null && wrap != null) {
+            Method send = require(starter, "startPendingIntent", int.class, "android.view.RemoteAnimationAdapter");
+            targets.add(deoptimized(launch, this::launch));
+            targets.add(deoptimized(wrap, chain -> wrap(chain, starter, send)));
+        } else {
+            if (callbacks.isEmpty()) callbacks = NotificationPlatformAdapter.callbacks(classLoader, statusBar.getName());
+            Method send = NotificationPlatformAdapter.callback(callbacks, "startPendingIntent", int.class,
+                    new Class<?>[]{CakeReflection.findClass("android.view.RemoteAnimationAdapter", classLoader)},
+                    statusBar, entryType, rowType, PendingIntent.class, Intent.class);
+            targets.add(deoptimized(send, chain -> sendCaptured(chain, entryType, rowType)));
+        }
         Class<?> am = CakeReflection.findClass("android.app.IActivityManager$Stub$Proxy", classLoader);
         Object[] args = sdk >= 34
                 ? new Object[]{"android.app.IApplicationThread", "android.content.IIntentSender", IBinder.class,
@@ -72,52 +108,149 @@ public final class NotificationInteractionHook extends MethodHook {
         Class<?> handler = CakeReflection.findClass(handlerName, classLoader);
         Method handleClick = require(handler, "handleClick", boolean.class);
         Class<?> callback = CakeReflection.findClass("com.android.systemui.statusbar.phone.StatusBarRemoteInputCallback", classLoader);
-        Method action = require(callback, "handleRemoteViewClick", boolean.class, sdk >= 35
+        Method action = NotificationPlatformAdapter.optional(callback, "handleRemoteViewClick", boolean.class, sdk >= 35
                 ? new Object[]{View.class, PendingIntent.class, boolean.class, Integer.class, handler}
                 : new Object[]{View.class, PendingIntent.class, boolean.class, handler});
         Method challenge = require(callback, "startWorkChallengeIfNecessary", boolean.class,
                 int.class, IntentSender.class, String.class);
-        workChallengeAction = (String) CakeReflection.getStaticObjectField(CakeReflection.findClass(
+        if (action == null) {
+            action = require(callback, "handleRemoteViewClick", boolean.class, PendingIntent.class, boolean.class, Integer.class, handler);
+            Class<?> manager = CakeReflection.findClass("com.android.systemui.statusbar.NotificationRemoteInputManager", classLoader);
+            Class<?> interaction = CakeReflection.findField(manager, "mInteractionHandler").getType();
+            Method onInteraction = require(interaction, "onInteraction", boolean.class, View.class, PendingIntent.class,
+                    "android.widget.RemoteViews$RemoteResponse");
+            targets.add(deoptimized(onInteraction, this::interact));
+        }
+        var actionField = CakeReflection.findFieldIfExists(CakeReflection.findClass(
                 "com.android.systemui.statusbar.NotificationLockscreenUserManager", classLoader),
                 "NOTIFICATION_UNLOCKED_BY_WORK_CHALLENGE_ACTION");
-        Class<?> rowType = CakeReflection.findClass(row, classLoader);
+        // Public broadcast wire name; optimized SystemUI builds inline this constant.
+        workChallengeAction = actionField == null ? "com.android.systemui.statusbar.work_challenge_unlocked_notification_action"
+                : (String) CakeReflection.getStaticObjectField(actionField.getDeclaringClass(), actionField.getName());
         Class<?> ids = CakeReflection.findClass("com.android.internal.R$id", classLoader);
         int actionId = (int) CakeReflection.getStaticObjectField(ids, "notification_action_index_tag");
         int intentTag = (int) CakeReflection.getStaticObjectField(ids, "pending_intent_tag");
         Method sendPendingIntent = require(PendingIntent.class, "sendAndReturnResult", int.class, Context.class,
                 int.class, Intent.class, PendingIntent.OnFinished.class, android.os.Handler.class, String.class, Bundle.class);
-        try {
-            Class<?> replyOwner = CakeReflection.findClass(sdk <= 32
+        Class<?> replyOwner = CakeReflection.findClass(sdk <= 32
                     ? "com.android.systemui.statusbar.policy.RemoteInputView"
                     : "com.android.systemui.statusbar.policy.RemoteInputViewControllerImpl", classLoader);
-            Method reply = require(replyOwner, "sendRemoteInput", void.class, sdk <= 32
+        replyMethod = NotificationPlatformAdapter.optional(replyOwner, "sendRemoteInput", void.class, sdk <= 32
                     ? new Object[]{Intent.class} : new Object[]{PendingIntent.class, Intent.class});
-            if (XposedInstance.deoptimize(reply)) replyMethod = reply;
-        } catch (Throwable ignored) { /* readiness requires this source below */ }
-        if (!XposedInstance.deoptimize(click) || !XposedInstance.deoptimize(launch) || !XposedInstance.deoptimize(wrap)
-                || !XposedInstance.deoptimize(sendPendingIntent) || !XposedInstance.deoptimize(action)
-                || !XposedInstance.deoptimize(challenge))
+        if (replyMethod == null) {
+            replyMethod = NotificationPlatformAdapter.callback(NotificationPlatformAdapter.callbacks(classLoader, replyOwner.getName()),
+                    "run", void.class, new Class<?>[0], replyOwner);
+            capturedReply = true;
+            Class<?> controller = replyOwner;
+            targets.add(deoptimized(sendPendingIntent, this::sendReply));
+            targets.add(deoptimized(replyMethod, chain -> replyCaptured(chain, controller)));
+        } else targets.add(deoptimized(replyMethod, chain -> reply(chain, sdk)));
+        if (!XposedInstance.deoptimize(sendPendingIntent))
             throw new IllegalStateException("Notification click hook deopt failed");
-        return new HookTarget[]{target(click, chain -> select(chain, sdk == 31 ? 3 : 2)),
-                target(launch, this::launch), target(wrap, chain -> wrap(chain, starter, send)),
-                target(dispatch, chain -> dispatch(chain, sdk >= 34 ? 1 : 0, sdk >= 34 ? 4 : 3, false)),
-                target(action, chain -> action(chain, rowType, handler, handleClick, actionId, intentTag, sdk)),
-                target(dispatchAction, chain -> dispatch(chain, 1, 3, true)), target(challenge, this::challenge)};
+        targets.add(target(dispatch, chain -> dispatch(chain, sdk >= 34 ? 1 : 0, sdk >= 34 ? 4 : 3, false)));
+        targets.add(deoptimized(action, chain -> action(chain, rowType, handler, handleClick, actionId, intentTag, sdk)));
+        targets.add(target(dispatchAction, chain -> dispatch(chain, 1, 3, true)));
+        targets.add(deoptimized(challenge, this::challenge));
+        requiredHandles = targets.size();
+        return targets.toArray(HookTarget[]::new);
     }
 
     @Override protected void onHooked() {
-        if (getInstalledHandleCount() != 7) { unhook(); return; }
-        if (replyMethod == null || registerHook(replyMethod, replyMethod,
-                (CakeHooker.ReplacementCallback) chain -> reply(chain, Build.VERSION.SDK_INT)) == null) {
-            unhook();
-            return;
-        }
+        if (getInstalledHandleCount() != requiredHandles) { unhook(); return; }
         ready = isActive();
+        android.util.Log.i("Cirno.Notification", "Installed notification sources: " + requiredHandles
+                + ", capturedReply=" + capturedReply);
     }
 
     @Override protected void onUnhooked() { ready = false; workChallenge = null; }
 
     @Override protected boolean isReady() { return ready; }
+
+    private Object selectCaptured(Chain chain, Class<?> entry, Class<?> row) throws Throwable {
+        if (!ready) return chain.proceed();
+        workChallenge = null;
+        Selection next = null;
+        try {
+            Object callback = chain.getThisObject();
+            next = new Selection(captured(callback, entry), captured(callback, row), captured(callback, PendingIntent.class));
+        } catch (ReflectiveOperationException | RuntimeException ignored) { /* original callback remains authoritative */ }
+        Selection previous = selected.get();
+        set(selected, next);
+        try { return chain.proceed(); }
+        finally { set(selected, previous); }
+    }
+
+    private Object sendCaptured(Chain chain, Class<?> entry, Class<?> row) throws Throwable {
+        Click next = null;
+        if (ready) try {
+            Object callback = chain.getThisObject();
+            Object record = captured(callback, entry);
+            View view = (View) captured(callback, row);
+            PendingIntent pi = (PendingIntent) captured(callback, PendingIntent.class);
+            StatusBarNotification sbn = sbn(record);
+            var notification = sbn.getNotification();
+            PendingIntent selected = notification.contentIntent != null ? notification.contentIntent : notification.fullScreenIntent;
+            if (pi == selected && NotificationPlatformAdapter.read(record, "getRow", "row", row) == view)
+                next = click(view, sbn, pi, (Intent) captured(callback, Intent.class), InteractionProtocol.NOTIFICATION_BODY, -1);
+        } catch (Throwable ignored) { /* unassociated captures never authorize a send */ }
+        Click previous = sending.get();
+        set(sending, next);
+        try { return chain.proceed(); }
+        finally { set(sending, previous); }
+    }
+
+    private Object interact(Chain chain) throws Throwable {
+        View previous = interacting.get();
+        set(interacting, ready && chain.getArgs().get(0) instanceof View view ? view : null);
+        try { return chain.proceed(); }
+        finally { set(interacting, previous); }
+    }
+
+    private Object replyCaptured(Chain chain, Class<?> controller) throws Throwable {
+        ReplySelection next = null;
+        if (ready) try {
+            Object owner = captured(chain.getThisObject(), controller);
+            next = new ReplySelection((View) CakeReflection.getObjectField(owner, "view"),
+                    CakeReflection.getObjectField(owner, "entry"),
+                    (PendingIntent) CakeReflection.getObjectField(owner, "pendingIntent"));
+        } catch (Throwable ignored) { /* capture only, never call or retry the platform send */ }
+        ReplySelection previous = replying.get();
+        set(replying, next);
+        try { return chain.proceed(); }
+        finally { set(replying, previous); }
+    }
+
+    private Object sendReply(Chain chain) throws Throwable {
+        ReplySelection source = replying.get();
+        Click next = null;
+        if (ready && source != null && source.intent() == chain.getThisObject()) try {
+            next = replyClick(source.view(), source.entry(), source.intent(), (Intent) chain.getArgs().get(2));
+        } catch (Throwable ignored) { /* original send proceeds without evidence */ }
+        Click previous = sending.get();
+        if (source != null) set(sending, next);
+        try { return chain.proceed(); }
+        finally { if (source != null) set(sending, previous); }
+    }
+
+    private static Object captured(Object callback, Class<?> type) throws IllegalAccessException {
+        return NotificationPlatformAdapter.capture(callback.getClass(), type).get(callback);
+    }
+
+    private static StatusBarNotification sbn(Object entry) {
+        return (StatusBarNotification) NotificationPlatformAdapter.read(entry, "getSbn", "mSbn", StatusBarNotification.class);
+    }
+
+    private StatusBarNotification rowNotification(Object row) {
+        Class<?> entry = CakeReflection.findClass("com.android.systemui.statusbar.notification.collection.NotificationEntry", classLoader);
+        Method getter = NotificationPlatformAdapter.optional(row.getClass(), "getEntry", entry);
+        if (getter != null) return sbn(CakeReflection.callMethod(row, "getEntry", new Class<?>[0], new Object[0]));
+        Field field = CakeReflection.findField(row.getClass(), "mEntryAdapter");
+        if (!field.getType().getName().equals("com.android.systemui.statusbar.notification.collection.EntryAdapter"))
+            throw new IllegalStateException("Unexpected row entry adapter: " + field);
+        Object adapter = CakeReflection.getObjectField(row, field.getName());
+        Method read = require(adapter.getClass(), "getSbn", StatusBarNotification.class);
+        return (StatusBarNotification) CakeReflection.callMethod(adapter, read.getName(), new Class<?>[0], new Object[0]);
+    }
 
     private Object select(Chain chain, int intentIndex) throws Throwable {
         if (!ready) return chain.proceed();
@@ -142,7 +275,7 @@ public final class NotificationInteractionHook extends MethodHook {
             if (evidence != null && evidence.entry() == args.get(2) && evidence.row() == args.get(3)
                     && evidence.intent() == args.get(0)) {
                 var row = (android.view.View) args.get(3);
-                var sbn = (StatusBarNotification) CakeReflection.callMethod(args.get(2), "getSbn");
+                var sbn = sbn(args.get(2));
                 var pendingIntent = (PendingIntent) args.get(0);
                 var notification = sbn.getNotification();
                 PendingIntent selected = notification.contentIntent != null ? notification.contentIntent : notification.fullScreenIntent;
@@ -165,7 +298,7 @@ public final class NotificationInteractionHook extends MethodHook {
             Selection selection = selected.get();
             if (selection != null && selection.intent() instanceof PendingIntent pending
                     && args.get(1) instanceof IntentSender sender) {
-                var sbn = (StatusBarNotification) CakeReflection.callMethod(selection.entry(), "getSbn");
+                var sbn = sbn(selection.entry());
                 IBinder target = ((IInterface) CakeReflection.callMethod(sender, "getTarget")).asBinder();
                 if (sbn.getKey().equals(args.get(2)) && sbn.getUserId() == (int) args.get(0)
                         && ((IInterface) CakeReflection.callMethod(pending, "getTarget")).asBinder() == target) {
@@ -223,17 +356,17 @@ public final class NotificationInteractionHook extends MethodHook {
         Click click = null;
         if (ready) try {
             var args = chain.getArgs();
-            View view = (View) args.get(0);
-            PendingIntent pi = (PendingIntent) args.get(1);
+            boolean hasView = chain.getExecutable().getParameterTypes()[0] == View.class;
+            View view = hasView ? (View) args.get(0) : interacting.get();
+            PendingIntent pi = (PendingIntent) args.get(hasView ? 1 : 0);
             if (view != null && pi != null) {
                 var parent = view.getParent();
                 while (parent != null && !rowType.isInstance(parent)) parent = parent.getParent();
                 if (parent != null) {
-                    Object entry = CakeReflection.callMethod(parent, "getEntry");
-                    if (entry != null) {
-                        var sbn = (StatusBarNotification) CakeReflection.callMethod(entry, "getSbn");
+                    var sbn = rowNotification(parent);
+                    if (sbn != null) {
                         Object tag = view.getTag(actionId);
-                        if (tag instanceof Integer index && (sdk < 35 || index.equals(args.get(3)))) {
+                        if (tag instanceof Integer index && (sdk < 35 || index.equals(args.get(hasView ? 3 : 2)))) {
                             var actions = sbn.getNotification().actions;
                             if (actions != null && index >= 0 && index < actions.length && actions[index] != null
                                     && pi.equals(actions[index].actionIntent))
@@ -256,7 +389,7 @@ public final class NotificationInteractionHook extends MethodHook {
                 }
             }
         } catch (Throwable ignored) { /* views which cannot be associated use the platform callback */ }
-        return click == null ? chain.proceed() : wrap(chain, handler, method, click, sdk >= 35 ? 4 : 3);
+        return click == null ? chain.proceed() : wrap(chain, handler, method, click, chain.getArgs().size() - 1);
     }
 
     private static Click click(View view, StatusBarNotification sbn, PendingIntent pi, Intent fillIn, int source, int index) {
@@ -274,24 +407,27 @@ public final class NotificationInteractionHook extends MethodHook {
             PendingIntent pi = sdk <= 32 ? (PendingIntent) CakeReflection.getObjectField(owner, "mPendingIntent")
                     : (PendingIntent) chain.getArgs().get(0);
             Intent fill = (Intent) chain.getArgs().get(sdk <= 32 ? 0 : 1);
-            var sbn = (StatusBarNotification) CakeReflection.callMethod(entry, "getSbn");
-            var actions = sbn.getNotification().actions;
-            if (view != null && pi != null && fill != null && actions != null) {
-                for (int i = 0; i < actions.length; i++) {
-                    var action = actions[i];
-                    if (action != null && pi.equals(action.actionIntent) && action.getRemoteInputs() != null
-                            && action.getRemoteInputs().length > 0) {
-                        click = click(view, sbn, pi, fill, InteractionProtocol.NOTIFICATION_REPLY, i);
-                        break;
-                    }
-                }
-            }
+            click = replyClick(view, entry, pi, fill);
         } catch (Throwable ignored) { /* unknown reply evidence must not replace the platform send */ }
         Click previous = sending.get();
         set(sending, click);
         // Bouncer cancellation never reaches dispatch and therefore never prepares an operation.
         try { return chain.proceed(); }
         finally { set(sending, previous); }
+    }
+
+    private static Click replyClick(View view, Object entry, PendingIntent pi, Intent fill) {
+        var sbn = sbn(entry);
+        var actions = sbn.getNotification().actions;
+        if (view != null && pi != null && fill != null && actions != null) {
+            for (int i = 0; i < actions.length; i++) {
+                var action = actions[i];
+                if (action != null && pi.equals(action.actionIntent) && action.getRemoteInputs() != null
+                        && action.getRemoteInputs().length > 0)
+                    return click(view, sbn, pi, fill, InteractionProtocol.NOTIFICATION_REPLY, i);
+            }
+        }
+        return null;
     }
 
     private Object wrap(Chain chain, Class<?> starter, Method method, Click click, int index) throws Throwable {
@@ -383,6 +519,11 @@ public final class NotificationInteractionHook extends MethodHook {
         return HookTarget.resolve(method.getName(), ignored -> List.of(method), ignored -> callback);
     }
 
+    private static HookTarget deoptimized(Method method, CakeHooker.ReplacementCallback callback) {
+        if (!XposedInstance.deoptimize(method)) throw new IllegalStateException("Notification deopt failed: " + method);
+        return target(method, callback);
+    }
+
     private static Method require(Class<?> owner, String name, Class<?> returns, Object... args) {
         Method method = CakeReflection.findMethodExact(owner, name, args);
         if (method.getReturnType() != returns) throw new IllegalStateException("Unexpected return: " + method);
@@ -403,5 +544,6 @@ public final class NotificationInteractionHook extends MethodHook {
         }
     }
     private record Selection(Object entry, Object row, Object intent) {}
+    private record ReplySelection(View view, Object entry, PendingIntent intent) {}
     private record Prepared(SystemUiInteractionClient.Connection connection, IBinder token) {}
 }

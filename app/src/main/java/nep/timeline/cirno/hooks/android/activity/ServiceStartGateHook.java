@@ -24,6 +24,7 @@ import nep.timeline.cirno.reflect.CakeReflection;
 import nep.timeline.cirno.services.BackgroundStartGate;
 import nep.timeline.cirno.services.BackgroundStartProtection;
 import nep.timeline.cirno.services.ComponentStartRecovery;
+import nep.timeline.cirno.services.ProcessIdentityAdapter;
 import nep.timeline.cirno.services.BackgroundStartPolicy.CallerState;
 import nep.timeline.cirno.services.BackgroundStartPolicy.Decision;
 
@@ -44,6 +45,8 @@ public final class ServiceStartGateHook extends ComponentGateHook {
     private final ThreadLocal<Entry> entries = new ThreadLocal<>();
     private final ThreadLocal<Operation> operations = new ThreadLocal<>();
     private Method handleUser, associate, restarter;
+    private boolean reorderedAssociation, inlinedRestarter;
+    private boolean threadedPiService;
 
     public ServiceStartGateHook(ClassLoader loader) { super(loader); }
 
@@ -61,23 +64,36 @@ public final class ServiceStartGateHook extends ComponentGateHook {
         requireField(RECORD, "restarter", Runnable.class);
         if (sdk >= 33) requireField(RECORD, "isSdkSandbox", boolean.class);
         Method amsStart = method(AMS, "startService", ComponentName.class, entryStartArgs(sdk));
-        Method amsBind = method(AMS, sdk <= 32 ? "bindIsolatedService" : "bindServiceInstance",
-                int.class, bindArgs(sdk));
+        Object[] bindEntry = bindArgs(sdk);
+        Object[] deferredBind = bindEntry.clone();
+        if (sdk >= 34) deferredBind[10] = AM + "ApplicationThreadDeferred";
+        Method amsBind = methodWithFallback(AMS, sdk <= 32 ? "bindIsolatedService" : "bindServiceInstance",
+                int.class, bindEntry, deferredBind);
         if (sdk >= 33) deopt(method(AMS, "bindServiceInstance", int.class,
                 THREAD, IBinder.class, Intent.class, String.class, CONNECTION,
                 sdk < 34 ? int.class : long.class, String.class, String.class, int.class));
         Method start = method(SERVICES, "startServiceLocked", ComponentName.class, startArgs(sdk));
         Method bind = method(SERVICES, "bindServiceLocked", int.class, bindArgs(sdk));
-        Method retrieve = method(SERVICES, "retrieveServiceLocked", LOOKUP, retrieveArgs(sdk));
-        Method piStart = method(AMS + "$LocalService", "startServiceInPackage", ComponentName.class,
-                sdk < 34 ? new Object[]{int.class, Intent.class, String.class, boolean.class, String.class,
+        Method retrieve = methodWithFallback(SERVICES, "retrieveServiceLocked", LOOKUP, retrieveArgs(sdk),
+                append(retrieveArgs(sdk), AM + "ProcessRecord", String.class));
+        Object[] piArgs = sdk < 34 ? new Object[]{int.class, Intent.class, String.class, boolean.class, String.class,
                         String.class, int.class, boolean.class, IBinder.class}
                         : new Object[]{int.class, Intent.class, String.class, boolean.class, String.class,
-                                String.class, int.class, PRIVILEGES});
+                                String.class, int.class, PRIVILEGES};
+        Object[] threadedPiArgs = new Object[piArgs.length + 1];
+        threadedPiArgs[0] = THREAD;
+        System.arraycopy(piArgs, 0, threadedPiArgs, 1, piArgs.length);
+        Method piStart = methodWithFallback(AMS + "$LocalService", "startServiceInPackage", ComponentName.class, piArgs, threadedPiArgs);
+        threadedPiService = piStart.getParameterTypes()[0].getName().equals(THREAD);
         handleUser = method(USER_CONTROLLER, "handleIncomingUser", int.class, int.class, int.class,
                 int.class, boolean.class, int.class, String.class, String.class);
-        associate = method(AMS, "validateAssociationAllowedLocked", boolean.class, associationArgs(sdk));
-        restarter = method(SERVICES + "$ServiceRestarter", "setService", void.class, RECORD);
+        associate = methodWithFallback(AMS, "validateAssociationAllowedLocked", boolean.class, associationArgs(sdk),
+                new Object[]{int.class, int.class, int.class, Bundle.class, String.class, String.class});
+        reorderedAssociation = associate.getParameterTypes()[0] == int.class;
+        restarter = CakeReflection.findMethodExactIfExists(CakeReflection.findClass(SERVICES + "$ServiceRestarter", classLoader),
+                "setService", RECORD);
+        inlinedRestarter = restarter == null;
+        if (inlinedRestarter) restarter = method(SERVICES, "generateAdditionalSeInfoFromService", String.class, Intent.class, RECORD);
         for (Method required : new Method[]{amsStart, amsBind, piStart, start, bind, retrieve, handleUser, associate, restarter}) {
             deopt(required);
         }
@@ -189,8 +205,10 @@ public final class ServiceStartGateHook extends ComponentGateHook {
         try {
             var args = chain.getArgs();
             var pi = PendingIntentDispatchHook.current();
-            if (pi != null && pi.isService((int) args.get(0), args.get(4), (boolean) args.get(3))) {
-                next = new Entry((Intent) args.get(1), pi.appThread(), pi.uid(), pi.pid(), false, pi, null, null, null, null, null);
+            int offset = threadedPiService ? 1 : 0;
+            if (pi != null && (!threadedPiService || args.get(0) == pi.appThread())
+                    && pi.isService((int) args.get(offset), args.get(offset + 4), (boolean) args.get(offset + 3))) {
+                next = new Entry((Intent) args.get(offset + 1), pi.appThread(), pi.uid(), pi.pid(), false, pi, null, null, null, null, null);
             }
         } catch (Throwable ignored) { /* uncorrelated system operation */ }
         Entry previous = entries.get();
@@ -217,7 +235,7 @@ public final class ServiceStartGateHook extends ComponentGateHook {
                 CallerState caller = classify(entry, args.get(0), intent, binding, ams);
                 PendingIntentDispatchHook.Dispatch pi = null;
                 if (!binding && entry != null && entry.intent == intent && entry.pi != null
-                        && entry.pi == PendingIntentDispatchHook.current() && args.get(0) == null
+                        && entry.pi == PendingIntentDispatchHook.current() && args.get(0) == (threadedPiService ? entry.pi.appThread() : null)
                         && (int) args.get(3) == -1 && entry.pi.isService((int) args.get(4), args.get(6), foreground)) {
                     pi = entry.pi;
                     caller = PendingIntentDispatchHook.automatic(pi) ? CallerState.BACKGROUND
@@ -278,7 +296,7 @@ public final class ServiceStartGateHook extends ComponentGateHook {
             return CallerState.UNKNOWN;
         Object process = CakeReflection.callMethod(ams, "getRecordForAppLOSP", thread);
         if (process == null) return CallerState.UNKNOWN;
-        return ComponentCaller.fromWindowProcess(CakeReflection.callMethod(process, "getWindowProcessController"),
+        return ComponentCaller.fromWindowProcess(ProcessIdentityAdapter.windowProcess(process),
                 entry.uid, entry.pid, thread, null);
     }
 
@@ -288,7 +306,7 @@ public final class ServiceStartGateHook extends ComponentGateHook {
         Object process;
         synchronized (pids) { process = CakeReflection.callMethod(pids, "get", pid); }
         if (process == null || CakeReflection.getIntField(process, "uid") != uid) return CallerState.UNKNOWN;
-        return ComponentCaller.fromWindowProcess(CakeReflection.callMethod(process, "getWindowProcessController"),
+        return ComponentCaller.fromWindowProcess(ProcessIdentityAdapter.windowProcess(process),
                 uid, pid, thread, null);
     }
 
@@ -347,11 +365,12 @@ public final class ServiceStartGateHook extends ComponentGateHook {
         boolean block = false;
         try {
             var args = chain.getArgs();
-            if (lookup.uid != (int) args.get(1) || !java.util.Objects.equals(lookup.pkg, args.get(0))) return result;
+            if (lookup.uid != (int) args.get(reorderedAssociation ? 0 : 1)
+                    || !java.util.Objects.equals(lookup.pkg, args.get(reorderedAssociation ? 4 : 0))) return result;
             Object record = existing(operation, lookup.user);
-            if (record != null && args.get(2).equals(CakeReflection.getObjectField(record, "packageName"))) {
+            if (record != null && java.util.Objects.equals(args.get(reorderedAssociation ? 5 : 2), CakeReflection.getObjectField(record, "packageName"))) {
                 ServiceInfo info = (ServiceInfo) CakeReflection.getObjectField(record, "serviceInfo");
-                if (info != null && info.applicationInfo != null && info.applicationInfo.uid == (int) args.get(3)) {
+                if (info != null && info.applicationInfo != null && info.applicationInfo.uid == (int) args.get(reorderedAssociation ? 1 : 3)) {
                     block = denied(operation, record);
                 }
             }
@@ -366,8 +385,10 @@ public final class ServiceStartGateHook extends ComponentGateHook {
         if (lookup != null && lookup.user >= 0) {
             boolean block = false;
             try {
-                Object record = chain.getArgs().get(0);
-                if (record != null && CakeReflection.getObjectField(record, "restarter") == chain.getThisObject())
+                Object record = chain.getArgs().get(inlinedRestarter ? 1 : 0);
+                if (record != null && (inlinedRestarter ? chain.getThisObject() == operation.services
+                        && chain.getArgs().get(0) == operation.intent
+                        : CakeReflection.getObjectField(record, "restarter") == chain.getThisObject()))
                     block = denied(operation, record);
             } catch (Throwable ignored) { /* platform keeps normal registration */ }
             if (block) throw new Refusal(lookup);

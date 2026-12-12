@@ -6,20 +6,21 @@ import android.os.Process;
 
 import nep.timeline.cirno.reflect.CakeReflection;
 import nep.timeline.cirno.services.BackgroundStartPolicy.CallerState;
+import nep.timeline.cirno.services.ProcessIdentityAdapter;
 
 final class ComponentCaller {
     private ComponentCaller() {}
 
     static CallerState fromWindowProcess(Object windowProcess, int uid, int pid, Object thread, Object source) {
-        if (windowProcess == null || pid <= 0 || (int) CakeReflection.callMethod(windowProcess, "getPid") != pid
+        if (windowProcess == null || pid <= 0 || ProcessIdentityAdapter.pid(windowProcess) != pid
                 || CakeReflection.getIntField(windowProcess, "mUid") != uid) return CallerState.UNKNOWN;
         ApplicationInfo app = (ApplicationInfo) CakeReflection.getObjectField(windowProcess, "mInfo");
         if (app == null || app.uid != uid || !ordinary(uid, app.packageName)) return CallerState.UNKNOWN;
-        Object actualThread = CakeReflection.callMethod(windowProcess, "getThread");
+        Object actualThread = ProcessIdentityAdapter.thread(windowProcess);
         if (!(actualThread instanceof IInterface current) || !current.asBinder().isBinderAlive()) return CallerState.UNKNOWN;
         if (thread != null && (!(thread instanceof IInterface expected) || current.asBinder() != expected.asBinder()))
             return CallerState.UNKNOWN;
-        if ((boolean) CakeReflection.callMethod(windowProcess, "hasVisibleActivities")) return CallerState.FOREGROUND;
+        if (ProcessIdentityAdapter.hasVisibleActivities(windowProcess)) return CallerState.FOREGROUND;
         if (source != null && CakeReflection.getObjectField(source, "app") == windowProcess
                 && !CakeReflection.getBooleanField(source, "finishing")
                 && (boolean) CakeReflection.callMethod(source, "isVisible")) return CallerState.FOREGROUND;

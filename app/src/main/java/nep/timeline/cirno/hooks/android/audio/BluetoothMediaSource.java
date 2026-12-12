@@ -10,6 +10,7 @@ import android.os.IInterface;
 import nep.timeline.cirno.reflect.CakeReflection;
 import nep.timeline.cirno.services.BackgroundStartRuntime;
 import nep.timeline.cirno.services.ProcessService;
+import nep.timeline.cirno.services.ProcessIdentityAdapter;
 
 /** Installed Bluetooth identity is queried off platform locks; dispatch only reads the snapshot. */
 public final class BluetoothMediaSource {
@@ -75,9 +76,9 @@ public final class BluetoothMediaSource {
         var app = (ApplicationInfo) CakeReflection.getObjectField(raw, "info");
         if (app == null || app.uid != uid || !PACKAGE.equals(app.packageName)
                 || CakeReflection.getLongField(app, "longVersionCode") != snapshot.version()
-                || !(CakeReflection.callMethod(raw, "getThread") instanceof IInterface thread)) return null;
+                || !(ProcessIdentityAdapter.thread(raw) instanceof IInterface thread)) return null;
         IBinder binder = thread.asBinder();
-        long sequence = (long) CakeReflection.callMethod(raw, "getStartSeq");
+        long sequence = ProcessIdentityAdapter.startSeq(raw);
         return binder != null && binder.isBinderAlive() && sequence > 0
                 ? new Caller(snapshot, raw, binder, sequence, pid) : null;
     }
