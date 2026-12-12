@@ -9,7 +9,7 @@ import static org.junit.Assert.*;
 public class RecordingMonitorCallbackTest {
     @Test public void captureFailureStillRunsOriginalOnceAndPreservesNullNoChange() throws Throwable {
         var hook = new RecordingMonitorHook(getClass().getClassLoader());
-        for (var callback : List.of(hook.track(), hook.update())) {
+        for (var callback : List.of(hook.track(false), hook.update())) {
             int[] calls = {0};
             assertNull(callback.call(chain(calls, null, null)));
             assertEquals(1, calls[0]);
@@ -18,7 +18,7 @@ public class RecordingMonitorCallbackTest {
 
     @Test public void captureFailureDoesNotReplaceOriginalExceptionOrRetry() throws Throwable {
         var hook = new RecordingMonitorHook(getClass().getClassLoader());
-        for (var callback : List.of(hook.track(), hook.update())) {
+        for (var callback : List.of(hook.track(false), hook.update())) {
             int[] calls = {0};
             RuntimeException failure = new RuntimeException("platform");
             try { callback.call(chain(calls, null, failure)); fail(); }
@@ -30,7 +30,7 @@ public class RecordingMonitorCallbackTest {
     @Test public void successfulReturnSurvivesPostCaptureFailure() throws Throwable {
         var hook = new RecordingMonitorHook(getClass().getClassLoader());
         int[] calls = {0};
-        assertEquals(42, hook.track().call(chain(calls, 42, null)));
+        assertEquals(42, hook.track(false).call(chain(calls, 42, null)));
         assertEquals(1, calls[0]);
     }
 

@@ -112,13 +112,8 @@ public final class ActivityStartGateHook extends ComponentGateHook {
                 boolean.class, boolean.class, PROCESS, RECORD, TASK};
         permission = methodWithFallback(SUPERVISOR, "checkStartAnyActivityPermission", boolean.class,
                 permissionArgs, Arrays.copyOf(permissionArgs, permissionArgs.length - 1));
-        var signature = new ArrayList<>(Arrays.asList(Intent.class, android.content.pm.ResolveInfo.class,
-                ActivityInfo.class, String.class, TASK));
-        if (sdk >= 34) signature.add(FRAGMENT);
-        signature.addAll(Arrays.asList(int.class, int.class, ActivityOptions.class));
-        if (sdk >= 35) signature.add(AREA);
-        if (sdk >= 36) signature.add(boolean.class);
-        redirect = method(INTERCEPTOR, "intercept", boolean.class, signature.toArray());
+        redirect = methodWithFallback(INTERCEPTOR, "intercept", boolean.class,
+                redirectArgs(sdk), redirectArgs(Math.min(sdk, 36)));
         for (int i = 0; i < INTERCEPTS.length; i++) {
             systemIntercepts[i] = CakeReflection.findMethodExactIfExists(CakeReflection.findClass(INTERCEPTOR, classLoader), INTERCEPTS[i]);
             if (systemIntercepts[i] != null) {
@@ -181,6 +176,17 @@ public final class ActivityStartGateHook extends ComponentGateHook {
                 int.class, RECORD, SESSION, INTERACTOR, boolean.class};
         return new Object[]{RECORD, ActivityOptions.class, TASK, FRAGMENT, int.class, RECORD, SESSION,
                 INTERACTOR, sdk >= 37 ? VERDICT : int.class, int.class};
+    }
+
+    static Object[] redirectArgs(int sdk) {
+        var signature = new ArrayList<>(Arrays.asList(Intent.class, android.content.pm.ResolveInfo.class,
+                ActivityInfo.class, String.class, TASK));
+        if (sdk >= 34) signature.add(FRAGMENT);
+        signature.addAll(Arrays.asList(int.class, int.class, ActivityOptions.class));
+        if (sdk >= 35) signature.add(AREA);
+        if (sdk >= 36) signature.add(boolean.class);
+        if (sdk >= 37) signature.add(boolean.class);
+        return signature.toArray();
     }
 
     private static Object[] append(Object[] first, Object... rest) {

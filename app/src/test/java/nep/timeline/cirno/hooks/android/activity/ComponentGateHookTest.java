@@ -107,6 +107,31 @@ public class ComponentGateHookTest {
         assertArrayEquals(initial, ActivityStartGateHook.initialArgs(38));
     }
 
+    @Test public void activityInterceptorSignaturesPreserveLegacyArgumentsAndAddComponentSpecified() {
+        Object[] legacy = {Intent.class, android.content.pm.ResolveInfo.class,
+                android.content.pm.ActivityInfo.class, String.class, "com.android.server.wm.Task",
+                int.class, int.class, ActivityOptions.class};
+        for (int sdk = 31; sdk <= 33; sdk++)
+            assertArrayEquals(legacy, ActivityStartGateHook.redirectArgs(sdk));
+        Object[] fourteen = {Intent.class, android.content.pm.ResolveInfo.class,
+                android.content.pm.ActivityInfo.class, String.class, "com.android.server.wm.Task",
+                "com.android.server.wm.TaskFragment", int.class, int.class, ActivityOptions.class};
+        assertArrayEquals(fourteen, ActivityStartGateHook.redirectArgs(34));
+        var fifteen = ActivityStartGateHook.redirectArgs(35);
+        assertEquals(10, fifteen.length);
+        assertArrayEquals(fourteen, java.util.Arrays.copyOf(fifteen, fourteen.length));
+        assertEquals("com.android.server.wm.TaskDisplayArea", fifteen[9]);
+        var sixteen = ActivityStartGateHook.redirectArgs(36);
+        assertEquals(11, sixteen.length);
+        assertArrayEquals(fifteen, java.util.Arrays.copyOf(sixteen, fifteen.length));
+        assertSame(boolean.class, sixteen[10]);
+        var seventeen = ActivityStartGateHook.redirectArgs(37);
+        assertEquals(12, seventeen.length);
+        assertArrayEquals(sixteen, java.util.Arrays.copyOf(seventeen, sixteen.length));
+        assertSame(boolean.class, seventeen[11]);
+        assertArrayEquals(seventeen, ActivityStartGateHook.redirectArgs(38));
+    }
+
     @Test public void androidSeventeenServiceAssociationUsesTypeAndExtrasOverload() {
         Object[] legacy = {String.class, int.class, String.class, int.class};
         assertArrayEquals(legacy, ServiceStartGateHook.associationArgs(31));
