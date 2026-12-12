@@ -22,6 +22,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import nep.timeline.cirno.GlobalVars
 import nep.timeline.cirno.R
+import nep.timeline.cirno.log.Diagnostics
 import nep.timeline.cirno.configs.settings.GlobalSettings
 import nep.timeline.cirno.provide.BatteryOptimizationBinder
 import nep.timeline.cirno.ui.app.KeyColors
@@ -436,7 +437,8 @@ fun rememberSettingsBackupLaunchers(holder: SettingsStateHolder): SettingsBackup
                 try {
                     ConfigBackupZipUtils.writeBackupZip(context.contentResolver, uri, globalJson, applicationJson)
                     backupSuccessText
-                } catch (_: Throwable) {
+                } catch (error: Throwable) {
+                    Diagnostics.warnUi("ui side 配置备份失败", error)
                     backupFailedText
                 }
             }
@@ -470,7 +472,8 @@ fun rememberSettingsBackupLaunchers(holder: SettingsStateHolder): SettingsBackup
                         ConfigBackupZipUtils.RestoreError.INVALID_JSON -> restoreFailedJsonText
                         ConfigBackupZipUtils.RestoreError.IO_ERROR -> restoreFailedIoText
                     } to false
-                } catch (_: Throwable) {
+                } catch (error: Throwable) {
+                    Diagnostics.warnUi("ui side 配置恢复失败", error)
                     restoreFailedUnknownText to false
                 }
             }

@@ -11,7 +11,7 @@ import io.github.libxposed.api.XposedInterface;
 import nep.timeline.cirno.framework.HookTarget;
 import nep.timeline.cirno.framework.MethodHook;
 import nep.timeline.cirno.framework.XposedInstance;
-import nep.timeline.cirno.log.Log;
+import nep.timeline.cirno.log.Diagnostics;
 import nep.timeline.cirno.reflect.CakeHooker;
 import nep.timeline.cirno.services.ServiceExecutionAdapter;
 import nep.timeline.cirno.services.ServiceExecutionEvidence;
@@ -62,7 +62,10 @@ public final class ServiceExecutionHook extends MethodHook {
             Caller current;
             try {
                 current = new Caller(chain.getArgs().get(0), Binder.getCallingUid(), Binder.getCallingPid());
-            } catch (Throwable ignored) { current = new Caller(null, -1, -1); }
+            } catch (Throwable error) {
+                Diagnostics.warn("服务执行调用方采集失败", error);
+                current = new Caller(null, -1, -1);
+            }
             return withCaller(caller, current, chain::proceed);
         }
         String name = spec.name();
@@ -110,7 +113,7 @@ public final class ServiceExecutionHook extends MethodHook {
     static Object observe(XposedInterface.Chain chain, Observation observation, boolean successOnly) throws Throwable {
         Runnable after = null;
         try { after = observation.before(); }
-        catch (Throwable ignored) { /* Instrumentation cannot replace platform behavior. */ }
+        catch (Throwable error) { Diagnostics.warn("服务执行前置观察失败", error); }
         boolean success = false;
         try {
             Object result = chain.proceed();
@@ -119,7 +122,7 @@ public final class ServiceExecutionHook extends MethodHook {
         } finally {
             if (after != null && (!successOnly || success)) {
                 try { after.run(); }
-                catch (Throwable ignored) { /* Preserve the original result or exception. */ }
+                catch (Throwable error) { Diagnostics.warn("服务执行后置观察失败", error); }
             }
         }
     }

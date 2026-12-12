@@ -6,6 +6,7 @@ import android.os.Binder;
 import nep.timeline.cirno.framework.HookTarget;
 import nep.timeline.cirno.framework.MethodHook;
 import nep.timeline.cirno.reflect.CakeHooker;
+import nep.timeline.cirno.log.Diagnostics;
 import nep.timeline.cirno.services.LocationRegistrationAdapter;
 import nep.timeline.cirno.services.LocationRequestScope;
 
@@ -26,7 +27,7 @@ public class ListenerRegisterHook extends MethodHook {
             try {
                 scope = new LocationRequestScope(Binder.getCallingUid(), Binder.getCallingPid(),
                         chain.getArgs().get(listenerIndex));
-            } catch (Throwable ignored) { }
+            } catch (Throwable error) { Diagnostics.warn("定位请求上下文采集失败", error); }
             try {
                 return chain.proceed();
             } finally {

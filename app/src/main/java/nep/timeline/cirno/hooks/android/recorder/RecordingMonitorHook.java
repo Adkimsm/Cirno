@@ -13,6 +13,7 @@ import nep.timeline.cirno.framework.HookTarget;
 import nep.timeline.cirno.framework.MethodHook;
 import nep.timeline.cirno.framework.XposedInstance;
 import nep.timeline.cirno.log.Log;
+import nep.timeline.cirno.log.Diagnostics;
 import nep.timeline.cirno.reflect.CakeHooker;
 import nep.timeline.cirno.services.RecordingAdapter;
 import nep.timeline.cirno.services.RecordingEvidence;
@@ -98,7 +99,7 @@ public final class RecordingMonitorHook extends MethodHook {
                 uid = Binder.getCallingUid();
                 owner = RecordingEvidence.owner(uid, Binder.getCallingPid());
             }
-            catch (Throwable ignored) { }
+            catch (Throwable error) { Diagnostics.warn("录音调用方采集失败", error); }
             Object result = chain.proceed();
             try {
                 if (result instanceof Integer id && id != -1) {
@@ -110,7 +111,7 @@ public final class RecordingMonitorHook extends MethodHook {
                                 adapter.capture(state), owner, uid, expected);
                     }
                 }
-            } catch (Throwable ignored) { RecordingEvidence.captureFailed(); }
+            } catch (Throwable error) { RecordingEvidence.captureFailed("trackRecorder", error); }
             return result;
         };
     }
@@ -120,7 +121,10 @@ public final class RecordingMonitorHook extends MethodHook {
             // If the contract cannot be read, run the original once, without new evidence.
             List<?> states;
             try { states = adapter.states(chain.getThisObject()); }
-            catch (Throwable ignored) { return chain.proceed(); }
+            catch (Throwable error) {
+                Diagnostics.warn("录音 updateSnapshot 状态列表读取失败", error);
+                return chain.proceed();
+            }
             synchronized (states) {
                 Object before = null;
                 int event = -1, riid = -1;
@@ -131,7 +135,7 @@ public final class RecordingMonitorHook extends MethodHook {
                     riid = (int) chain.getArgs().get(1);
                     config = (AudioRecordingConfiguration) chain.getArgs().get(2);
                     before = adapter.find(states, riid, config);
-                } catch (Throwable ignored) { RecordingEvidence.captureFailed(); }
+                } catch (Throwable error) { RecordingEvidence.captureFailed("updateSnapshot 前置采集", error); }
                 Object result = chain.proceed();
                 try {
                     if (event >= 0 && event <= 3) {
@@ -140,7 +144,7 @@ public final class RecordingMonitorHook extends MethodHook {
                                 after == null ? null : adapter.capture(after), event, riid,
                                 config != null, RecordingRequestScope.current(), expected);
                     }
-                } catch (Throwable ignored) { }
+                } catch (Throwable error) { Diagnostics.warn("录音 updateSnapshot 后置采集失败", error); }
                 return result;
             }
         };
@@ -187,7 +191,7 @@ public final class RecordingMonitorHook extends MethodHook {
                     if (!isActive() || callback.throwable != null || callback.getThisObject() != errorSource
                             || !Integer.valueOf(100).equals(callback.getArgs()[0])) return; // AUDIO_STATUS_SERVER_DIED
                     try { RecordingEvidence.audioServerDied(monitor.get(owner.get(callback.getThisObject()))); }
-                    catch (ReflectiveOperationException ignored) { RecordingEvidence.captureFailed(); }
+                    catch (ReflectiveOperationException error) { RecordingEvidence.captureFailed("audioServerDied", error); }
                 }
             }) == null) return;
             RecordingEvidence.ready(adapter);

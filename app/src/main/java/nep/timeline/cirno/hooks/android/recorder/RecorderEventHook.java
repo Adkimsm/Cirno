@@ -6,6 +6,7 @@ import android.os.Build;
 import java.util.List;
 
 import nep.timeline.cirno.reflect.CakeHooker;
+import nep.timeline.cirno.log.Diagnostics;
 import nep.timeline.cirno.framework.HookTarget;
 import nep.timeline.cirno.framework.MethodHook;
 import nep.timeline.cirno.framework.XposedInstance;
@@ -43,7 +44,7 @@ public class RecorderEventHook extends MethodHook {
                         (int) chain.getArgs().get(0), (int) chain.getArgs().get(1),
                         RecordingEvidence.generation(), RecordingEvidence.clientIdentity(
                                 (int) chain.getArgs().get(0)));
-            } catch (Throwable ignored) { }
+            } catch (Throwable error) { Diagnostics.warn("录音请求上下文采集失败", error); }
             try { return chain.proceed(); }
             finally { if (scope != null) scope.close(); }
         };

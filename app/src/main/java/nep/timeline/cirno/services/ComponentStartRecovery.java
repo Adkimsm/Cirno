@@ -12,6 +12,7 @@ import java.util.Map;
 
 import nep.timeline.cirno.entity.AppRecord;
 import nep.timeline.cirno.entity.AppState;
+import nep.timeline.cirno.log.Diagnostics;
 import nep.timeline.cirno.threads.FreezerHandler;
 import nep.timeline.cirno.virtuals.ProcessRecord;
 
@@ -126,8 +127,10 @@ public final class ComponentStartRecovery {
                     FreezerService.thaw(record);
                 }
                 if (record.isFrozen()) BackgroundStartProtection.cancel(request.lease());
-            } catch (Throwable ignored) {
+            } catch (Throwable error) {
                 BackgroundStartProtection.cancel(request.lease());
+                Diagnostics.warn("组件启动异步恢复失败", owner.packageName() + " user=" + owner.user()
+                        + " kind=" + owner.kind(), error);
             } finally {
                 if (request.lease().isSameEpoch() && AppService.peek(owner.packageName(), owner.user()) == record
                         && record.getAppState() == request.state())

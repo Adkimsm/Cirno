@@ -6,6 +6,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import nep.timeline.cirno.entity.AppRecord;
 import nep.timeline.cirno.hooks.android.broadcast.InteractionBroadcastHook;
 import nep.timeline.cirno.log.Log;
+import nep.timeline.cirno.log.Diagnostics;
 import nep.timeline.cirno.reflect.CakeReflection;
 import nep.timeline.cirno.threads.FreezerHandler;
 import nep.timeline.cirno.utils.FrozenRW;
@@ -226,6 +227,7 @@ public class ProcessService {
             int uid = CakeReflection.getIntField(record, "uid");
             return getProcessRecord(processName, uid);
         } catch (Throwable e) {
+            Diagnostics.warn("进程缓存身份读取失败", e);
             return null;
         }
     }

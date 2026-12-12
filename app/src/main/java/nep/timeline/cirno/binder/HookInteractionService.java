@@ -26,6 +26,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import nep.timeline.cirno.hooks.android.broadcast.InteractionBroadcastHook;
 import nep.timeline.cirno.hooks.android.audio.BluetoothMediaSource;
 import nep.timeline.cirno.log.Log;
+import nep.timeline.cirno.log.Diagnostics;
 import nep.timeline.cirno.master.AndroidHooks;
 import nep.timeline.cirno.reflect.CakeReflection;
 import nep.timeline.cirno.services.ActivityManagerService;
@@ -129,7 +130,7 @@ public final class HookInteractionService extends IHookInteractionService.Stub {
             if (isCurrent()) notifications = source;
             updateReadiness();
         } catch (Throwable error) {
-            Log.w("Notification interaction source unavailable", error);
+            Diagnostics.warn("Notification interaction source unavailable", error);
             updateReadiness();
         }
     }
@@ -302,7 +303,8 @@ public final class HookInteractionService extends IHookInteractionService.Stub {
                 if (threadBinder == null || !threadBinder.isBinderAlive()) return null;
                 return new InteractionSessions.Host(host, uid, pid, record, startSeq, threadBinder);
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable error) {
+            Diagnostics.warn("交互宿主身份读取失败", error);
             return null;
         }
     }

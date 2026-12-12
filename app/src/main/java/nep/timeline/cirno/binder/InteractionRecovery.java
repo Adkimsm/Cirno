@@ -13,6 +13,7 @@ import java.util.function.BooleanSupplier;
 import nep.timeline.cirno.services.AppService;
 import nep.timeline.cirno.entity.AppRecord;
 import nep.timeline.cirno.entity.AppState;
+import nep.timeline.cirno.log.Diagnostics;
 import nep.timeline.cirno.services.BackgroundStartProtection;
 import nep.timeline.cirno.services.FreezerService;
 import nep.timeline.cirno.services.ProcessService;
@@ -40,7 +41,9 @@ final class InteractionRecovery {
 
         void cancel() {
             try { nep.timeline.cirno.services.ComponentStartRecovery.cancel(lease); }
-            catch (Throwable ignored) { /* normal freeze scheduling remains available */ }
+            catch (Throwable error) {
+                Diagnostics.warn("交互恢复取消失败", target.packageName() + " user=" + target.userId(), error);
+            }
         }
     }
 
@@ -103,8 +106,10 @@ final class InteractionRecovery {
             }
             // One worker task and one total deadline for the complete ordered operation.
             boolean posted = FreezerHandler.handler.post(() -> {
+                String targetContext = "";
                 try {
                     for (var recovery : recoveries) {
+                        targetContext = recovery.target().packageName() + " user=" + recovery.target().userId();
                         var record = recovery.record();
                         if (record == null) continue;
                         synchronized (record) {
@@ -128,8 +133,9 @@ final class InteractionRecovery {
                         }
                     }
                     recovered.set(current.getAsBoolean());
-                } catch (Throwable ignored) {
+                } catch (Throwable error) {
                     // Recovery failure must neither authorize the dispatch nor kill the freezer worker.
+                    Diagnostics.warn("交互解冻恢复失败", targetContext, error);
                 } finally { done.countDown(); }
             });
             if (!posted) {
@@ -147,6 +153,7 @@ final class InteractionRecovery {
             Thread.currentThread().interrupt();
         } catch (Throwable rejected) {
             cancel.run();
+            Diagnostics.warn("交互恢复准备失败", "kind=" + kind, rejected);
             return new Result(InteractionProtocol.INVALID);
         }
         cancel.run();

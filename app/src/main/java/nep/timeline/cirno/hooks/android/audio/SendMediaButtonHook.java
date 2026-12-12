@@ -21,6 +21,7 @@ import nep.timeline.cirno.framework.HookTarget;
 import nep.timeline.cirno.framework.MethodHook;
 import nep.timeline.cirno.framework.XposedInstance;
 import nep.timeline.cirno.log.Log;
+import nep.timeline.cirno.log.Diagnostics;
 import nep.timeline.cirno.reflect.CakeHooker;
 import nep.timeline.cirno.reflect.CakeReflection;
 import nep.timeline.cirno.services.BackgroundStartRuntime;
@@ -265,7 +266,7 @@ public class SendMediaButtonHook extends MethodHook {
                             CakeReflection.getIntField(record, "mOwnerPid"));
                 }
             } catch (Throwable error) {
-                MediaControlRecovery.warn("媒体控制证据不可读，跳过本次恢复");
+                Diagnostics.warn("媒体控制证据不可读，跳过本次恢复", error);
             }
             // Original exceptions propagate unchanged. Never retry proceed after an exception.
             try {
@@ -552,7 +553,7 @@ public class SendMediaButtonHook extends MethodHook {
                         event.getRepeatCount(), event.getDeviceId(), BackgroundStartRuntime.currentEpoch()),
                          (hardwareReady || bluetoothReady) && dispatchedEvent(event, (int) args.get(2), (int) args.get(1)));
             } catch (Throwable error) {
-                MediaControlRecovery.warn("媒体 dispatch 证据不可读，未建立来源关联");
+                Diagnostics.warn("媒体 dispatch 证据不可读，未建立来源关联", error);
             }
             if (scope == null) scope = MediaDispatchScope.dispatch(null, false);
             try {

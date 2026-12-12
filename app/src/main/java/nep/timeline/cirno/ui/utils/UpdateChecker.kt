@@ -6,6 +6,7 @@ import com.google.gson.JsonObject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import nep.timeline.cirno.BuildConfig
+import nep.timeline.cirno.log.Diagnostics
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -71,7 +72,8 @@ object UpdateChecker {
                 changelog = changelog,
                 publishedAt = publishedAt
             )
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            Diagnostics.warnUi("ui side 更新检查失败", error)
             null
         }
     }

@@ -3,6 +3,7 @@ package nep.timeline.cirno.ui.utils
 import com.google.gson.Gson
 import com.google.gson.JsonParser
 import nep.timeline.cirno.provide.StatusBinder
+import nep.timeline.cirno.log.Diagnostics
 
 object HookStatusRepository {
     data class HookStatusSnapshot(
@@ -40,7 +41,8 @@ object HookStatusRepository {
                 availableHookTypes = obj.get("available_hook_types")?.asJsonArray?.map { it.asString } ?: emptyList(),
                 packetAvailable = obj.get("packet_available")?.asBoolean ?: false,
             )
-        } catch (_: Throwable) {
+        } catch (error: Throwable) {
+            Diagnostics.warnUi("ui side hook 状态快照读取失败", error)
             HookStatusSnapshot(statusBinderAvailable = false)
         }
     }
@@ -49,7 +51,8 @@ object HookStatusRepository {
         val status = StatusBinder.getInstance() ?: return false
         return try {
             status.isPacketAvailable
-        } catch (_: Throwable) {
+        } catch (error: Throwable) {
+            Diagnostics.warnUi("ui side 网络包功能状态读取失败", error)
             false
         }
     }
@@ -58,7 +61,8 @@ object HookStatusRepository {
         val status = StatusBinder.getInstance() ?: return null
         return try {
             status.hookVersion.takeIf { !it.isNullOrBlank() }
-        } catch (_: Throwable) {
+        } catch (error: Throwable) {
+            Diagnostics.warnUi("ui side hook 版本读取失败", error)
             null
         }
     }

@@ -11,6 +11,7 @@ import nep.timeline.cirno.entity.AppRecord;
 import nep.timeline.cirno.entity.AppState;
 import nep.timeline.cirno.entity.ServiceExecutionSnapshot;
 import nep.timeline.cirno.log.Log;
+import nep.timeline.cirno.log.Diagnostics;
 import nep.timeline.cirno.threads.FreezerHandler;
 import nep.timeline.cirno.virtuals.ProcessRecord;
 
@@ -70,7 +71,7 @@ public final class ServiceExecutionEvidence {
         try {
             Object ams = ActivityManagerService.getInstance();
             if (ams != null) system = adapter.handler(ams);
-        } catch (ReflectiveOperationException error) { warn("AMS handler 不可读"); }
+        } catch (ReflectiveOperationException error) { Diagnostics.warn("服务执行保护: AMS handler 不可读", error); }
         return system != null;
     }
 
@@ -86,12 +87,12 @@ public final class ServiceExecutionEvidence {
         if (ams == null) return null;
         ServiceExecutionIndex.Row before;
         try { before = adapter.capture(ams, token); }
-        catch (ReflectiveOperationException | RuntimeException error) { failedCapture(token); return null; }
+        catch (ReflectiveOperationException | RuntimeException error) { failedCapture(token, "beforeBump", error); return null; }
         return () -> {
             try {
                 var after = adapter.capture(ams, token);
                 if (ServiceExecutionIndex.newBump(before, after)) observe(after, true);
-            } catch (ReflectiveOperationException | RuntimeException error) { failedCapture(token); }
+            } catch (ReflectiveOperationException | RuntimeException error) { failedCapture(token, "afterBump", error); }
         };
     }
 
@@ -100,7 +101,7 @@ public final class ServiceExecutionEvidence {
         if (ams == null) return null;
         ServiceExecutionIndex.Row before;
         try { before = adapter.capture(ams, token); }
-        catch (ReflectiveOperationException | RuntimeException error) { failedCapture(token); return null; }
+        catch (ReflectiveOperationException | RuntimeException error) { failedCapture(token, "beforeDone", error); return null; }
         if (before == null || !before.executing()) return null;
         if (client && !before.from(uid, pid)) {
             synchronized (lock) {
@@ -115,7 +116,7 @@ public final class ServiceExecutionEvidence {
                 if (!before.sameProcess(after) || !after.executing())
                     serviceGone(token, owner(before), before.sameProcess(after) ? after : null);
                 else if (after.nesting() < before.nesting()) observe(after, false);
-            } catch (ReflectiveOperationException | RuntimeException error) { failedCapture(token); }
+            } catch (ReflectiveOperationException | RuntimeException error) { failedCapture(token, "afterDone", error); }
         };
     }
 
@@ -183,7 +184,7 @@ public final class ServiceExecutionEvidence {
         try {
             var row = adapter.capture(ams, token);
             if (row == null || !row.executing()) serviceGone(token, row == null ? null : owner(row), row);
-        } catch (ReflectiveOperationException | RuntimeException error) { failedCapture(token); }
+        } catch (ReflectiveOperationException | RuntimeException error) { failedCapture(token, "serviceGone", error); }
     }
 
     private void serviceGone(Object token, AppRecord fallback, ServiceExecutionIndex.Row host) {
@@ -251,14 +252,14 @@ public final class ServiceExecutionEvidence {
             if (record == null || record.getSystemRecord() != raw) return;
             synchronized (lock) { if (acceptsEvents()) refresh(record.peekAppRecord()); }
         } catch (ReflectiveOperationException error) {
-            synchronized (lock) { warn("平台执行超时重排不可读"); }
+            Diagnostics.warn("服务执行保护: 平台执行超时重排不可读", error);
         }
     }
 
-    private void failedCapture(Object token) {
+    private void failedCapture(Object token, String stage, Throwable error) {
         synchronized (lock) {
             if (!acceptsEvents()) return;
-            warn("执行证据不可读");
+            Diagnostics.warn("服务执行保护: 执行证据不可读: " + stage, error);
             var entry = index.get(token);
             if (entry != null) refresh((AppRecord) entry.owner());
         }
@@ -411,7 +412,10 @@ public final class ServiceExecutionEvidence {
                 }
             }
         } catch (ReflectiveOperationException | RuntimeException error) {
-            synchronized (lock) { if (acceptsEvents()) warn("执行快照不可读，保留已知平台期限"); }
+            synchronized (lock) {
+                if (acceptsEvents()) Diagnostics.warn("服务执行保护: 执行快照不可读，保留已知平台期限",
+                        owner.getPackageName() + " user=" + owner.getUserId(), error);
+            }
         }
     }
 
@@ -518,7 +522,10 @@ public final class ServiceExecutionEvidence {
                     }
                 }
             } catch (Throwable error) {
-                synchronized (lock) { if (acceptsEvents()) warn("服务执行恢复失败"); }
+                synchronized (lock) {
+                    if (acceptsEvents()) Diagnostics.warn("服务执行保护: 恢复失败",
+                            owner.getPackageName() + " user=" + owner.getUserId(), error);
+                }
             }
         }
     }

@@ -11,6 +11,7 @@ import nep.timeline.cirno.framework.HookTarget;
 import nep.timeline.cirno.framework.MethodHook;
 import nep.timeline.cirno.framework.XposedInstance;
 import nep.timeline.cirno.log.Log;
+import nep.timeline.cirno.log.Diagnostics;
 import nep.timeline.cirno.reflect.CakeHooker;
 import nep.timeline.cirno.reflect.CakeReflection;
 import nep.timeline.cirno.services.LocationEvidence;
@@ -88,8 +89,9 @@ public final class ProviderRegistrationHook extends MethodHook {
                     List<Object> args = chain.getArgs();
                     LocationEvidence.event(chain.getThisObject(), args.get(1),
                             args.get(sdk <= 33 ? 0 : 2), args.get(sdk <= 33 ? 2 : 3));
-                } catch (Throwable ignored) {
+                } catch (Throwable error) {
                     // Evidence failure must never replace a successful platform result.
+                    Diagnostics.warn("定位 registration 替换观察失败", error);
                 }
                 return result;
             } finally {

@@ -15,6 +15,7 @@ import nep.timeline.cirno.entity.AppRecord;
 import nep.timeline.cirno.entity.AppState;
 import nep.timeline.cirno.entity.LocationEvidenceSnapshot;
 import nep.timeline.cirno.log.Log;
+import nep.timeline.cirno.log.Diagnostics;
 import nep.timeline.cirno.reflect.CakeReflection;
 import nep.timeline.cirno.threads.FreezerHandler;
 import nep.timeline.cirno.threads.Handlers;
@@ -115,7 +116,7 @@ public final class LocationEvidence {
             if (added != null) entry = current.capture(manager, key, added);
         } catch (Throwable error) {
             failed = true;
-            warn("定位 registration 证据不可读，等待可信快照");
+            Diagnostics.warn("定位 registration 证据不可读，等待可信快照", error);
         }
         synchronized (LOCK) {
             if (!running || generation != expectedGeneration) return;
@@ -189,7 +190,7 @@ public final class LocationEvidence {
                         posted = false;
                         index.markAllUnknown(now());
                         limitPublishedLocked();
-                        warn("定位证据合并失败，降级为 UNKNOWN");
+                        Diagnostics.warn("定位证据合并失败，降级为 UNKNOWN", error);
                     }
                 }
             }
@@ -237,6 +238,7 @@ public final class LocationEvidence {
     private static void scan(long expected, long serial) {
         boolean complete = true;
         boolean raced = false;
+        String stage = "初始化";
         try {
             LocationRegistrationAdapter current;
             Object lms;
@@ -246,6 +248,7 @@ public final class LocationEvidence {
                 lms = service;
             }
             if (lms == null) {
+                stage = "获取 LocationManagerService";
                 Class<?> manager = CakeReflection.findClass("android.os.ServiceManager", null);
                 lms = CakeReflection.callStaticMethod(manager, "getService", "location");
                 if (lms == null || !lms.getClass().getName().equals(LocationRegistrationAdapter.LMS))
@@ -255,12 +258,14 @@ public final class LocationEvidence {
                     service = lms;
                 }
             }
+            stage = "读取 provider managers";
             List<?> managers = current.managers(lms);
             if (managers.size() > MANAGER_CAPACITY)
                 throw new IllegalStateException("Provider manager capacity");
             long before;
             synchronized (LOCK) { before = revision; }
             for (Object manager : managers) {
+                stage = "读取 provider registration";
                 long managerRevision;
                 List<LocationRegistrationIndex.Entry> entries;
                 synchronized (current.lock(manager)) {
@@ -270,6 +275,7 @@ public final class LocationEvidence {
                     }
                     entries = current.snapshot(manager);
                 }
+                stage = "合并 provider registration";
                 synchronized (LOCK) {
                     if (!running || generation != expected || serial != scanSerial) return;
                     if (!canApplySnapshot(expected, generation, serial, scanSerial,
@@ -284,6 +290,7 @@ public final class LocationEvidence {
                     REVISIONS.put(manager, managerRevision);
                 }
             }
+            stage = "复核存活 provider managers";
             synchronized (LOCK) {
                 if (!running || generation != expected || serial != scanSerial) return;
                 Set<Object> live = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
@@ -305,7 +312,7 @@ public final class LocationEvidence {
             synchronized (LOCK) {
                 if (running && generation == expected) index.markAllUnknown(now());
             }
-            warn("定位存活快照失败，不恢复旧 location 状态", error);
+            Diagnostics.warn("定位存活快照失败，不恢复旧 location 状态", "stage=" + stage, error);
         } finally {
             synchronized (LOCK) {
                 if (running && generation == expected) {
@@ -520,7 +527,7 @@ public final class LocationEvidence {
                     }
                 }
             } catch (Throwable error) {
-                warn("定位异步恢复失败");
+                Diagnostics.warn("定位异步恢复失败", record.getPackageName() + " user=" + record.getUserId(), error);
                 FreezerHandler.sendFreezeMessage(record);
             }
         }

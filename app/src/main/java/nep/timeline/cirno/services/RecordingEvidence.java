@@ -13,6 +13,7 @@ import nep.timeline.cirno.configs.checkers.AppConfigs;
 import nep.timeline.cirno.entity.AppRecord;
 import nep.timeline.cirno.entity.RecordingEvidenceSnapshot;
 import nep.timeline.cirno.log.Log;
+import nep.timeline.cirno.log.Diagnostics;
 import nep.timeline.cirno.reflect.CakeReflection;
 import nep.timeline.cirno.threads.FreezerHandler;
 import nep.timeline.cirno.threads.Handlers;
@@ -84,7 +85,10 @@ public final class RecordingEvidence {
                     String[] names = (String[]) method.invoke(packages);
                     if (names == null || names.length != 1 || !names[0].equals(record.getPackageName()))
                         return null;
-                } catch (ReflectiveOperationException error) { return null; }
+                } catch (ReflectiveOperationException error) {
+                    Diagnostics.warn("录音 owner 读取失败", "uid=" + uid + " pid=" + pid, error);
+                    return null;
+                }
                 if (result != null) return null; // Ambiguous shared process, not all UID packages.
                 result = new RecordingIndex.Owner(uid, pid, record, record.getAppState(), process);
             }
@@ -106,12 +110,12 @@ public final class RecordingEvidence {
         }
     }
 
-    public static void captureFailed() {
+    public static void captureFailed(String stage, Throwable error) {
         try {
             synchronized (LOCK) {
                 if (!running) return;
                 // Existing snapshots already have a fixed last-trusted deadline.
-                warn("录音回调证据不可读，等待有界可信快照");
+                Diagnostics.warn("录音回调证据不可读，等待有界可信快照: " + stage, error);
                 requestQueryLocked();
             }
         } catch (Throwable ignored) { /* Never replace a successful framework result. */ }
@@ -250,7 +254,7 @@ public final class RecordingEvidence {
                 if (!running || generation != expected) return;
                 posted = false;
                 try { publishLocked(); }
-                catch (Throwable error) { warn("录音证据合并失败，保留有界快照"); }
+                catch (Throwable error) { Diagnostics.warn("录音证据合并失败，保留有界快照", error); }
             }
         })) { posted = false; warn("录音证据任务投递失败"); }
     }
@@ -329,6 +333,7 @@ public final class RecordingEvidence {
 
     private static void query(long expected, long serial, long deadline) {
         boolean raced = false;
+        String stage = "初始化";
         try {
             RecordingAdapter currentAdapter;
             Object source;
@@ -343,6 +348,7 @@ public final class RecordingEvidence {
                 source = monitor; currentAdapter = adapter; capturedRevision = revision;
             }
             if (source == null) {
+                stage = "获取 AudioService/录音 monitor";
                 Class<?> manager = CakeReflection.findClass("android.os.ServiceManager", null);
                 Object audio = CakeReflection.callStaticMethod(manager, "getService", "audio");
                 if (audio == null || !audio.getClass().getName().equals(RecordingAdapter.AUDIO_SERVICE))
@@ -350,9 +356,11 @@ public final class RecordingEvidence {
                 source = LocationRegistrationAdapter.field(audio, "mRecordMonitor");
             }
             long capturedAt = now();
+            stage = "读取录音状态列表";
             List<RecordingIndex.Row> rows = currentAdapter.snapshot(source);
             // UID-only owner verification is done here, outside every platform/module lock.
             Map<Integer, RecordingIndex.Owner> uidOwners = new java.util.HashMap<>();
+            stage = "查询 UID 归属";
             for (RecordingIndex.Row row : rows) {
                 if (row.uid() < 0 || uidOwners.containsKey(row.uid())) continue;
                 if (uidOwners.size() >= 256) throw new IllegalStateException("Recording query owner capacity");
@@ -365,6 +373,7 @@ public final class RecordingEvidence {
                 }
                 uidOwners.put(row.uid(), owner);
             }
+            stage = "合并并发布录音证据";
             synchronized (LOCK) {
                 if (!RecordingIndex.withinQueryDeadline(now(), deadline)) {
                     if (running && generation == expected && serial == querySerial) {
@@ -420,7 +429,7 @@ public final class RecordingEvidence {
                 publishLocked();
             }
         } catch (Throwable error) {
-            warn("录音可信快照不可读，不恢复旧 recording 状态");
+            Diagnostics.warn("录音可信快照不可读，不恢复旧 recording 状态", "stage=" + stage, error);
         } finally {
             synchronized (LOCK) {
                 if (running && generation == expected && querySerial == serial) {
@@ -483,7 +492,7 @@ public final class RecordingEvidence {
                     }
                 }
             } catch (Throwable error) {
-                warn("录音异步恢复失败");
+                Diagnostics.warn("录音异步恢复失败", record.getPackageName() + " user=" + record.getUserId(), error);
                 if (record.getRecordingEvidenceSnapshot() == snapshot)
                     FreezerHandler.sendFreezeMessage(record);
             }

@@ -9,6 +9,7 @@ import java.util.Map;
 import nep.timeline.cirno.entity.AppRecord;
 import nep.timeline.cirno.entity.AppState;
 import nep.timeline.cirno.log.Log;
+import nep.timeline.cirno.log.Diagnostics;
 import nep.timeline.cirno.threads.FreezerHandler;
 import nep.timeline.cirno.virtuals.ProcessRecord;
 
@@ -131,7 +132,8 @@ public final class MediaControlRecovery {
                                 FreezerService.freezer(record);
                         }
                     } catch (Throwable failure) {
-                        warn("媒体恢复失败后的补冻失败");
+                        Diagnostics.warn("媒体恢复失败后的补冻失败",
+                                record.getPackageName() + " user=" + record.getUserId(), failure);
                     }
                 });
                 Log.e("媒体异步恢复失败", error);

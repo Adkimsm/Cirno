@@ -2,6 +2,7 @@ package nep.timeline.cirno.services;
 
 import nep.timeline.cirno.configs.checkers.AppConfigs;
 import nep.timeline.cirno.entity.AppRecord;
+import nep.timeline.cirno.log.Diagnostics;
 import nep.timeline.cirno.virtuals.ProcessRecord;
 
 /** Reads the independent current-freeze and autostart-block inputs for the pure policy. */
@@ -20,15 +21,17 @@ public final class BackgroundStartGate {
         try {
             AppRecord record = AppService.peek(packageName, userId);
             frozen = frozenState(record, targetUid);
-        } catch (Throwable ignored) {
+        } catch (Throwable error) {
             frozen = null;
+            Diagnostics.warn("后台启动冻结状态读取失败", packageName + " user=" + userId, error);
         }
 
         Boolean autostartBlocked;
         try {
             autostartBlocked = AppConfigs.isAutostartBlocked(packageName, userId);
-        } catch (Throwable ignored) {
+        } catch (Throwable error) {
             autostartBlocked = null;
+            Diagnostics.warn("后台启动自启动配置读取失败", packageName + " user=" + userId, error);
         }
 
         return BackgroundStartPolicy.evaluate(callerState, authorizedOperation, frozen,

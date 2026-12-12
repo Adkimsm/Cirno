@@ -23,6 +23,7 @@ import nep.timeline.cirno.entity.AudioEvidenceSnapshot;
 import nep.timeline.cirno.entity.AppRecord;
 import nep.timeline.cirno.handlers.AudioHandler;
 import nep.timeline.cirno.log.Log;
+import nep.timeline.cirno.log.Diagnostics;
 import nep.timeline.cirno.reflect.CakeReflection;
 import nep.timeline.cirno.threads.FreezerHandler;
 import nep.timeline.cirno.threads.Handlers;
@@ -530,8 +531,9 @@ public final class AudioPlaybackEvidence {
                 String[] packages;
                 try {
                     packages = ActivityManagerService.getPackagesForUid(uid);
-                } catch (Throwable ignored) {
+                } catch (Throwable error) {
                     snapshot.unknownUids.add(uid);
+                    Diagnostics.warn("音频播放 UID 归属查询失败", "uid=" + uid, error);
                     continue;
                 }
                 if (packages == null || packages.length != 1 || packages[0] == null
@@ -543,7 +545,7 @@ public final class AudioPlaybackEvidence {
             }
             return snapshot;
         } catch (Throwable throwable) {
-            Log.d("Audio playback snapshot unavailable", throwable);
+            Diagnostics.warn("Audio playback snapshot unavailable", throwable);
             return Snapshot.unknown();
         }
     }
@@ -615,7 +617,7 @@ public final class AudioPlaybackEvidence {
                     }
                 }
             } catch (Throwable throwable) {
-                Log.d("Active media session snapshot unavailable for user=" + userId, throwable);
+                Diagnostics.warn("Active media session snapshot unavailable", "user=" + userId, throwable);
             }
         }
     }
