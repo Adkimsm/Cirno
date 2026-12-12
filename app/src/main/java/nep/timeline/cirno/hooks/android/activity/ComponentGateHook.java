@@ -53,10 +53,14 @@ abstract class ComponentGateHook extends MethodHook {
         return method;
     }
 
-    final Method methodWithFallback(String owner, String name, Object returns, Object[] primary, Object[] fallback) {
+    final Method methodWithFallback(String owner, String name, Object returns, Object[]... candidates) {
         Class<?> ownerType = CakeReflection.findClass(owner, classLoader);
-        Method found = CakeReflection.findMethodExactIfExists(ownerType, name, primary);
-        if (found == null) found = CakeReflection.findMethodExact(ownerType, name, fallback);
+        Method found = null;
+        for (Object[] arguments : candidates) {
+            found = CakeReflection.findMethodExactIfExists(ownerType, name, arguments);
+            if (found != null) break;
+        }
+        if (found == null) found = CakeReflection.findMethodExact(ownerType, name, candidates[0]);
         // Some builds expose the concrete PendingIntentRecord instead of IIntentSender.
         if (!type(returns).isAssignableFrom(found.getReturnType()))
             throw new IllegalStateException("Unexpected return: " + found);

@@ -107,11 +107,8 @@ public final class ActivityStartGateHook extends ComponentGateHook {
         Method inner = method(STARTER, "startActivityInner", int.class, innerArgs(sdk));
         Method unchecked = methodWithFallback(STARTER, "startActivityUnchecked", int.class, uncheckedArgs(sdk), uncheckedArgs(36));
         initial = method(STARTER, "setInitialState", void.class, initialArgs(sdk));
-        Object[] permissionArgs = {Intent.class,
-                ActivityInfo.class, String.class, int.class, int.class, int.class, String.class, String.class,
-                boolean.class, boolean.class, PROCESS, RECORD, TASK};
         permission = methodWithFallback(SUPERVISOR, "checkStartAnyActivityPermission", boolean.class,
-                permissionArgs, Arrays.copyOf(permissionArgs, permissionArgs.length - 1));
+                permissionArgs());
         redirect = methodWithFallback(INTERCEPTOR, "intercept", boolean.class,
                 redirectArgs(sdk), redirectArgs(Math.min(sdk, 36)));
         for (int i = 0; i < INTERCEPTS.length; i++) {
@@ -152,6 +149,14 @@ public final class ActivityStartGateHook extends ComponentGateHook {
         for (Method required : new Method[]{execute, inner, unchecked, initial, permission, redirect, installer, reviewSender, continuationSender, finishPage})
             deopt(required);
         return new HookTarget[]{outer(execute, this::execute), outer(inner, this::inner)};
+    }
+
+    static Object[][] permissionArgs() {
+        Object[] args = {Intent.class, ActivityInfo.class, String.class, int.class, int.class, int.class,
+                String.class, String.class, boolean.class, boolean.class, PROCESS, RECORD, TASK};
+        // Some ROMs append mutable AppOps redirection data; leave it owned by the platform.
+        return new Object[][]{args, Arrays.copyOf(args, args.length - 1),
+                append(args, SUPERVISOR + "Stub$OpCheckData")};
     }
 
     static Object[] innerArgs(int sdk) {

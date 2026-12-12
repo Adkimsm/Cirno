@@ -8,6 +8,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import io.github.libxposed.api.XposedInterface.Chain;
 import nep.timeline.cirno.services.BackgroundStartRuntime;
+import nep.timeline.cirno.framework.HookTarget;
 import org.junit.Test;
 
 import static org.junit.Assert.*;
@@ -75,6 +76,52 @@ public class ComponentGateHookTest {
         assertEquals("com.android.server.wm.BackgroundActivityStartController$BalVerdict",
                 ActivityStartGateHook.innerArgs(35)[8]);
         assertArrayEquals(ActivityStartGateHook.innerArgs(35), ActivityStartGateHook.innerArgs(36));
+    }
+
+    @Test public void activityPermissionCandidatesPreserveCallerIndexesAndAppendOnlyKnownRomData() {
+        var candidates = ActivityStartGateHook.permissionArgs();
+        assertEquals(3, candidates.length);
+        assertEquals(13, candidates[0].length);
+        assertEquals(12, candidates[1].length);
+        assertEquals(14, candidates[2].length);
+        for (var args : candidates) {
+            assertSame(Intent.class, args[0]);
+            assertSame(android.content.pm.ActivityInfo.class, args[1]);
+            assertSame(int.class, args[4]);
+            assertSame(int.class, args[5]);
+            assertEquals("com.android.server.wm.WindowProcessController", args[10]);
+            assertEquals("com.android.server.wm.ActivityRecord", args[11]);
+            assertArrayEquals(candidates[1], java.util.Arrays.copyOf(args, 12));
+        }
+        assertEquals("com.android.server.wm.Task", candidates[0][12]);
+        assertArrayEquals(candidates[0], java.util.Arrays.copyOf(candidates[2], 13));
+        assertEquals("com.android.server.wm.ActivityTaskSupervisorStub$OpCheckData", candidates[2][13]);
+    }
+
+    static class PermissionContract {
+        boolean check(int value) { return true; }
+        boolean check(int value, String data) { return true; }
+        int wrongReturn(int value) { return 0; }
+    }
+
+    @Test public void exactFallbackSelectsFirstSupportedCandidateAndSkipsMissingVendorClasses() {
+        var hook = new ComponentGateHook(getClass().getClassLoader()) {
+            @Override protected HookTarget[] getTargets() { return new HookTarget[0]; }
+        };
+        String owner = PermissionContract.class.getName();
+        Object[] missingVendor = {int.class, "missing.vendor.OpCheckData"};
+        Object[] shorter = {int.class};
+        Object[] longer = {int.class, String.class};
+        assertArrayEquals(new Class<?>[]{int.class}, hook.methodWithFallback(owner, "check", boolean.class,
+                shorter, longer, missingVendor).getParameterTypes());
+        assertArrayEquals(new Class<?>[]{int.class, String.class}, hook.methodWithFallback(owner, "check", boolean.class,
+                missingVendor, new Object[]{long.class}, longer).getParameterTypes());
+        assertArrayEquals(new Class<?>[]{int.class}, hook.methodWithFallback(owner, "check", boolean.class,
+                missingVendor, shorter, longer).getParameterTypes());
+        assertThrows(NoSuchMethodError.class, () -> hook.methodWithFallback(owner, "check", boolean.class,
+                new Object[]{long.class}, missingVendor));
+        assertThrows(IllegalStateException.class, () -> hook.methodWithFallback(owner, "wrongReturn", boolean.class,
+                shorter, longer));
     }
 
     @Test public void serviceSignaturesDistinguishSandboxLongFlagsAndFinalOverload() {

@@ -66,12 +66,15 @@ public final class InteractionBroadcastHook extends MethodHook {
         Method collect = method(sdk >= 36 ? AM + "BroadcastController" : AM + "ActivityManagerService",
                 "collectReceiverComponents", List.class, collectArgs(sdk));
         result.add(hook(entry, chain -> entry(chain, sdk)));
-        result.add(hook(method(AM + "ActivityManagerService", "broadcastIntentWithFeature", int.class,
-                directEntryArgs(sdk)), this::directEntry));
+        // Some older ROMs backport the third permission/package array without changing SDK_INT.
+        Method direct = methodWithFallback(AM + "ActivityManagerService", "broadcastIntentWithFeature", int.class,
+                directEntryArgs(sdk), directEntryArgs(sdk >= 33 ? 31 : 33));
+        result.add(hook(direct, this::directEntry));
         if (sdk >= 36) {
             Method controller = CakeReflection.findMethodExactIfExists(CakeReflection.findClass(AM + "BroadcastController", classLoader),
-                    "broadcastIntentWithFeature", directEntryArgs(sdk));
-            if (controller != null) method(AM + "BroadcastController", "broadcastIntentWithFeature", int.class, directEntryArgs(sdk));
+                    "broadcastIntentWithFeature", (Object[]) direct.getParameterTypes());
+            if (controller != null) method(AM + "BroadcastController", "broadcastIntentWithFeature", int.class,
+                    (Object[]) direct.getParameterTypes());
         }
         result.add(hook(collect, chain -> collect(chain, sdk)));
         if (sdk <= 34) {

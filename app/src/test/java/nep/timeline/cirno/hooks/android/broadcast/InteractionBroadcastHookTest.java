@@ -70,6 +70,22 @@ public class InteractionBroadcastHookTest {
         }
     }
 
+    @Test public void backportedDirectEntryAddsOnlyOneArrayAndPreservesIntentTypeAndUser() {
+        var legacy = InteractionBroadcastHook.directEntryArgs(31);
+        var backport = InteractionBroadcastHook.directEntryArgs(33);
+        assertEquals(15, legacy.length);
+        assertEquals(16, backport.length);
+        assertArrayEquals(java.util.Arrays.copyOf(legacy, 10), java.util.Arrays.copyOf(backport, 10));
+        assertSame(String[].class, legacy[8]);
+        assertSame(String[].class, legacy[9]);
+        assertSame(String[].class, backport[10]);
+        assertArrayEquals(java.util.Arrays.copyOfRange(legacy, 10, legacy.length),
+                java.util.Arrays.copyOfRange(backport, 11, backport.length));
+        assertSame(android.content.Intent.class, backport[2]);
+        assertSame(String.class, backport[3]);
+        assertSame(int.class, backport[backport.length - 1]);
+    }
+
     @Test public void sdk37CollectAddsIncludedPackagesWithoutMovingUsers() {
         for (int sdk = 31; sdk <= 37; sdk++) {
             var args = InteractionBroadcastHook.collectArgs(sdk);
