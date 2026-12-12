@@ -8,6 +8,7 @@ import nep.timeline.cirno.hooks.android.xiaomi.GreezeManagerServiceHook;
 import nep.timeline.cirno.hooks.android.xiaomi.MilletMonitorHook;
 import nep.timeline.cirno.hooks.android.xiaomi.XiaomiHooks;
 import nep.timeline.cirno.hooks.android.vivo.VivoHooks;
+import nep.timeline.cirno.log.Log;
 import nep.timeline.cirno.rekernel.ReKernel;
 import nep.timeline.cirno.services.NkBinderService;
 import nep.timeline.cirno.services.StatusBinderHub;
@@ -82,18 +83,47 @@ public class FreezeHookManager {
             }
             default -> {
                 // Auto: Re-Kernel Kernel > Re-Kernel eBPF > Millet/Hans/Vivo > nkBinder
-                ReKernel.startKernel(classLoader, onReKernelConnected, () -> ReKernel.startEbpf(classLoader, onReKernelConnected, () -> {
-                    if (XiaomiHooks.isAvailable()) {
-                        StatusBinderHub.setSignal(StatusBinderHub.SIGNAL_HOOK_TYPE, "Millet");
-                    } else if (hansHook.isHooked()) {
-                        StatusBinderHub.setSignal(StatusBinderHub.SIGNAL_HOOK_TYPE, "Hans");
-                    } else if (VivoHooks.isAvailable()) {
-                        StatusBinderHub.setSignal(StatusBinderHub.SIGNAL_HOOK_TYPE, "Vivo");
-                    } else if (NkBinderService.isAvailable()) {
-                        NkBinderService.start(classLoader);
-                    }
-                }));
+                startAuto(classLoader, onReKernelConnected);
             }
         }
+    }
+
+    private void startAuto(ClassLoader classLoader, Runnable onReKernelConnected) {
+        ReKernel.startKernel(classLoader, onReKernelConnected, () -> {
+            // 先保存 Kernel 失败原因，后续后端启动可能改写 lastError
+            String kernelError = org.sakion.rekernel.ReKernel.lastError;
+            ReKernel.startEbpf(classLoader, () -> {
+                onReKernelConnected.run();
+                logFallbackSuccess(kernelError, "Re-Kernel eBPF");
+            }, () -> startAutoVendorFallback(classLoader, kernelError));
+        });
+    }
+
+    private void startAutoVendorFallback(ClassLoader classLoader, String kernelError) {
+        if (XiaomiHooks.isAvailable()) {
+            StatusBinderHub.setSignal(StatusBinderHub.SIGNAL_HOOK_TYPE, "Millet");
+            logFallbackSuccess(kernelError, "Millet");
+        } else if (hansHook.isHooked()) {
+            StatusBinderHub.setSignal(StatusBinderHub.SIGNAL_HOOK_TYPE, "Hans");
+            logFallbackSuccess(kernelError, "Hans");
+        } else if (vivoHooks.isAvailable()) {
+            StatusBinderHub.setSignal(StatusBinderHub.SIGNAL_HOOK_TYPE, "Vivo");
+            logFallbackSuccess(kernelError, "Vivo");
+        } else if (NkBinderService.isAvailable()) {
+            NkBinderService.start(classLoader);
+            logFallbackSuccess(kernelError, "nkBinder");
+        } else {
+            // 所有后端都失败，保留原始 Kernel 失败警告
+            Log.w("ReKernel Kernel连接失败" + (kernelError != null ? ": " + kernelError : ""));
+        }
+    }
+
+    private static void logFallbackSuccess(String kernelError, String target) {
+        if (kernelError != null && kernelError.contains("Legacy")) {
+            Log.w("未找到rekernel的 Legacy netlink 协议，回退至 " + target);
+        } else {
+            Log.w("ReKernel Kernel连接失败" + (kernelError != null ? ": " + kernelError : "") + "，回退至 " + target);
+        }
+        Log.i("成功连接至 " + target);
     }
 }
