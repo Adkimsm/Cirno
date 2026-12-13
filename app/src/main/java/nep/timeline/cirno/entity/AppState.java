@@ -21,6 +21,9 @@ public class AppState {
     private volatile boolean visible = false;
     private volatile boolean location = false;
     private volatile boolean audio = false;
+    private enum AudioStop { NONE, RESTORED, PENDING }
+    private AudioStop audioStop = AudioStop.NONE;
+    private long temporaryFreezeUntil;
     private volatile boolean recording = false;
     private volatile boolean camera = false;
     private volatile boolean overlay = false;
@@ -77,7 +80,25 @@ public class AppState {
         interfaceIds.clear();
         interfaceIds.addAll(activeIds);
         audio = active;
+        if (active)
+            audioStop = AudioStop.NONE;
         return changed;
+    }
+
+    public synchronized boolean hasRestoredAudioStop() {
+        return audioStop == AudioStop.RESTORED;
+    }
+
+    public synchronized void setAudioStopPending(boolean pending) {
+        audioStop = pending ? AudioStop.PENDING : AudioStop.NONE;
+    }
+
+    public synchronized void setTemporaryFreezeUntil(long uptime) {
+        temporaryFreezeUntil = uptime;
+    }
+
+    public synchronized boolean hasLaterTemporaryFreeze(long uptime, long delayMs) {
+        return temporaryFreezeUntil - uptime > delayMs;
     }
 
     public synchronized void replaceRecordingSnapshot(Set<Integer> ids, boolean active) {
@@ -213,6 +234,8 @@ public class AppState {
         state.put("appVisibleWindowTokens", new ArrayList<>(appVisibleWindowTokens));
         state.put("appOpVisibleWindowTokens", new ArrayList<>(appOpVisibleWindowTokens));
         state.put("visible", visible);
+        if (audioStop != AudioStop.NONE)
+            state.put("pendingAudioStop", true);
         state.put("camera", camera);
         state.put("overlay", overlay);
         state.put("vpn", vpn);
@@ -250,6 +273,7 @@ public class AppState {
         location = false;
         // Audio exemptions are rebuilt from live platform snapshots after reload.
         audio = false;
+        audioStop = getBoolean(state, "pendingAudioStop") ? AudioStop.RESTORED : AudioStop.NONE;
         // Rebuild from live recording states; old IDs/booleans are not trusted across reload.
         recording = false;
         camera = getBoolean(state, "camera") || !cameraIds.isEmpty();

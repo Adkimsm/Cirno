@@ -2,6 +2,7 @@ package nep.timeline.cirno.threads;
 
 import android.os.Handler;
 import android.os.Message;
+import android.os.SystemClock;
 import nep.timeline.cirno.GlobalVars;
 import nep.timeline.cirno.entity.AppRecord;
 import nep.timeline.cirno.entity.AppState;
@@ -11,7 +12,12 @@ public class FreezerHandler {
     public static final Handler handler = new FreezerMessageHandler(Handlers.makeLooper("Freezer"));
 
     public static void removeAppMessage(AppRecord appRecord) {
-        handler.removeCallbacksAndMessages(appRecord);
+        AppState state = appRecord.getAppState();
+        synchronized (state) {
+            handler.removeCallbacksAndMessages(appRecord);
+            state.setTemporaryFreezeUntil(0);
+            state.setAudioStopPending(false);
+        }
     }
 
     public static void sendFreezeMessage(AppRecord appRecord) {
@@ -22,11 +28,11 @@ public class FreezerHandler {
     }
 
     public static void sendFreezeMessageIgnoreMessages(AppRecord appRecord) {
-        sendFreezeMessageDelayed(appRecord, getFreezeDelayMs());
+        sendFreezeMessageDelayed(appRecord, getFreezeDelayMs(), false);
     }
 
     public static void sendTemporaryFreezeMessage(AppRecord appRecord, long delayMs) {
-        sendFreezeMessageDelayed(appRecord, Math.max(0L, delayMs));
+        sendFreezeMessageDelayed(appRecord, delayMs, true);
     }
 
     /** Keep the original background delay unless a freeze attempt already waited for a service. */
@@ -51,12 +57,26 @@ public class FreezerHandler {
         });
     }
 
+    /** Use the same token as background freezes so thaw and later protection can cancel this stop. */
+    public static boolean postAudioStop(AppRecord appRecord, AppState state, Runnable task, long delayMs) {
+        synchronized (state) {
+            long now = SystemClock.uptimeMillis();
+            if (appRecord.getAppState() != state || state.hasLaterTemporaryFreeze(now, delayMs))
+                return false;
+            handler.removeCallbacksAndMessages(appRecord);
+            state.setTemporaryFreezeUntil(0);
+            state.setAudioStopPending(true);
+            return handler.postAtTime(task, appRecord, now + delayMs);
+        }
+    }
+
     public static void sendAudioFreezeTask(AppRecord appRecord, AppState expectedState,
             long evidenceRevision) {
         if (appRecord == null || expectedState == null)
             return;
         handler.post(() -> {
             if (appRecord.getAppState() == expectedState
+                    && !expectedState.hasLaterTemporaryFreeze(SystemClock.uptimeMillis(), 0)
                     && nep.timeline.cirno.services.AudioPlaybackEvidence.isCurrentInactive(
                             appRecord, expectedState, evidenceRevision))
                 nep.timeline.cirno.services.FreezerService.freezer(appRecord);
@@ -94,14 +114,16 @@ public class FreezerHandler {
         Handlers.notification.post(waitingNotificationRunnable);
     }
 
-    private static void sendFreezeMessageDelayed(AppRecord appRecord, long delayMs) {
-        removeAppMessage(appRecord);
-
-        Message obtain = handler.obtainMessage(0, appRecord);
-        if (delayMs < 1)
-            handler.sendMessage(obtain);
-        else
-            handler.sendMessageDelayed(obtain, delayMs);
+    private static void sendFreezeMessageDelayed(AppRecord appRecord, long delayMs, boolean temporary) {
+        AppState state = appRecord.getAppState();
+        synchronized (state) {
+            handler.removeCallbacksAndMessages(appRecord);
+            state.setAudioStopPending(false);
+            long when = SystemClock.uptimeMillis() + Math.max(0L, delayMs);
+            Message obtain = handler.obtainMessage(0, appRecord);
+            boolean posted = handler.sendMessageAtTime(obtain, when);
+            state.setTemporaryFreezeUntil(posted && temporary ? when : 0);
+        }
     }
 
     /**

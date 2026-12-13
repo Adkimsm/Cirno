@@ -9,6 +9,36 @@ import static org.junit.Assert.assertTrue;
 
 public class AppStateAudioSnapshotTest {
     @Test
+    public void reloadCarriesOnlyAnOutstandingStopAndNeverPlaybackOrPlayerIds() {
+        AppState old = new AppState();
+        old.replaceAudioSnapshot(Set.of(12), true);
+        AppState restored = new AppState();
+        restored.restoreState(old.saveState());
+        assertFalse(restored.isAudio());
+        assertFalse(restored.replaceAudioSnapshot(Set.of(), false));
+        assertFalse(restored.hasRestoredAudioStop());
+        old.replaceAudioSnapshot(Set.of(), false);
+        old.setAudioStopPending(true);
+        restored.restoreState(old.saveState());
+        assertTrue(restored.hasRestoredAudioStop());
+        assertFalse(restored.isAudio());
+        restored.replaceAudioSnapshot(Set.of(), true);
+        assertFalse(restored.hasRestoredAudioStop());
+    }
+
+    @Test
+    public void audioDelayCannotShortenAnOutstandingTemporaryThaw() {
+        AppState state = new AppState();
+        state.setTemporaryFreezeUntil(61_000L);
+        assertTrue(state.hasLaterTemporaryFreeze(1_000L, 5_000L));
+        assertTrue(state.hasLaterTemporaryFreeze(60_999L, 0L));
+        assertFalse(state.hasLaterTemporaryFreeze(61_000L, 0L));
+        assertFalse(state.hasLaterTemporaryFreeze(60_000L, 5_000L));
+        state.setTemporaryFreezeUntil(0);
+        assertFalse(state.hasLaterTemporaryFreeze(1_000L, 0));
+    }
+
+    @Test
     public void snapshotReplacesRatherThanAccumulatesPlayerIds() {
         AppState state = new AppState();
         assertTrue(state.replaceAudioSnapshot(Set.of(1, 2), true));
