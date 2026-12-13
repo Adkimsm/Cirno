@@ -87,8 +87,7 @@ public final class AudioPlaybackEvidence {
         if (record == null)
             return;
         synchronized (LOCK) {
-            if (EVIDENCE.remove(record) != null)
-                FreezerHandler.removeAppMessage(record);
+            EVIDENCE.remove(record);
             PENDING.remove(record);
             record.setAudioEvidenceSnapshot(AudioEvidenceSnapshot.inactive());
         }

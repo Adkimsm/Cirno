@@ -7,13 +7,17 @@ import nep.timeline.cirno.GlobalVars;
 import nep.timeline.cirno.entity.AppRecord;
 import nep.timeline.cirno.entity.AppState;
 import nep.timeline.cirno.log.Log;
+import nep.timeline.cirno.services.FreezerService;
 
 public class FreezerHandler {
-    public static final Handler handler = new FreezerMessageHandler(Handlers.makeLooper("Freezer"));
+    private static final int FREEZE = 0; // Also matches audio stop callbacks with the app token.
+    static final int LOCATION_FREEZE = 1;
+    public static final Handler handler = new Handler(Handlers.makeLooper("Freezer"));
 
     public static void removeAppMessage(AppRecord appRecord) {
         AppState state = appRecord.getAppState();
         synchronized (state) {
+            if (appRecord.getAppState() != state) return;
             handler.removeCallbacksAndMessages(appRecord);
             state.setTemporaryFreezeUntil(0);
             state.setAudioStopPending(false);
@@ -21,18 +25,46 @@ public class FreezerHandler {
     }
 
     public static void sendFreezeMessage(AppRecord appRecord) {
-        if (handler.hasMessages(0, appRecord))
-            return;
+        sendFreezeMessageIfAbsent(appRecord, getFreezeDelayMs(), false);
+    }
 
-        sendFreezeMessageIgnoreMessages(appRecord);
+    public static void sendTemporaryFreezeMessageIfAbsent(AppRecord appRecord, long delayMs) {
+        sendFreezeMessageIfAbsent(appRecord, delayMs, true);
+    }
+
+    private static void sendFreezeMessageIfAbsent(AppRecord appRecord, long delayMs, boolean temporary) {
+        AppState state = appRecord.getAppState();
+        synchronized (state) {
+            if (handler.hasMessages(FREEZE, appRecord) || handler.hasMessages(LOCATION_FREEZE, appRecord))
+                return;
+            long when = SystemClock.uptimeMillis() + Math.max(0L, delayMs);
+            postFreezeLocked(appRecord, state, FREEZE, when, temporary);
+        }
     }
 
     public static void sendFreezeMessageIgnoreMessages(AppRecord appRecord) {
-        sendFreezeMessageDelayed(appRecord, getFreezeDelayMs(), false);
+        sendFreezeMessageDelayed(appRecord, getFreezeDelayMs(), false, FREEZE);
     }
 
     public static void sendTemporaryFreezeMessage(AppRecord appRecord, long delayMs) {
-        sendFreezeMessageDelayed(appRecord, delayMs, true);
+        sendFreezeMessageDelayed(appRecord, delayMs, true, FREEZE);
+    }
+
+    public static void sendLocationFreezeMessage(AppRecord appRecord, long delayMs) {
+        sendFreezeMessageDelayed(appRecord, delayMs, true, LOCATION_FREEZE);
+    }
+
+    /** A removed registration or revoked exemption can shorten only its own pending retry. */
+    public static void sendLocationEndedFreezeMessage(AppRecord appRecord) {
+        AppState state = appRecord.getAppState();
+        synchronized (state) {
+            if (handler.hasMessages(FREEZE, appRecord)) return;
+            long now = SystemClock.uptimeMillis();
+            long delay = Math.max(0L, getFreezeDelayMs());
+            if (handler.hasMessages(LOCATION_FREEZE, appRecord) && !state.hasLaterTemporaryFreeze(now, delay))
+                return;
+            postFreezeLocked(appRecord, state, FREEZE, now + delay, false);
+        }
     }
 
     /** Keep the original background delay unless a freeze attempt already waited for a service. */
@@ -53,7 +85,7 @@ public class FreezerHandler {
             if (appRecord.getAppState() == expectedState
                     && nep.timeline.cirno.services.AudioPlaybackEvidence.isCurrentActive(
                             appRecord, expectedState, evidenceRevision))
-                nep.timeline.cirno.services.FreezerService.thaw(appRecord);
+                FreezerService.thaw(appRecord);
         });
     }
 
@@ -79,7 +111,7 @@ public class FreezerHandler {
                     && !expectedState.hasLaterTemporaryFreeze(SystemClock.uptimeMillis(), 0)
                     && nep.timeline.cirno.services.AudioPlaybackEvidence.isCurrentInactive(
                             appRecord, expectedState, evidenceRevision))
-                nep.timeline.cirno.services.FreezerService.freezer(appRecord);
+                FreezerService.freezer(appRecord, expectedState);
         });
     }
 
@@ -89,41 +121,61 @@ public class FreezerHandler {
         Runnable waitingNotificationRunnable = new Runnable() {
             @Override
             public void run() {
-                if (appRecord.getWaitingNotificationRunnable() != this) {
-                    return;
+                synchronized (appRecord) {
+                    if (appRecord.getWaitingNotificationRunnable() != this) return;
+                    if (appRecord.getAppState() == appState && appState.isWaitingNotification()) {
+                        if (System.currentTimeMillis() - startTime <= interval) {
+                            Handlers.notification.postDelayed(this, 1000);
+                            return;
+                        }
+                        appState.setWaitingNotification(false);
+                    }
+                    appRecord.clearWaitingNotificationRunnable();
                 }
-                if (!appState.isWaitingNotification()) {
-                    clear();
-                    return;
+                synchronized (appState) {
+                    if (appRecord.getAppState() != appState) return;
+                    FreezerHandler.sendFreezeMessageIgnoreMessages(appRecord);
                 }
-                if (System.currentTimeMillis() - startTime > interval) {
-                    appState.setWaitingNotification(false);
-                    clear();
-                    return;
-                }
-                Handlers.notification.postDelayed(this, 1000);
-            }
-
-            private void clear() {
-                appRecord.clearWaitingNotificationRunnable();
                 Log.d(appRecord.getPackageName() + " 消息处理结束，发送冻结消息");
-                FreezerHandler.sendFreezeMessageIgnoreMessages(appRecord);
             }
         };
         appRecord.setWaitingNotificationRunnable(waitingNotificationRunnable);
         Handlers.notification.post(waitingNotificationRunnable);
     }
 
-    private static void sendFreezeMessageDelayed(AppRecord appRecord, long delayMs, boolean temporary) {
+    private static void sendFreezeMessageDelayed(AppRecord appRecord, long delayMs, boolean temporary, int what) {
         AppState state = appRecord.getAppState();
         synchronized (state) {
-            handler.removeCallbacksAndMessages(appRecord);
-            state.setAudioStopPending(false);
-            long when = SystemClock.uptimeMillis() + Math.max(0L, delayMs);
-            Message obtain = handler.obtainMessage(0, appRecord);
-            boolean posted = handler.sendMessageAtTime(obtain, when);
-            state.setTemporaryFreezeUntil(posted && temporary ? when : 0);
+            if (appRecord.getAppState() != state) return;
+            long now = SystemClock.uptimeMillis();
+            if (what == LOCATION_FREEZE) {
+                // A temporary wakeup already has a retry that will recheck location on expiry.
+                if (!appRecord.isServiceFreezeDeferred() && state.hasLaterTemporaryFreeze(now, 0)
+                        && handler.hasMessages(FREEZE, appRecord)) return;
+                if (delayMs == Long.MAX_VALUE) {
+                    removeAppMessage(appRecord);
+                    return;
+                }
+            }
+            postFreezeLocked(appRecord, state, what, now + Math.max(0L, delayMs), temporary);
         }
+    }
+
+    private static void postFreezeLocked(AppRecord appRecord, AppState state, int what, long when, boolean temporary) {
+        if (appRecord.getAppState() != state) return;
+        handler.removeCallbacksAndMessages(appRecord);
+        state.setAudioStopPending(false);
+        Message message = Message.obtain(handler, () -> {
+            try {
+                FreezerService.freezer(appRecord, state);
+            } catch (Throwable error) {
+                Log.e("Freezer", error);
+            }
+        });
+        message.what = what;
+        message.obj = appRecord;
+        boolean posted = handler.sendMessageAtTime(message, when);
+        state.setTemporaryFreezeUntil(posted && temporary ? when : 0);
     }
 
     /**

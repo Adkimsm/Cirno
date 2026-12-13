@@ -9,6 +9,7 @@ import java.util.Objects;
 import nep.timeline.cirno.configs.checkers.AppConfigs;
 import nep.timeline.cirno.configs.policy.FreezeExemption;
 import nep.timeline.cirno.entity.AppRecord;
+import nep.timeline.cirno.entity.AppState;
 import nep.timeline.cirno.hooks.android.xiaomi.XiaomiHooks;
 import nep.timeline.cirno.hooks.android.vivo.VivoHooks;
 import nep.timeline.cirno.log.Log;
@@ -29,12 +30,18 @@ public class FreezerService {
      * 会让前台切换应用的 thaw 等待其它应用完整的 freezer 流程，造成可感知卡顿）。
      */
     public static void freezer(AppRecord appRecord) {
-        if (appRecord == null)
+        if (appRecord != null) freezer(appRecord, appRecord.getAppState());
+    }
+
+    public static void freezer(AppRecord appRecord, AppState expectedState) {
+        if (appRecord.getAppState() != expectedState)
             return;
 
         ServiceExecutionEvidence.preflightFreeze(appRecord);
 
         synchronized (appRecord) {
+            // A dequeued retry can outlive the last process while waiting for this lock.
+            if (appRecord.getAppState() != expectedState) return;
             long epoch = BackgroundStartRuntime.currentEpoch();
             long remainingProtectionMs = BackgroundStartProtection.remainingMs(appRecord.getPackageName(),
                     appRecord.getUserId(), appRecord, appRecord.getAppState(), epoch);
@@ -62,7 +69,7 @@ public class FreezerService {
                             RecordingEvidence.remainingMs(appRecord));
                 } else if (exemption == FreezeExemption.LOCATION
                         && appRecord.getLocationEvidenceSnapshot().expiresAt() != Long.MAX_VALUE) {
-                    FreezerHandler.sendTemporaryFreezeMessage(appRecord,
+                    FreezerHandler.sendLocationFreezeMessage(appRecord,
                             LocationEvidence.remainingMs(appRecord));
                 }
                 return;
@@ -70,6 +77,7 @@ public class FreezerService {
 
             boolean hasFrozenProcess = false;
             for (ProcessRecord processRecord : appRecord.getProcessRecords()) {
+                if (appRecord.getAppState() != expectedState) return;
                 if (processRecord.isDeathProcess())
                     continue;
 
@@ -160,7 +168,10 @@ public class FreezerService {
             return;
 
         FreezerHandler.removeAppMessage(appRecord);
+        thawProcesses(appRecord);
+    }
 
+    static void thawProcesses(AppRecord appRecord) {
         synchronized (appRecord) {
             appRecord.setServiceFreezeDeferred(false);
             if (!appRecord.isFrozen())

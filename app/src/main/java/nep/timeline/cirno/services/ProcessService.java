@@ -190,7 +190,11 @@ public class ProcessService {
                 ServiceExecutionEvidence.onProcessRemoved(processRecord);
                 if (appRecord.getProcessRecords().isEmpty()) {
                     BackgroundStartProtection.onLastProcessRemoved(appRecord, appRecord.getAppState());
-                    appRecord.reset();
+                    // The queue token survives reset. Serialize with old-state posts, not the AppRecord lock.
+                    synchronized (appRecord.getAppState()) {
+                        FreezerHandler.removeAppMessage(appRecord);
+                        appRecord.reset();
+                    }
                     AudioPlaybackEvidence.forget(appRecord);
                 } else {
                     appRecord.setFrozen(hasFrozenProcess(appRecord));

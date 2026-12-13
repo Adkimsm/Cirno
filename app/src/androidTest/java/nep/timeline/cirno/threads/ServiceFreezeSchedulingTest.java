@@ -2,6 +2,7 @@ package nep.timeline.cirno.threads;
 
 import android.content.pm.ApplicationInfo;
 import android.os.Binder;
+import android.os.SystemClock;
 
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 
@@ -10,13 +11,17 @@ import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 import nep.timeline.cirno.entity.AppRecord;
+import nep.timeline.cirno.services.AppService;
 import nep.timeline.cirno.services.FreezerService;
+import nep.timeline.cirno.services.ProcessService;
 
 import static org.junit.Assert.*;
 
@@ -34,6 +39,7 @@ public class ServiceFreezeSchedulingTest {
     }
 
     @After public void tearDown() {
+        record.clearWaitingNotificationRunnable();
         FreezerHandler.removeAppMessage(record);
     }
 
@@ -91,6 +97,140 @@ public class ServiceFreezeSchedulingTest {
         assertTrue(pending.get());
         onFreezer(() -> {});
         assertFalse(FreezerHandler.handler.hasMessages(0, record));
+    }
+
+    @Test public void endingLocationReplacesOnlyTheLongLocationRetry() throws InterruptedException {
+        onFreezer(() -> {
+            FreezerHandler.sendLocationFreezeMessage(record, 60_000);
+            FreezerHandler.sendFreezeMessage(record);
+            FreezerHandler.sendTemporaryFreezeMessageIfAbsent(record, 0);
+            FreezerHandler.sendServiceExecutionEndedFreezeMessage(record);
+            assertTrue(FreezerHandler.handler.hasMessages(FreezerHandler.LOCATION_FREEZE, record));
+            assertFalse(FreezerHandler.handler.hasMessages(0, record));
+
+            FreezerHandler.sendLocationEndedFreezeMessage(record);
+            assertFalse(FreezerHandler.handler.hasMessages(FreezerHandler.LOCATION_FREEZE, record));
+            assertTrue(FreezerHandler.handler.hasMessages(0, record));
+            assertFalse(record.getAppState().hasLaterTemporaryFreeze(SystemClock.uptimeMillis(), 0));
+        });
+        onFreezer(() -> assertTrue(FreezerHandler.handler.hasMessages(0, record)));
+    }
+
+    @Test public void endingLocationPreservesAnEarlierRetry() throws InterruptedException {
+        onFreezer(() -> {
+            FreezerHandler.sendLocationFreezeMessage(record, FreezerHandler.getFreezeDelayMs() / 2);
+            FreezerHandler.sendLocationEndedFreezeMessage(record);
+            assertTrue(FreezerHandler.handler.hasMessages(FreezerHandler.LOCATION_FREEZE, record));
+
+            FreezerHandler.sendLocationFreezeMessage(record, 0);
+            FreezerHandler.sendLocationEndedFreezeMessage(record);
+            assertTrue(FreezerHandler.handler.hasMessages(FreezerHandler.LOCATION_FREEZE, record));
+        });
+        onFreezer(() -> {
+            assertFalse(FreezerHandler.handler.hasMessages(FreezerHandler.LOCATION_FREEZE, record));
+            assertFalse(FreezerHandler.handler.hasMessages(0, record));
+        });
+    }
+
+    @Test public void endingLocationPreservesAnUnrelatedTemporaryProtection() throws InterruptedException {
+        onFreezer(() -> {
+            FreezerHandler.sendLocationFreezeMessage(record, 60_000);
+            FreezerHandler.sendTemporaryFreezeMessage(record, 90_000);
+            FreezerHandler.sendLocationEndedFreezeMessage(record);
+            assertTrue(FreezerHandler.handler.hasMessages(0, record));
+            assertTrue(record.getAppState().hasLaterTemporaryFreeze(SystemClock.uptimeMillis(), 60_000));
+        });
+    }
+
+    @Test public void temporaryWakeupSurvivesLocationStartAndEarlyEnd() throws InterruptedException {
+        onFreezer(() -> {
+            FreezerHandler.sendTemporaryFreezeMessage(record, 30_000);
+            FreezerHandler.sendLocationFreezeMessage(record, 60_000);
+            FreezerHandler.sendLocationEndedFreezeMessage(record);
+            assertTrue(FreezerHandler.handler.hasMessages(0, record));
+            long now = SystemClock.uptimeMillis();
+            assertTrue(record.getAppState().hasLaterTemporaryFreeze(now, 20_000));
+            assertFalse(record.getAppState().hasLaterTemporaryFreeze(now, 30_000));
+        });
+    }
+
+    @Test public void endingLocationKeepsPendingAudioStop() throws InterruptedException {
+        AtomicBoolean stopped = new AtomicBoolean();
+        onFreezer(() -> {
+            assertTrue(FreezerHandler.postAudioStop(record, record.getAppState(), () -> stopped.set(true), 0));
+            FreezerHandler.sendLocationEndedFreezeMessage(record);
+        });
+        onFreezer(() -> assertTrue(stopped.get()));
+    }
+
+    @SuppressWarnings("unchecked")
+    @Test public void lastProcessExitWithoutAudioClearsRetriesBeforeRestart() throws Exception {
+        var field = AppService.class.getDeclaredField("APP_RECORD_MAP");
+        field.setAccessible(true);
+        var records = (Map<Integer, Map<String, AppRecord>>) field.get(null);
+        var owners = records.computeIfAbsent(record.getUserId(), ignored -> new ConcurrentHashMap<>());
+        String name = record.getPackageName();
+        class SystemProcess {
+            int userId = record.getUserId();
+            int uid = record.getUid();
+            int mPid;
+            ApplicationInfo info = record.getApplicationInfo();
+            String processName;
+            SystemProcess(String processName) { this.processName = processName; }
+        }
+        assertNull(owners.putIfAbsent(name, record));
+        try {
+            onFreezer(() -> {
+                assertNotNull(ProcessService.addProcessRecord(new SystemProcess(name)));
+                assertNotNull(ProcessService.addProcessRecord(new SystemProcess(name + ":remote")));
+                FreezerHandler.sendLocationFreezeMessage(record, 60_000);
+                ProcessService.removeProcessRecord(name + ":remote", record.getUid());
+                assertTrue(FreezerHandler.handler.hasMessages(FreezerHandler.LOCATION_FREEZE, record));
+                assertSame(record, ProcessService.removeProcessRecord(name, record.getUid()));
+                assertFalse(FreezerHandler.handler.hasMessages(FreezerHandler.LOCATION_FREEZE, record));
+
+                record.getAppState().addActivity(new Binder());
+                assertSame(record, ProcessService.addProcessRecord(new SystemProcess(name)).getAppRecord());
+                assertTrue(FreezerHandler.handler.hasMessages(0, record));
+                ProcessService.removeProcessRecord(name, record.getUid());
+                assertFalse(FreezerHandler.handler.hasMessages(0, record));
+            });
+        } finally {
+            ProcessService.removeProcessRecord(name + ":remote", record.getUid());
+            ProcessService.removeProcessRecord(name, record.getUid());
+            owners.remove(name, record);
+        }
+    }
+
+    @Test public void dequeuedFreezeCannotClearNewServiceDeferral() throws InterruptedException {
+        var previous = record.getAppState();
+        record.reset();
+        record.getAppState().addActivity(new Binder());
+        record.setServiceFreezeDeferred(true);
+        onFreezer(() -> FreezerService.freezer(record, previous));
+        assertTrue(record.isServiceFreezeDeferred());
+        onFreezer(() -> FreezerService.freezer(record));
+        assertFalse(record.isServiceFreezeDeferred());
+    }
+
+    @Test public void oldNotificationCompletionCannotRestartNewCountdown() throws InterruptedException {
+        onFreezer(() -> {
+            // Hold off the notification worker while replaying the old callback after reset.
+            synchronized (record) {
+                var oldState = record.getAppState();
+                oldState.setWaitingNotification(true);
+                FreezerHandler.sendWaitingNotificationFreezeMessage(record, 60_000);
+                Runnable old = record.getWaitingNotificationRunnable();
+                record.reset();
+                record.getAppState().addActivity(new Binder());
+                FreezerHandler.sendTemporaryFreezeMessage(record, 60_000);
+                oldState.setWaitingNotification(false);
+                old.run();
+                assertNull(record.getWaitingNotificationRunnable());
+                assertTrue(FreezerHandler.handler.hasMessages(0, record));
+                assertTrue(record.getAppState().hasLaterTemporaryFreeze(SystemClock.uptimeMillis(), 30_000));
+            }
+        });
     }
 
     @Test public void thawAndResetClearDeferredExecutionState() {

@@ -634,11 +634,11 @@ public final class LocationEvidence {
                     boolean allowed = AppConfigs.isLocationUseAllowed(record.getPackageName(), record.getUserId())
                             && !AppConfigs.isBlackApp(record.getPackageName(), record.getUserId());
                     if (allowed && isExempt(record)) {
-                        FreezerService.thaw(record);
-                        if (snapshot.expiresAt() != Long.MAX_VALUE)
-                            FreezerHandler.sendTemporaryFreezeMessage(record, remainingMs(record));
+                        FreezerHandler.sendLocationFreezeMessage(record,
+                                snapshot.expiresAt() == Long.MAX_VALUE ? Long.MAX_VALUE : remainingMs(record));
+                        FreezerService.thawProcesses(record);
                     } else {
-                        FreezerHandler.sendFreezeMessage(record);
+                        FreezerHandler.sendLocationEndedFreezeMessage(record);
                     }
                 }
             } catch (Throwable error) {
@@ -657,7 +657,7 @@ public final class LocationEvidence {
             record.setLocationEvidenceSnapshot(new LocationEvidenceSnapshot(old.appState(),
                     old.epoch(), ++revision, old.active(), deadline));
             // A previously trusted exemption must end even if the query handler is blocked.
-            FreezerHandler.sendTemporaryFreezeMessage(record, Math.max(0, deadline - now()));
+            FreezerHandler.sendLocationFreezeMessage(record, Math.max(0, deadline - now()));
         }
     }
 

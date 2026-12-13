@@ -515,8 +515,8 @@ public final class ServiceExecutionEvidence {
                     } finally {
                         if (current(owner, request.snapshot().state())) {
                             long remaining = remaining(owner);
-                            if (remaining > 0 && !freezer.hasMessages(0, owner))
-                                FreezerHandler.sendTemporaryFreezeMessage(owner,
+                            if (remaining > 0)
+                                FreezerHandler.sendTemporaryFreezeMessageIfAbsent(owner,
                                     Math.min(remaining, Math.max(1, FreezerHandler.getFreezeDelayMs())));
                         }
                     }
