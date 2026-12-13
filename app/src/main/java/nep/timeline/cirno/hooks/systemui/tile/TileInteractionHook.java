@@ -725,9 +725,6 @@ public final class TileInteractionHook extends MethodHook {
     }
 
     private static boolean valid(Click click, Bundle reply) {
-        if (reply == null || reply.getLong(InteractionProtocol.SERVER_EPOCH) != click.connection.epoch()
-                || reply.getInt(InteractionProtocol.STATUS, -1) == InteractionProtocol.NOT_READY)
-            SystemUiInteractionClient.invalidate(click.connection);
         return reply != null && reply.getLong(InteractionProtocol.SERVER_EPOCH) == click.connection.epoch()
                 && reply.getInt(InteractionProtocol.STATUS, -1) == InteractionProtocol.READY;
     }
@@ -1008,10 +1005,8 @@ public final class TileInteractionHook extends MethodHook {
                     request.putInt(InteractionProtocol.USER_ID, binding.user());
                     request.putBinder(InteractionProtocol.TILE_MANAGER, managerToken);
                     Bundle reply = connection.api().prepare(connection.token(), request);
-                    if (reply == null || reply.getLong(InteractionProtocol.SERVER_EPOCH) != connection.epoch()
-                            || reply.getInt(InteractionProtocol.STATUS, -1) == InteractionProtocol.NOT_READY)
-                        SystemUiInteractionClient.invalidate(connection);
-                    else if (reply.getInt(InteractionProtocol.STATUS, -1) == InteractionProtocol.READY) {
+                    if (reply != null && reply.getLong(InteractionProtocol.SERVER_EPOCH) == connection.epoch()
+                            && reply.getInt(InteractionProtocol.STATUS, -1) == InteractionProtocol.READY) {
                         attempt = reply.getBinder(InteractionProtocol.TILE_ATTEMPT);
                         expiresAt = reply.getLong(InteractionProtocol.EXPIRES_AT);
                     }
@@ -1053,7 +1048,6 @@ public final class TileInteractionHook extends MethodHook {
                 else deferred.remove(binding.manager());
             } catch (Throwable ignored) {
                 deferred.remove(binding.manager());
-                SystemUiInteractionClient.invalidate(connection);
             }
         }
     }

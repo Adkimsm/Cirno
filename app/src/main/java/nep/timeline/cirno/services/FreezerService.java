@@ -36,12 +36,10 @@ public class FreezerService {
 
         synchronized (appRecord) {
             long epoch = BackgroundStartRuntime.currentEpoch();
-            if (BackgroundStartProtection.isProtected(appRecord.getPackageName(),
-                    appRecord.getUserId(), appRecord, appRecord.getAppState(), epoch)) {
-                long remaining = BackgroundStartProtection.remainingMs(appRecord.getPackageName(),
-                        appRecord.getUserId(), appRecord, appRecord.getAppState(), epoch);
-                if (remaining > 0)
-                    FreezerHandler.sendTemporaryFreezeMessage(appRecord, remaining);
+            long remainingProtectionMs = BackgroundStartProtection.remainingMs(appRecord.getPackageName(),
+                    appRecord.getUserId(), appRecord, appRecord.getAppState(), epoch);
+            if (remainingProtectionMs > 0) {
+                FreezerHandler.sendTemporaryFreezeMessage(appRecord, remainingProtectionMs);
                 return;
             }
 

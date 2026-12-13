@@ -19,8 +19,7 @@ public final class SystemUiInteractionClient {
     private static final Uri PROVIDER = Uri.parse("content://nep.timeline.cirno.binder");
     private static final long EPOCH = SystemClock.elapsedRealtimeNanos();
     private static final IBinder DEATH = new Binder();
-    private static Connection connection;
-    // Operation invalidation must not discard the session used to revoke source readiness.
+    // Keep the last handshake so stop() can revoke source readiness.
     private static Connection readinessConnection;
     private static boolean stopped;
     private static int installedSources;
@@ -30,7 +29,6 @@ public final class SystemUiInteractionClient {
     public static synchronized void start() { stopped = false; }
 
     public static synchronized void setInstalledSources(int sources) {
-        if (installedSources != sources) connection = null;
         installedSources = sources;
     }
 
@@ -92,19 +90,16 @@ public final class SystemUiInteractionClient {
             Bundle reported = api.reportCapabilities(token, installedSources);
             if (reported == null || reported.getInt(InteractionProtocol.STATUS, -1) != InteractionProtocol.READY
                     || reported.getLong(InteractionProtocol.SERVER_EPOCH) != hello.getLong(InteractionProtocol.SERVER_EPOCH)) return null;
-            connection = current;
         }
         return (current.capabilities() & capability) == capability ? current : null;
     }
 
-    public static synchronized void invalidate(Connection expected) { if (connection == expected) connection = null; }
     public static synchronized void stop() {
         stopped = true;
         if (pendingPrime != null) primer.removeCallbacks(pendingPrime);
         pendingPrime = null;
         installedSources = 0;
         Connection old = readinessConnection;
-        connection = null;
         readinessConnection = null;
         if (old != null) try { old.api().reportCapabilities(old.token(), 0); }
         catch (RemoteException | RuntimeException ignored) { /* server death/epoch also revokes readiness */ }

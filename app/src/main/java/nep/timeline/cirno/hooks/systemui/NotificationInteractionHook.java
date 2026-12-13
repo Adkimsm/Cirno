@@ -152,7 +152,7 @@ public final class NotificationInteractionHook extends MethodHook {
         targets.add(target(dispatchAction, chain -> dispatch(chain, 1, 3, true)));
         targets.add(deoptimized(challenge, this::challenge));
         requiredHandles = targets.size();
-        return targets.toArray(HookTarget[]::new);
+        return targets.toArray(new HookTarget[0]);
     }
 
     @Override protected void onHooked() {
@@ -501,11 +501,7 @@ public final class NotificationInteractionHook extends MethodHook {
         request.putBoolean(InteractionProtocol.WORK_CHALLENGE, click.challengeTransport());
         Bundle result = current.api().prepare(current.token(), request);
         if (result == null || result.getLong(InteractionProtocol.SERVER_EPOCH) != current.epoch()
-                || result.getInt(InteractionProtocol.STATUS, -1) == InteractionProtocol.NOT_READY) {
-            SystemUiInteractionClient.invalidate(current);
-            return null;
-        }
-        if (result.getInt(InteractionProtocol.STATUS, -1) != InteractionProtocol.READY) return null;
+                || result.getInt(InteractionProtocol.STATUS, -1) != InteractionProtocol.READY) return null;
         IBinder token = result.getBinder(InteractionProtocol.OPERATION);
         return token == null ? null : new Prepared(current, token);
     }

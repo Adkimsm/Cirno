@@ -39,11 +39,6 @@ public class FreezerHandler {
         }
     }
 
-    public static void sendThawTask(AppRecord appRecord) {
-        if (appRecord != null)
-            handler.post(() -> nep.timeline.cirno.services.FreezerService.thaw(appRecord));
-    }
-
     public static void sendAudioThawTask(AppRecord appRecord, AppState expectedState,
             long evidenceRevision) {
         if (appRecord == null || expectedState == null)

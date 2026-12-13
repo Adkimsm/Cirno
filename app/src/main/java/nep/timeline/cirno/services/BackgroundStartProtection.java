@@ -144,23 +144,6 @@ public final class BackgroundStartProtection {
         boolean isSameEpoch() { return entry.epoch == BackgroundStartRuntime.currentEpoch(); }
     }
 
-    public static boolean isProtected(String packageName, int userId,
-            AppRecord currentRecord, AppState currentAppState, long epoch) {
-        if (packageName == null)
-            return false;
-        synchronized (LOCK) {
-            long now = SystemClock.elapsedRealtime();
-            pruneExpired(now, epoch);
-            for (var item : ENTRIES.entrySet()) {
-                Key key = item.getKey();
-                if (key.userId() == userId && key.packageName().equals(packageName)
-                        && item.getValue().matches(currentRecord, currentAppState, epoch, now))
-                    return true;
-            }
-            return false;
-        }
-    }
-
     /** Binds a cold-start protection when ProcessService observes a live matching process. */
     public static void attach(String packageName, int userId, AppRecord record) {
         if (packageName == null || record == null || !packageName.equals(record.getPackageName())

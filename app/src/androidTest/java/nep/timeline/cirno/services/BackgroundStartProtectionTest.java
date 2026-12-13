@@ -110,6 +110,6 @@ public class BackgroundStartProtectionTest {
     }
 
     private boolean protectedNow() {
-        return BackgroundStartProtection.isProtected(PACKAGE, record.getUserId(), record, record.getAppState(), epoch);
+        return BackgroundStartProtection.remainingMs(PACKAGE, record.getUserId(), record, record.getAppState(), epoch) > 0;
     }
 }

@@ -11,12 +11,22 @@ public class AppStateAudioSnapshotTest {
     @Test
     public void snapshotReplacesRatherThanAccumulatesPlayerIds() {
         AppState state = new AppState();
-        assertTrue(state.replaceAudioInterfaces(Set.of(1, 2)));
+        assertTrue(state.replaceAudioSnapshot(Set.of(1, 2), true));
         assertTrue(state.isAudio());
-        assertTrue(state.replaceAudioInterfaces(Set.of(2)));
+        assertTrue(state.replaceAudioSnapshot(Set.of(2), true));
         assertTrue(state.isAudio());
-        assertFalse(state.replaceAudioInterfaces(Set.of(2)));
-        assertTrue(state.replaceAudioInterfaces(Set.of()));
+        assertFalse(state.replaceAudioSnapshot(Set.of(2), true));
+        assertTrue(state.replaceAudioSnapshot(Set.of(), false));
+        assertFalse(state.isAudio());
+    }
+
+    @Test
+    public void sessionCanStartAndStopWithoutPlayerIds() {
+        AppState state = new AppState();
+        assertTrue(state.replaceAudioSnapshot(Set.of(), true));
+        assertTrue(state.isAudio());
+        assertFalse(state.replaceAudioSnapshot(Set.of(), true));
+        assertTrue(state.replaceAudioSnapshot(Set.of(), false));
         assertFalse(state.isAudio());
     }
 }

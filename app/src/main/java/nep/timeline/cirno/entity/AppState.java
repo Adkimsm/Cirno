@@ -69,26 +69,6 @@ public class AppState {
         location = active;
     }
 
-    public synchronized boolean addAudioInterface(int interfaceId) {
-        if (!interfaceIds.add(interfaceId) || audio)
-            return false;
-        audio = true;
-        return true;
-    }
-
-    public synchronized boolean removeAudioInterface(int interfaceId) {
-        if (!interfaceIds.remove(interfaceId) || !interfaceIds.isEmpty() || !audio)
-            return false;
-        audio = false;
-        return true;
-    }
-
-    /** Replaces audio player IDs only from a reconciled system snapshot. */
-    public synchronized boolean replaceAudioInterfaces(Set<Integer> activeInterfaceIds) {
-        return replaceAudioSnapshot(activeInterfaceIds, activeInterfaceIds != null
-                && !activeInterfaceIds.isEmpty());
-    }
-
     public synchronized boolean replaceAudioSnapshot(Set<Integer> activeInterfaceIds,
             boolean active) {
         Set<Integer> activeIds = activeInterfaceIds == null
