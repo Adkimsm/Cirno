@@ -82,11 +82,38 @@ public class LocationRegistrationIndexTest {
         assertFalse(index.add(entry(new Object(), new Object(), new Object(), 20000, null,
                 Long.MAX_VALUE), 0));
         assertEquals(4096, index.size());
+        assertTrue(index.needsScanOnRemoval(index.snapshot().getFirst().registration()));
         index.removeManager(firstManager);
         assertTrue(index.add(entry(new Object(), new Object(), new Object(), 20000, null,
                 Long.MAX_VALUE), 1));
         assertEquals(4096, index.size());
         assertTrue(index.isUnknown(20000));
+    }
+
+    @Test public void unindexedRemovalAfterUidOverflowRequiresFreshCompleteScan() {
+        var index = new LocationRegistrationIndex();
+        Object manager = new Object(), rejected = new Object(), unrelated = new Object();
+        int uid = 10001;
+        for (int i = 0; i < LocationRegistrationIndex.UID_CAPACITY; i++)
+            assertTrue(index.add(entry(manager, new Object(), new Object(), uid, null, 9999), 0));
+        var live = index.snapshot();
+        assertFalse(index.needsScanOnRemoval(rejected));
+        assertFalse(index.add(entry(manager, rejected, new Object(), uid, null, 9999), 0));
+        assertTrue(index.add(entry(new Object(), unrelated, new Object(), uid + 1, null, 9999), 0));
+        assertFalse(index.needsScanOnRemoval(unrelated));
+        assertTrue(index.needsScanOnRemoval(live.getFirst().registration()));
+        assertTrue(index.needsScanOnRemoval(rejected));
+        index.remove(rejected);
+        assertEquals(LocationRegistrationIndex.UID_CAPACITY + 1, index.size());
+        assertTrue(index.isUnknown(uid));
+        assertEquals(LocationRegistrationIndex.UNKNOWN_MS, index.unknownDeadline(uid));
+
+        index.removeManager(manager);
+        for (var row : live) assertTrue(index.add(row, 2000));
+        assertTrue(index.isUnknown(uid));
+        index.clearUnknown();
+        assertFalse(index.isUnknown(uid));
+        assertFalse(index.needsScanOnRemoval(rejected));
     }
 
     @Test public void unknownUidCapacityFallsBackToBoundedGlobalUncertainty() {

@@ -42,6 +42,14 @@ public final class LocationRegistrationIndex {
         }
     }
 
+    /** Check before removal: a capacity-rejected registration has no indexed UID. */
+    boolean needsScanOnRemoval(Object registration) {
+        if (globalUnknown != Long.MAX_VALUE) return true;
+        if (unknown.isEmpty()) return false;
+        Entry entry = entries.get(registration);
+        return entry == null || unknown.containsKey(entry.uid()) || entries.size() == CAPACITY;
+    }
+
     public void removeBinder(Object binder) {
         for (Entry entry : snapshot())
             if (entry.binder() == binder) remove(entry.registration());

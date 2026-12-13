@@ -35,15 +35,12 @@ public final class LocationEvidence {
     private static Object service;
     private static boolean running;
     private static boolean posted;
-    private static boolean scanPosted;
-    private static boolean scanUnavailable;
+    private static final ScanGate scanGate = new ScanGate();
     private static long generation;
     private static long revision;
     private static long scanSerial;
     private static long lastWarning;
     private static Runnable expiry;
-    private static Runnable scanTimeout;
-    private static boolean scanRetried;
     private static boolean configurationChanged;
 
     private LocationEvidence() {}
@@ -52,6 +49,10 @@ public final class LocationEvidence {
         synchronized (LOCK) {
             generation++;
             running = false; // Enabled only after all required observer handles are installed.
+            posted = false;
+            scanSerial++;
+            scanGate.cancelWatchdog();
+            scanGate.requestReloadFollowUp();
             adapter = LocationRegistrationAdapter.supported(sdk)
                     ? new LocationRegistrationAdapter(sdk) : null;
         }
@@ -75,14 +76,11 @@ public final class LocationEvidence {
             recoveryPosted = false;
             index = new LocationRegistrationIndex();
             service = null;
-            posted = scanPosted = false;
-            scanUnavailable = false;
-            scanRetried = false;
+            posted = false;
             configurationChanged = false;
             if (expiry != null) Handlers.location.removeCallbacks(expiry);
             expiry = null;
-            if (scanTimeout != null) Handlers.audio.removeCallbacks(scanTimeout);
-            scanTimeout = null;
+            scanGate.cancelWatchdog();
         }
         for (LocationListenerDeath death : deaths) death.close();
     }
@@ -90,7 +88,8 @@ public final class LocationEvidence {
     public static void onSystemReady() {
         synchronized (LOCK) {
             if (running) {
-                scanRetried = false;
+                // A process may attach after its provider was already read.
+                revision++;
                 requestScanLocked();
             }
         }
@@ -120,21 +119,20 @@ public final class LocationEvidence {
         }
         synchronized (LOCK) {
             if (!running || generation != expectedGeneration) return;
+            revision++;
+            boolean rescan = removed != null && index.needsScanOnRemoval(removed);
             if (!REVISIONS.containsKey(manager) && REVISIONS.size() >= MANAGER_CAPACITY) {
                 index.markAllUnknown(now());
-                requestScanLocked();
             } else {
-                REVISIONS.put(manager, ++revision);
+                REVISIONS.put(manager, revision);
                 if (removed != null) index.remove(removed);
                 if (entry != null && !index.add(entry, now())) {
                     warn("定位证据容量已满，本 UID 降级为 UNKNOWN");
-                    requestScanLocked();
                 }
-                if (failed) {
-                    index.markAllUnknown(now());
-                    requestScanLocked();
-                }
+                if (failed) index.markAllUnknown(now());
             }
+            if (rescan || index.isUnknown(entry == null ? -1 : entry.uid()))
+                requestScanLocked();
             postLocked();
         }
     }
@@ -144,6 +142,8 @@ public final class LocationEvidence {
             if (!running) return;
             index.removeProcess(process);
             revision++;
+            int uid = process.getRunningUid();
+            if (index.isUnknown(-1) || index.isUnknown(uid)) requestScanLocked();
             postLocked();
         }
     }
@@ -175,6 +175,112 @@ public final class LocationEvidence {
         }
     }
 
+    /** One worker owns the slot through exit; deadline expiry invalidates results, not ownership. */
+    static final class ScanGate {
+        interface Scheduler {
+            boolean postWorker(Runnable task);
+            boolean postWatchdog(Runnable task, long delayMs);
+            void cancelWatchdog(Runnable task);
+        }
+
+        private final Scheduler scheduler;
+        private long generation;
+        private long serial;
+        private long deadline;
+        private boolean active;
+        private boolean expired;
+        private boolean followUp;
+        private boolean retry;
+        private boolean retryRaceUsed;
+        private Runnable watchdog;
+
+        ScanGate() { this(new Scheduler() {
+            @Override public boolean postWorker(Runnable task) { return Handlers.location.post(task); }
+            @Override public boolean postWatchdog(Runnable task, long delayMs) {
+                return Handlers.audio.postDelayed(task, delayMs);
+            }
+            @Override public void cancelWatchdog(Runnable task) {
+                Handlers.audio.removeCallbacks(task);
+            }
+        }); }
+
+        ScanGate(Scheduler scheduler) { this.scheduler = scheduler; }
+
+        boolean schedule(long expected, long token, long deadline, boolean retry,
+                Runnable worker, Runnable onTimeout) {
+            if (active) {
+                requestFollowUp();
+                return false;
+            }
+            this.retry = retry;
+            if (!retry) retryRaceUsed = false;
+            active = true;
+            generation = expected;
+            serial = token;
+            this.deadline = deadline;
+            expired = followUp = false;
+            watchdog = onTimeout;
+            if (scheduler.postWatchdog(watchdog, LocationRegistrationIndex.UNKNOWN_MS)
+                    && scheduler.postWorker(worker)) return true;
+            cancelWatchdog();
+            reset();
+            return false;
+        }
+
+        boolean owns(long expected, long token) {
+            return active && generation == expected && serial == token;
+        }
+
+        boolean expire(long expected, long token) {
+            if (!owns(expected, token) || expired) return false;
+            expired = true;
+            return true;
+        }
+
+        boolean valid(long expected, long token, long now) {
+            if (!owns(expected, token)) return false;
+            return !expired && now < deadline;
+        }
+
+        long unknownSince() { return deadline - LocationRegistrationIndex.UNKNOWN_MS; }
+
+        void requestFollowUp() { if (active && !retry) followUp = true; }
+
+        void requestReloadFollowUp() {
+            if (active) {
+                retryRaceUsed = false;
+                followUp = true;
+            }
+        }
+
+        boolean finish(long expected, long token, boolean complete, boolean raced) {
+            if (!owns(expected, token)) return false;
+            boolean again = followUp || (!retry && (expired || !complete || raced));
+            // A retry can lose the last event during its read. Allow one fresh pass only.
+            if (retry && !expired && raced && !retryRaceUsed) {
+                retryRaceUsed = true;
+                again = true;
+            }
+            cancelWatchdog();
+            reset();
+            return again;
+        }
+
+        void cancelWatchdog() {
+            if (watchdog != null) scheduler.cancelWatchdog(watchdog);
+            watchdog = null;
+        }
+
+        boolean active() { return active; }
+
+        void reset() {
+            active = expired = followUp = false;
+            generation = serial = deadline = 0;
+            watchdog = null;
+        }
+
+    }
+
     private static long now() { return SystemClock.elapsedRealtime(); }
 
     private static void postLocked() {
@@ -203,49 +309,65 @@ public final class LocationEvidence {
     }
 
     private static void requestScanLocked() {
-        if (scanPosted || scanUnavailable) return;
-        scanPosted = true;
-        long expected = generation;
-        long serial = ++scanSerial;
-        // Watchdog runs elsewhere: a blocked location/platform query must not extend exemptions.
-        scanTimeout = () -> {
-            synchronized (LOCK) {
-                if (!running || generation != expected || !scanPosted || serial != scanSerial) return;
-                scanUnavailable = true;
-                scanSerial++;
-                index.markAllUnknown(now() - LocationRegistrationIndex.UNKNOWN_MS);
-                limitPublishedLocked();
-                warn("定位快照超时，停用本轮快照查询");
-            }
-        };
-        if (!Handlers.audio.postDelayed(scanTimeout, LocationRegistrationIndex.UNKNOWN_MS)) {
-            scanPosted = false;
-            scanUnavailable = true;
-            index.markAllUnknown(now());
-            limitPublishedLocked();
+        requestScanLocked(false);
+    }
+
+    private static void requestScanLocked(boolean retry) {
+        if (scanGate.active()) {
+            scanGate.requestFollowUp();
             return;
         }
-        if (!Handlers.location.post(() -> scan(expected, serial))) {
-            scanPosted = false;
-            Handlers.audio.removeCallbacks(scanTimeout);
-            scanTimeout = null;
+        long expected = generation;
+        long serial = ++scanSerial;
+        boolean scheduled = scanGate.schedule(expected, serial,
+                now() + LocationRegistrationIndex.UNKNOWN_MS, retry,
+                () -> scan(expected, serial), () -> {
+                    synchronized (LOCK) {
+                        if (ownsScanLocked(expected, serial)) expireScanLocked();
+                    }
+                });
+        if (!scheduled) {
             index.markAllUnknown(now());
             limitPublishedLocked();
             warn("定位快照投递失败");
+            if (!retry) requestScanLocked(true);
         }
+    }
+
+    private static boolean ownsScanLocked(long expected, long serial) {
+        return running && scanSerial == serial
+                && scanGate.owns(expected, serial);
+    }
+
+    private static void expireScanLocked() {
+        if (!ownsScanLocked(generation, scanSerial)
+                || !scanGate.expire(generation, scanSerial)) return;
+        index.markAllUnknown(scanGate.unknownSince());
+        limitPublishedLocked();
+        warn("定位快照超时，停用本轮快照查询");
+    }
+
+    private static boolean validScanLocked(long expected, long serial) {
+        if (!ownsScanLocked(expected, serial)) return false;
+        // The audio watchdog can itself be late. Queueing consumes the same budget as reading.
+        boolean valid = scanGate.valid(expected, serial, now());
+        if (!valid) expireScanLocked();
+        return valid;
     }
 
     private static void scan(long expected, long serial) {
         boolean complete = true;
         boolean raced = false;
+        long before = -1;
         String stage = "初始化";
         try {
             LocationRegistrationAdapter current;
             Object lms;
             synchronized (LOCK) {
-                if (!running || generation != expected || scanSerial != serial) return;
+                if (!validScanLocked(expected, serial)) return;
                 current = adapter;
                 lms = service;
+                before = revision;
             }
             if (lms == null) {
                 stage = "获取 LocationManagerService";
@@ -254,7 +376,7 @@ public final class LocationEvidence {
                 if (lms == null || !lms.getClass().getName().equals(LocationRegistrationAdapter.LMS))
                     throw new IllegalStateException("LocationManagerService is not local");
                 synchronized (LOCK) {
-                    if (generation != expected || !running) return;
+                    if (!validScanLocked(expected, serial)) return;
                     service = lms;
                 }
             }
@@ -262,22 +384,20 @@ public final class LocationEvidence {
             List<?> managers = current.managers(lms);
             if (managers.size() > MANAGER_CAPACITY)
                 throw new IllegalStateException("Provider manager capacity");
-            long before;
-            synchronized (LOCK) { before = revision; }
             for (Object manager : managers) {
                 stage = "读取 provider registration";
                 long managerRevision;
                 List<LocationRegistrationIndex.Entry> entries;
                 synchronized (current.lock(manager)) {
                     synchronized (LOCK) {
-                        if (!running || generation != expected || serial != scanSerial) return;
+                        if (!validScanLocked(expected, serial)) return;
                         managerRevision = REVISIONS.getOrDefault(manager, 0L);
                     }
                     entries = current.snapshot(manager);
                 }
                 stage = "合并 provider registration";
                 synchronized (LOCK) {
-                    if (!running || generation != expected || serial != scanSerial) return;
+                    if (!validScanLocked(expected, serial)) return;
                     if (!canApplySnapshot(expected, generation, serial, scanSerial,
                             managerRevision, REVISIONS.getOrDefault(manager, 0L), running)) {
                         complete = false;
@@ -292,7 +412,7 @@ public final class LocationEvidence {
             }
             stage = "复核存活 provider managers";
             synchronized (LOCK) {
-                if (!running || generation != expected || serial != scanSerial) return;
+                if (!validScanLocked(expected, serial)) return;
                 Set<Object> live = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
                 live.addAll(current.managers(lms));
                 for (Object old : new ArrayList<>(REVISIONS.keySet())) {
@@ -301,31 +421,26 @@ public final class LocationEvidence {
                         REVISIONS.remove(old);
                     }
                 }
-                if (complete && before == revision && live.size() == managers.size()
-                        && live.containsAll(managers)) index.clearUnknown();
-                else if (before != revision || live.size() != managers.size()
-                        || !live.containsAll(managers)) raced = true;
+                if (live.size() != managers.size() || !live.containsAll(managers)) raced = true;
                 // A concurrently changed manager was already reconciled by its real events.
                 // Keep existing uncertainty, but do not invent a failure for healthy events.
             }
         } catch (Throwable error) {
+            complete = false;
             synchronized (LOCK) {
-                if (running && generation == expected) index.markAllUnknown(now());
+                if (validScanLocked(expected, serial)) index.markAllUnknown(now());
             }
             Diagnostics.warn("定位存活快照失败，不恢复旧 location 状态", "stage=" + stage, error);
         } finally {
             synchronized (LOCK) {
-                if (running && generation == expected) {
-                    if (serial == scanSerial) {
-                        scanPosted = false;
-                        if (scanTimeout != null) Handlers.audio.removeCallbacks(scanTimeout);
-                        scanTimeout = null;
-                    }
-                    postLocked();
-                    if (raced && !scanRetried && !scanUnavailable) {
-                        scanRetried = true;
-                        requestScanLocked();
-                    }
+                if (scanGate.owns(expected, serial)) {
+                    boolean current = running && generation == expected;
+                    boolean valid = current && validScanLocked(expected, serial);
+                    raced |= before != revision;
+                    if (valid && complete && !raced) index.clearUnknown();
+                    boolean followUp = scanGate.finish(expected, serial, complete, valid && raced);
+                    if (current) postLocked();
+                    if (running && followUp) requestScanLocked(true);
                 }
             }
         }
