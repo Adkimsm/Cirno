@@ -29,9 +29,22 @@ public final class RecordingEvidence {
     private static RecordingIndex index = new RecordingIndex();
     private static RecordingAdapter adapter;
     private static Object monitor;
-    private static boolean running, posted, recoveryPosted, queryPosted, queryUnavailable, queryRetried;
+    private static boolean running, posted, recoveryPosted, queryExpired;
     private static long generation, revision, querySerial, lastWarning;
-    private static Runnable tick, watchdog;
+    private static Runnable tick, watchdog, queryWorker;
+    private static final long QUERY_MS = 1_500L;
+
+    static class QueryScheduler {
+        long now() { return SystemClock.elapsedRealtime(); }
+        boolean postAudio(Runnable task, long delay) { return Handlers.audio.postDelayed(task, delay); }
+        void cancelAudio(Runnable task) { Handlers.audio.removeCallbacks(task); }
+        boolean postWorker(Runnable task) { return Handlers.audioQuery.post(task); }
+        void cancelWorker(Runnable task) { Handlers.audioQuery.removeCallbacks(task); }
+        List<RecordingIndex.Row> snapshot(RecordingAdapter adapter, Object source)
+                throws ReflectiveOperationException { return adapter.snapshot(source); }
+    }
+
+    static QueryScheduler scheduler = new QueryScheduler();
 
     private RecordingEvidence() {}
 
@@ -57,15 +70,15 @@ public final class RecordingEvidence {
     public static void stopForHotReload() {
         synchronized (LOCK) {
             running = false; generation++; querySerial++;
-            if (tick != null) Handlers.audio.removeCallbacks(tick);
-            if (watchdog != null) Handlers.audio.removeCallbacks(watchdog);
-            tick = watchdog = null;
+            if (tick != null) scheduler.cancelAudio(tick);
+            tick = null;
+            if (queryWorker != null) scheduler.cancelWorker(queryWorker);
+            clearQueryLocked();
             index = new RecordingIndex();
             PUBLISHED.clear(); RECOVERY.clear();
             DEAD.clear();
             UNKNOWN_UIDS.clear(); allUnknown = false;
-            posted = recoveryPosted = queryPosted = queryUnavailable = false;
-            queryRetried = false;
+            posted = recoveryPosted = false;
             adapter = null; monitor = null;
         }
     }
@@ -196,7 +209,7 @@ public final class RecordingEvidence {
 
     public static void onSystemReady() {
         synchronized (LOCK) {
-            if (running) { queryRetried = false; requestQueryLocked(); }
+            if (running) requestQueryLocked();
         }
     }
 
@@ -236,7 +249,7 @@ public final class RecordingEvidence {
         return Math.max(1, record.getRecordingEvidenceSnapshot().expiresAt() - now());
     }
 
-    private static long now() { return SystemClock.elapsedRealtime(); }
+    private static long now() { return scheduler.now(); }
 
     private static RecordingIndex.Row withUid(RecordingIndex.Row row, int uid) {
         return new RecordingIndex.Row(row.identity(), row.riid(), row.token(), uid, row.port(),
@@ -258,14 +271,14 @@ public final class RecordingEvidence {
         if (posted) return;
         posted = true;
         long expected = generation;
-        if (!Handlers.audio.post(() -> {
+        if (!scheduler.postAudio(() -> {
             synchronized (LOCK) {
                 if (!running || generation != expected) return;
                 posted = false;
                 try { publishLocked(); }
                 catch (Throwable error) { Diagnostics.warn("录音证据合并失败，保留有界快照", error); }
             }
-        })) { posted = false; warn("录音证据任务投递失败"); }
+        }, 0)) { posted = false; warn("录音证据任务投递失败"); }
     }
 
     private static void publishLocked() {
@@ -305,67 +318,78 @@ public final class RecordingEvidence {
                     || (old.expiresAt() > 0 && deadline == 0);
             if (transition || RECOVERY.containsKey(record)) scheduleRecoveryLocked(record, snapshot);
         }
-        if (tick != null) Handlers.audio.removeCallbacks(tick);
+        if (tick != null) scheduler.cancelAudio(tick);
         tick = null;
         if (!PUBLISHED.isEmpty()) {
             long next = Math.min(750L, deadlines.values().stream().mapToLong(value -> value - time).min().orElse(750));
             long expected = generation;
-            tick = () -> {
-                synchronized (LOCK) {
-                    if (!running || generation != expected) return;
-                    postLocked(); requestQueryLocked();
-                }
-            };
-            Handlers.audio.postDelayed(tick, Math.max(1, next));
+            tick = () -> onTick(expected);
+            if (!scheduler.postAudio(tick, Math.max(1, next))) tick = null;
+        }
+    }
+
+    static void onTick(long expected) {
+        synchronized (LOCK) {
+            if (!running || generation != expected) return;
+            postLocked(); requestQueryLocked();
         }
     }
 
     private static void requestQueryLocked() {
-        if (queryPosted || queryUnavailable) return;
-        queryPosted = true;
+        requestQueryLocked(false, false);
+    }
+
+    private static void clearQueryLocked() {
+        if (watchdog != null) scheduler.cancelAudio(watchdog);
+        queryWorker = watchdog = null;
+        queryExpired = false;
+    }
+
+    private static void requestQueryLocked(boolean timeoutRetried, boolean raceRetried) {
+        if (queryWorker != null || monitor == null) return;
         long expected = generation, serial = ++querySerial;
-        long deadline = now() + 1_500L;
+        long deadline = now() + QUERY_MS;
+        queryWorker = () -> query(expected, serial, deadline, timeoutRetried, raceRetried);
         watchdog = () -> {
             synchronized (LOCK) {
-                if (!running || generation != expected || serial != querySerial) return;
-                queryUnavailable = true; querySerial++;
+                if (!running || generation != expected || serial != querySerial || queryWorker == null) return;
+                // Invalidate the result, but keep the slot until this worker actually exits.
+                queryExpired = true;
                 postLocked(); // Published deadlines expire independently of this worker.
-                warn("录音查询超时，停用本轮查询，不创建替代线程");
+                warn("录音查询超时，丢弃本轮结果");
             }
         };
-        if (!Handlers.audio.postDelayed(watchdog, 1_500L)
-                || !Handlers.audioQuery.post(() -> query(expected, serial, deadline))) {
-            queryUnavailable = true;
+        if (!scheduler.postAudio(watchdog, QUERY_MS) || !scheduler.postWorker(queryWorker)) {
+            clearQueryLocked();
             warn("录音查询投递失败");
         }
     }
 
-    private static void query(long expected, long serial, long deadline) {
+    private static void query(long expected, long serial, long deadline,
+            boolean timeoutRetried, boolean raceRetried) {
         boolean raced = false;
+        boolean accepted = false;
         String stage = "初始化";
         try {
             RecordingAdapter currentAdapter;
             Object source;
             long capturedRevision;
             synchronized (LOCK) {
-                if (!running || generation != expected || querySerial != serial) return;
-                if (!RecordingIndex.withinQueryDeadline(now(), deadline)) {
-                    queryUnavailable = true;
-                    warn("录音查询排队超过总截止，停用本轮查询");
-                    return;
-                }
+                if (!running || generation != expected || querySerial != serial || queryExpired
+                        || !RecordingIndex.withinQueryDeadline(now(), deadline)) return;
                 source = monitor; currentAdapter = adapter; capturedRevision = revision;
             }
             // The local monitor is supplied by the hooked AudioService instance, never a Binder proxy.
             if (source == null) return;
             long capturedAt = now();
             stage = "读取录音状态列表";
-            List<RecordingIndex.Row> rows = currentAdapter.snapshot(source);
+            List<RecordingIndex.Row> rows = scheduler.snapshot(currentAdapter, source);
             // UID-only owner verification is done here, outside every platform/module lock.
             Map<Integer, RecordingIndex.Owner> uidOwners = new java.util.HashMap<>();
             stage = "查询 UID 归属";
             for (RecordingIndex.Row row : rows) {
                 if (row.uid() < 0 || uidOwners.containsKey(row.uid())) continue;
+                if (!RecordingIndex.withinQueryDeadline(now(), deadline)) return;
                 if (uidOwners.size() >= 256) throw new IllegalStateException("Recording query owner capacity");
                 String[] packages = ActivityManagerService.getPackagesForUid(row.uid());
                 RecordingIndex.Owner owner = null;
@@ -378,15 +402,10 @@ public final class RecordingEvidence {
             }
             stage = "合并并发布录音证据";
             synchronized (LOCK) {
-                if (!RecordingIndex.withinQueryDeadline(now(), deadline)) {
-                    if (running && generation == expected && serial == querySerial) {
-                        queryUnavailable = true;
-                        warn("录音查询超过总截止，丢弃结果并停用本轮查询");
-                    }
-                    return;
-                }
+                if (queryExpired || !RecordingIndex.withinQueryDeadline(now(), deadline)) return;
                 if (!RecordingIndex.current(expected, generation, serial, querySerial,
                         capturedRevision, revision, running)) { raced = true; return; }
+                accepted = true;
                 monitor = source;
                 boolean unresolved = rows.stream().anyMatch(row -> row.uid() < 0
                         && index.get(row.identity()) == null);
@@ -428,7 +447,6 @@ public final class RecordingEvidence {
                 for (RecordingIndex.Entry entry : index.snapshot())
                     if (!live.contains(entry.identity)) index.remove(entry.identity);
                 DEAD.removeIf(identity -> !live.contains(identity));
-                queryRetried = false;
                 publishLocked();
             }
         } catch (Throwable error) {
@@ -436,12 +454,14 @@ public final class RecordingEvidence {
         } finally {
             synchronized (LOCK) {
                 if (running && generation == expected && querySerial == serial) {
-                    queryPosted = false;
-                    if (watchdog != null) Handlers.audio.removeCallbacks(watchdog);
-                    watchdog = null;
+                    boolean expired = queryExpired || !RecordingIndex.withinQueryDeadline(now(), deadline);
+                    clearQueryLocked();
                     postLocked();
-                    // One follow-up snapshot is coalesced with current events; never add workers.
-                    if (raced && !queryRetried) { queryRetried = true; requestQueryLocked(); }
+                    // The last tick may already have removed every published owner. Give the
+                    // recovered worker one fresh budget, independently of one revision race.
+                    if (!accepted && expired) {
+                        if (!timeoutRetried) requestQueryLocked(true, raceRetried);
+                    } else if (raced && !raceRetried) requestQueryLocked(timeoutRetried, true);
                 }
             }
         }
