@@ -251,8 +251,7 @@ public final class ActivityStartGateHook extends ComponentGateHook {
             Object result = chain.proceed();
             if (next != null) next.success = result instanceof Integer code
                     && (code == started || code == taskToFront || code == deliveredToTop);
-            if (next != null && next.finalAuthorized && next.authorization != null && result instanceof Integer code
-                    && (code == started || code == taskToFront || code == deliveredToTop)) {
+            if (next != null && next.success && next.finalAuthorized && next.authorization != null) {
                 try {
                     next.authorization.deliveredActivity(next.finalInfo, next.finalIntent);
                     delivered = true;

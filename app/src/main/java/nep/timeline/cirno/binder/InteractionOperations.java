@@ -134,7 +134,6 @@ final class InteractionOperations {
         private int next;
         private int delivered;
         private boolean failed;
-        private boolean broadcast;
         private boolean tile, tileBinding, tileBound, tileClicked, tileClickFinished, tileClickAccepted;
         private final java.util.BitSet broadcastSteps = new java.util.BitSet(MAX_STEPS);
 
@@ -155,7 +154,7 @@ final class InteractionOperations {
 
         boolean take(Target actual, long now) {
             synchronized (operations) {
-                if (tile || broadcast || !isCurrentLocked(now) || next != delivered || next >= prepared.targets().size()) return false;
+                if (tile || !broadcastSteps.isEmpty() || !isCurrentLocked(now) || next != delivered || next >= prepared.targets().size()) return false;
                 if (!prepared.targets().get(next).equals(actual)) {
                     failed = true;
                     return false;
@@ -193,7 +192,6 @@ final class InteractionOperations {
             synchronized (operations) {
                 if (tile || next != 0 || delivered != 0 || !isCurrentLocked(now) || index < 0 || index >= prepared.targets().size()
                         || !prepared.targets().get(index).equals(actual) || broadcastSteps.get(index)) return false;
-                broadcast = true;
                 broadcastSteps.set(index);
                 return true;
             }
@@ -210,7 +208,7 @@ final class InteractionOperations {
             synchronized (operations) {
                 // Platform permission/visibility filtering can legitimately remove candidates.
                 // Only actually queued receivers retain a queue observation, never a new grant.
-                operations.finish(prepared, success && !failed && broadcast && !broadcastSteps.isEmpty());
+                operations.finish(prepared, success && !failed && !broadcastSteps.isEmpty());
             }
         }
 
@@ -221,7 +219,7 @@ final class InteractionOperations {
 
         void finish(boolean success) {
             synchronized (operations) {
-                operations.finish(prepared, success && !failed && !broadcast && delivered == prepared.targets().size());
+                operations.finish(prepared, success && !failed && broadcastSteps.isEmpty() && delivered == prepared.targets().size());
             }
         }
 
@@ -268,7 +266,7 @@ final class InteractionOperations {
         }
 
         private boolean tileCurrent(Target actual, long now) {
-            return !broadcast && next == 0 && delivered == 0 && isCurrentLocked(now)
+            return broadcastSteps.isEmpty() && next == 0 && delivered == 0 && isCurrentLocked(now)
                     && prepared.targets().size() == 1 && prepared.targets().get(0).equals(actual);
         }
     }

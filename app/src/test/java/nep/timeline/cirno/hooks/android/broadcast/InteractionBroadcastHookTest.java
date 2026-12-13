@@ -100,6 +100,17 @@ public class InteractionBroadcastHookTest {
         }
     }
 
+    @Test public void deliveryIndexMustIdentifyTheOriginalFilterEvenIfItMoved() {
+        var original = new String("receiver");
+        var replacement = new String("receiver");
+        var receivers = java.util.List.of(replacement, original);
+        assertFalse(InteractionBroadcastHook.matchesDeliveryReceiver(receivers, original, 0));
+        assertTrue(InteractionBroadcastHook.matchesDeliveryReceiver(receivers, original, 1));
+        assertFalse(InteractionBroadcastHook.matchesDeliveryReceiver(receivers, original, 2));
+        assertTrue(InteractionBroadcastHook.matchesDeliveryReceiver(receivers, original, -1));
+        assertFalse(InteractionBroadcastHook.matchesDeliveryReceiver(java.util.List.of(replacement), original, -1));
+    }
+
     @Test public void equalReplacementFilterDoesNotMatchOriginalRegistration() {
         var original = new String("receiver");
         var replacement = new String("receiver");

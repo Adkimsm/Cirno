@@ -32,7 +32,7 @@ import nep.timeline.cirno.reflect.CakeReflection;
 public final class TileInteractionHook extends MethodHook {
     private static final String OWNER = "com.android.systemui.qs.external.TileLifecycleManager";
     private volatile boolean ready;
-    private final TileDeferredBindings deferred = new TileDeferredBindings();
+    private static final long LEGACY_BIND_TTL_MS = 5_000;
     private final TileBindDispatch bindDispatch = new TileBindDispatch();
     private final java.util.WeakHashMap<Object, java.lang.ref.WeakReference<Object>> tileViews = new java.util.WeakHashMap<>();
     private final ThreadLocal<Click> buildingClick = new ThreadLocal<>();
@@ -401,7 +401,6 @@ public final class TileInteractionHook extends MethodHook {
 
     @Override protected void onUnhooked() {
         ready = false;
-        deferred.clear();
         bindDispatch.drain().forEach((manager, ticket) -> {
             try { ((Handler) CakeReflection.getObjectField(manager, "mHandler")).removeCallbacksAndMessages(ticket); }
             catch (Throwable ignored) { /* stale work also checks ready */ }
@@ -432,7 +431,6 @@ public final class TileInteractionHook extends MethodHook {
     }
 
     private void invalidateManager(Object manager) {
-        deferred.remove(manager);
         cancelDispatch(manager);
         Click click;
         synchronized (clicks) { click = clicks.remove(manager); }
@@ -556,10 +554,7 @@ public final class TileInteractionHook extends MethodHook {
             Object result = chain.proceed();
             completed = true;
             if (next != null && currentClick(next.manager) == next) try {
-                deferred.take(next.manager, next.component.getPackageName(), next.component.getClassName(),
-                        next.user, next.connection.token(), SystemClock.elapsedRealtime());
-                // A passive result expires after 5s, but a later genuine click still needs its
-                // own cold bind when platform mBound describes a request, not a connection.
+                // A genuine click needs a cold bind when mBound describes a request, not a connection.
                 // Never retry an actual bind already attempted by this click.
                 boolean bind;
                 synchronized (clicks) { bind = !next.bindAttempted; }
@@ -891,7 +886,6 @@ public final class TileInteractionHook extends MethodHook {
             Object manager = chain.getThisObject();
             var intent = (Intent) CakeReflection.getObjectField(manager, "mIntent");
             var user = (UserHandle) CakeReflection.getObjectField(manager, "mUser");
-            if (chain.getArgs().size() > 0 && Boolean.FALSE.equals(chain.getArgs().get(0))) deferred.remove(manager);
             if (intent != null && intent.getComponent() != null && user != null
                     && !(chain.getArgs().size() > 0 && Boolean.FALSE.equals(chain.getArgs().get(0))))
                 next = new TileBindContext.Binding(manager, intent.getComponent(), user.hashCode(), bindSource(manager));
@@ -913,7 +907,7 @@ public final class TileInteractionHook extends MethodHook {
             if (services != null && Thread.holdsLock(services)) {
                 Object ticket = bindDispatch.enqueue(manager);
                 queued = ticket;
-                long deadline = SystemClock.elapsedRealtime() + TileDeferredBindings.TTL_MS;
+                long deadline = SystemClock.elapsedRealtime() + LEGACY_BIND_TTL_MS;
                 Handler handler = (Handler) CakeReflection.getObjectField(manager, "mHandler");
                 boolean posted = ticket != null && handler.postAtTime(() -> {
                     if (!ready) return;
@@ -983,7 +977,6 @@ public final class TileInteractionHook extends MethodHook {
         if (binding.operation() instanceof Click click) synchronized (clicks) { click.bindAttempted = true; }
         Object[] forwarded = null;
         IBinder attempt = null;
-        long expiresAt = 0;
         SystemUiInteractionClient.Connection connection = null;
         try {
             var args = chain.getArgs();
@@ -1008,7 +1001,6 @@ public final class TileInteractionHook extends MethodHook {
                     if (reply != null && reply.getLong(InteractionProtocol.SERVER_EPOCH) == connection.epoch()
                             && reply.getInt(InteractionProtocol.STATUS, -1) == InteractionProtocol.READY) {
                         attempt = reply.getBinder(InteractionProtocol.TILE_ATTEMPT);
-                        expiresAt = reply.getLong(InteractionProtocol.EXPIRES_AT);
                     }
                     Click click = binding.operation() instanceof Click actual && currentClick(binding.manager()) == actual ? actual : null;
                     if (click != null && click.connection.token() != connection.token()) {
@@ -1027,28 +1019,13 @@ public final class TileInteractionHook extends MethodHook {
                 }
             }
         } catch (Throwable ignored) { /* no module failure may replace the platform bind */ }
-        boolean completed = false;
-        boolean accepted = false;
         try {
-            Object result = forwarded == null ? chain.proceed() : chain.proceed(forwarded);
-            accepted = Boolean.TRUE.equals(result);
-            completed = true;
-            return result;
-        }
-        finally {
+            return forwarded == null ? chain.proceed() : chain.proceed(forwarded);
+        } finally {
             if (attempt != null && connection != null) try {
-                Bundle reply = connection.api().getAttemptResult(connection.token(), attempt);
-                int result = reply != null && reply.getLong(InteractionProtocol.SERVER_EPOCH) == connection.epoch()
-                        && reply.getInt(InteractionProtocol.STATUS, -1) == InteractionProtocol.READY
-                        ? reply.getInt(InteractionProtocol.ATTEMPT_RESULT, InteractionProtocol.ATTEMPT_UNKNOWN)
-                        : InteractionProtocol.ATTEMPT_UNKNOWN;
-                if (ready && completed && !accepted)
-                    deferred.record(binding.manager(), binding.component().getPackageName(), binding.component().getClassName(),
-                            binding.user(), connection.token(), result, SystemClock.elapsedRealtime(), expiresAt);
-                else deferred.remove(binding.manager());
-            } catch (Throwable ignored) {
-                deferred.remove(binding.manager());
-            }
+                // Consume the attempt to release its server-side slot, even on platform failure.
+                connection.api().getAttemptResult(connection.token(), attempt);
+            } catch (Throwable ignored) { /* expiry also releases the slot */ }
         }
     }
 

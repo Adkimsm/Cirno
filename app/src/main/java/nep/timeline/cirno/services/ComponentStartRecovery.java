@@ -22,7 +22,7 @@ public final class ComponentStartRecovery {
     private static boolean running;
     private record Owner(String packageName, int user, BackgroundStartProtection.Kind kind) {}
     private record Process(ProcessRecord record, int pid) {}
-    private record Request(Owner owner, AppRecord record, AppState state, List<Process> processes,
+    private record Request(AppRecord record, AppState state, List<Process> processes,
                            BackgroundStartProtection.Lease lease) {}
 
     private ComponentStartRecovery() {}
@@ -69,7 +69,7 @@ public final class ComponentStartRecovery {
                     BackgroundStartRuntime.currentEpoch(), kind, deadline);
             if (lease == null) return null;
             if (record == null) return lease; // ProcessService attaches the actual instance later.
-            var request = new Request(owner, record, state, processes, lease);
+            var request = new Request(record, state, processes, lease);
             var previous = PENDING.get(owner);
             if (previous != null) {
                 previous.removeIf(value -> !BackgroundStartProtection.isCurrent(value.lease()));

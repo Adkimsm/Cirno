@@ -449,8 +449,8 @@ public final class InteractionBroadcastHook extends MethodHook {
             if (delivery == null || delivery.terminal || delivery.registered == null || delivery.registered.process() != process) return false;
             try {
                 var receivers = (List<?>) CakeReflection.getObjectField(record, "receivers");
-                if ((index >= 0 && (index >= receivers.size() || receivers.get(index) != filter))
-                        || !containsRegistration(receivers, filter) || !value.current() || !delivery.current(value.send)) return false;
+                if (!matchesDeliveryReceiver(receivers, filter, index)
+                        || !value.current() || !delivery.current(value.send)) return false;
                 if (dispatching) delivery.process = process;
                 return true;
             } catch (Throwable ignored) { return false; }
@@ -479,6 +479,11 @@ public final class InteractionBroadcastHook extends MethodHook {
             return new RegisteredReceiver(list, process, app, info, pkg, pid);
         }
         return null;
+    }
+
+    static boolean matchesDeliveryReceiver(List<?> receivers, Object filter, int index) {
+        return index < 0 ? containsRegistration(receivers, filter)
+                : index < receivers.size() && receivers.get(index) == filter;
     }
 
     static boolean containsRegistration(List<?> filters, Object requested) {
@@ -691,7 +696,7 @@ public final class InteractionBroadcastHook extends MethodHook {
             if (queueRevision != revision) return false;
             if (authorization != null) return authorization.matchesReceiver(info);
             var component = intent.getComponent();
-            return media.matchesReceiver(info, user) && info != null && info.applicationInfo != null
+            return media.matchesReceiver(info, user) && info.applicationInfo != null
                     && info.applicationInfo.uid >= 0 && (info.flags & ActivityInfo.FLAG_SINGLE_USER) == 0
                     && user == android.os.UserHandle.getUserHandleForUid(info.applicationInfo.uid).hashCode()
                     && (component == null || component.getPackageName().equals(info.packageName) && component.getClassName().equals(info.name));

@@ -241,16 +241,15 @@ public final class ServiceStartGateHook extends ComponentGateHook {
                     caller = PendingIntentDispatchHook.automatic(pi) ? CallerState.BACKGROUND
                             : classifyPid(ams, entry.uid, entry.pid, entry.thread);
                 }
-                var tileAttempt = binding && entry != null && entry.intent == intent && entry.thread == args.get(0)
-                        && entry.connection == args.get(4) ? entry.tileAttempt : null;
-                var tileBinding = binding && entry != null && entry.intent == intent && entry.thread == args.get(0)
-                        && entry.connection == args.get(4) ? entry.tileBinding : null;
+                boolean sameBinding = binding && entry != null && entry.intent == intent && entry.thread == args.get(0)
+                        && entry.connection == args.get(4);
+                var tileAttempt = sameBinding ? entry.tileAttempt : null;
+                var tileBinding = sameBinding ? entry.tileBinding : null;
+                var necessary = sameBinding ? entry.necessary : null;
                 // Only the final verified TileService is an automatic tile bind. A changed
                 // target cannot inherit SystemUI visibility or the original classification.
                 if (tileAttempt != null || tileBinding != null) caller = CallerState.UNKNOWN;
                 var authorization = pi == null ? null : PendingIntentDispatchHook.authorization(pi.actual());
-                var necessary = binding && entry != null && entry.intent == intent && entry.thread == args.get(0)
-                        && entry.connection == args.get(4) ? entry.necessary : null;
                 var media = !binding && entry != null && entry.intent == intent && entry.thread == args.get(0) ? entry.media : null;
                 if (caller != CallerState.UNKNOWN || authorization != null || necessary != null || pi != null || media != null
                         || tileAttempt != null || tileBinding != null)
@@ -267,10 +266,7 @@ public final class ServiceStartGateHook extends ComponentGateHook {
                     : next != null && next.finalInfo != null && result instanceof ComponentName component
                     && component.getPackageName().equals(next.finalInfo.packageName)
                     && component.getClassName().equals(next.finalInfo.name);
-            if (next != null && next.authorization != null && next.finalInfo != null
-                    && result instanceof ComponentName component
-                    && component.getPackageName().equals(next.finalInfo.packageName)
-                    && component.getClassName().equals(next.finalInfo.name)) {
+            if (!binding && accepted && next.authorization != null) {
                 try {
                     next.authorization.deliveredService(next.finalInfo, next.intent);
                     delivered = true;
