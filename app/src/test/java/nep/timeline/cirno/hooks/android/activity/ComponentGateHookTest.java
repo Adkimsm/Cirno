@@ -209,7 +209,8 @@ public class ComponentGateHookTest {
     @Test public void activityInterceptorCandidatesPreferFlymeEntryAndPreserveStandardFallbacks() {
         for (int sdk = 31; sdk <= 38; sdk++) {
             var candidates = ActivityStartGateHook.redirectCandidates(sdk);
-            assertEquals(sdk == 34 || sdk == 35 || sdk >= 37 ? 3 : 2, candidates.length);
+            int standard = sdk == 35 ? 2 : 1;
+            assertEquals(standard + (sdk == 34 || sdk == 35 || sdk >= 37 ? 2 : 1), candidates.length);
             var flyme = candidates[0];
             assertEquals(15, flyme.length);
             assertArrayEquals(ActivityStartGateHook.redirectArgs(37), java.util.Arrays.copyOf(flyme, 12));
@@ -218,8 +219,9 @@ public class ComponentGateHookTest {
             assertSame(IBinder.class, flyme[12]);
             assertSame(int.class, flyme[13]);
             assertEquals("com.android.server.wm.ActivityRecord", flyme[14]);
-            assertArrayEquals(ActivityStartGateHook.redirectArgs(sdk), candidates[1]);
-            if (candidates.length == 3) assertArrayEquals(ActivityStartGateHook.redirectArgs(sdk == 34 ? 35 : 36), candidates[2]);
+            assertArrayEquals(ActivityStartGateHook.redirectArgs(sdk), candidates[standard]);
+            if (candidates.length > standard + 1)
+                assertArrayEquals(ActivityStartGateHook.redirectArgs(sdk == 34 ? 35 : 36), candidates[standard + 1]);
         }
     }
 
@@ -233,6 +235,17 @@ public class ComponentGateHookTest {
                 Object fragment, int pid, int uid, ActivityOptions options, Object area,
                 boolean componentSpecified, boolean appSwitch, IBinder resultTo, int requestCode,
                 Object resultRecord) { return false; }
+    }
+
+    static class Flyme14ArgInterceptorContract {
+        boolean intercept(Intent intent, android.content.pm.ResolveInfo resolveInfo,
+                android.content.pm.ActivityInfo activityInfo, String resolvedType, Object task,
+                Object fragment, int pid, int uid, ActivityOptions options, Object area) { return false; }
+
+        boolean intercept(Intent intent, android.content.pm.ResolveInfo resolveInfo,
+                android.content.pm.ActivityInfo activityInfo, String resolvedType, Object task,
+                Object fragment, int pid, int uid, ActivityOptions options, Object area,
+                boolean flag, IBinder resultTo, int requestCode, Object resultRecord) { return false; }
     }
 
     static class StandardInterceptorContract {
@@ -256,6 +269,13 @@ public class ComponentGateHookTest {
                     boolean.class, candidates);
             assertEquals(15, flyme.getParameterCount());
             assertSame(IBinder.class, flyme.getParameterTypes()[12]);
+            if (sdk == 35) {
+                var flyme14 = hook.methodWithFallback(Flyme14ArgInterceptorContract.class.getName(),
+                        "intercept", boolean.class, candidates);
+                assertEquals(14, flyme14.getParameterCount());
+                assertSame(IBinder.class, flyme14.getParameterTypes()[11]);
+                assertEquals("com.android.server.wm.ActivityRecord", ActivityStartGateHook.redirectCandidates(sdk)[1][13]);
+            }
             assertEquals(11, hook.methodWithFallback(StandardInterceptorContract.class.getName(),
                     "intercept", boolean.class, candidates).getParameterCount());
         }
