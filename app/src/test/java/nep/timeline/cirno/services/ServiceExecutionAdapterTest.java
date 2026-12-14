@@ -27,6 +27,22 @@ public class ServiceExecutionAdapterTest {
         }
     }
 
+    @Test public void android15UnbindCanOmitTheRebindFlagOnBothSides() throws Exception {
+        for (String name : List.of("unbindFinishedLocked", "unbindFinished")) {
+            var spec = ServiceExecutionAdapter.specifications(35).stream()
+                    .filter(s -> s.name().equals(name)).findFirst().orElseThrow();
+            assertEquals("boolean", spec.arguments().get(2));
+            var newer = ServiceExecutionAdapter.specifications(36).stream()
+                    .filter(s -> s.name().equals(name)).findFirst().orElseThrow();
+            assertEquals(List.of(newer), ServiceExecutionAdapter.alternatives(spec, 35));
+        }
+        var spec = new ServiceExecutionAdapter.Spec(Fixture.class.getName(), "unbindFinished", "void",
+                List.of("android.os.IBinder", "android.content.Intent", "boolean"));
+        var loader = getClass().getClassLoader();
+        assertEquals(2, ServiceExecutionAdapter.resolve(loader, spec, 35).getParameterCount());
+        assertThrows(NoSuchMethodException.class, () -> ServiceExecutionAdapter.resolve(loader, spec, 34));
+    }
+
     @Test public void sdk37UsesBindingTokensAndRemovesDoneIntent() {
         for (int sdk : new int[]{36, 37}) {
             var specs = ServiceExecutionAdapter.specifications(sdk);
@@ -69,6 +85,7 @@ public class ServiceExecutionAdapterTest {
     }
 
     static class Fixture {
+        void unbindFinished(android.os.IBinder token, android.content.Intent intent) {}
         void done(Object service, boolean flag) {}
         void done(Object service, int flag) {}
     }

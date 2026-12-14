@@ -183,7 +183,7 @@ public class ComponentGateHookTest {
     @Test public void activityInterceptorCandidatesPreferFlymeEntryAndPreserveStandardFallbacks() {
         for (int sdk = 31; sdk <= 38; sdk++) {
             var candidates = ActivityStartGateHook.redirectCandidates(sdk);
-            assertEquals(3, candidates.length);
+            assertEquals(sdk == 35 || sdk >= 37 ? 3 : 2, candidates.length);
             var flyme = candidates[0];
             assertEquals(15, flyme.length);
             assertArrayEquals(ActivityStartGateHook.redirectArgs(37), java.util.Arrays.copyOf(flyme, 12));
@@ -193,7 +193,7 @@ public class ComponentGateHookTest {
             assertSame(int.class, flyme[13]);
             assertEquals("com.android.server.wm.ActivityRecord", flyme[14]);
             assertArrayEquals(ActivityStartGateHook.redirectArgs(sdk), candidates[1]);
-            assertArrayEquals(ActivityStartGateHook.redirectArgs(Math.min(sdk, 36)), candidates[2]);
+            if (candidates.length == 3) assertArrayEquals(ActivityStartGateHook.redirectArgs(36), candidates[2]);
         }
     }
 
@@ -230,7 +230,7 @@ public class ComponentGateHookTest {
                     boolean.class, candidates);
             assertEquals(15, flyme.getParameterCount());
             assertSame(IBinder.class, flyme.getParameterTypes()[12]);
-            if (sdk >= 36) assertEquals(11, hook.methodWithFallback(StandardInterceptorContract.class.getName(),
+            assertEquals(11, hook.methodWithFallback(StandardInterceptorContract.class.getName(),
                     "intercept", boolean.class, candidates).getParameterCount());
         }
     }

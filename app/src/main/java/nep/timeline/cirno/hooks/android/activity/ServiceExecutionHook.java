@@ -31,7 +31,7 @@ public final class ServiceExecutionHook extends MethodHook {
         List<HookTarget> targets = new ArrayList<>();
         // Deoptimize direct callers as well as the private observation points.
         for (var spec : ServiceExecutionAdapter.dispatchCallers(classLoader, sdk)) {
-            Method method = resolve(spec);
+            Method method = ServiceExecutionAdapter.resolve(classLoader, spec, sdk);
             if (!XposedInstance.deoptimize(method)) throw new IllegalStateException("deopt: " + spec);
             if (spec.name().equals("requestServiceBindingLocked")) {
                 // unbindFinished can synchronously trigger rebind. Failure of that new
@@ -41,7 +41,7 @@ public final class ServiceExecutionHook extends MethodHook {
             }
         }
         for (var spec : ServiceExecutionAdapter.specifications(sdk)) {
-            Method method = resolve(spec);
+            Method method = ServiceExecutionAdapter.resolve(classLoader, spec, sdk);
             if (!XposedInstance.deoptimize(method)) throw new IllegalStateException("deopt: " + spec);
             targets.add(HookTarget.resolve(method.toString(), ignored -> List.of(method),
                     executable -> (CakeHooker.ReplacementCallback) chain -> intercept(spec, chain)));
@@ -49,10 +49,6 @@ public final class ServiceExecutionHook extends MethodHook {
         evidence = new ServiceExecutionEvidence(adapter);
         required = targets.size();
         return targets.toArray(new HookTarget[0]);
-    }
-
-    private Method resolve(ServiceExecutionAdapter.Spec spec) throws ReflectiveOperationException {
-        return ServiceExecutionAdapter.resolve(classLoader, spec);
     }
 
     private Object intercept(ServiceExecutionAdapter.Spec spec, XposedInterface.Chain chain) throws Throwable {

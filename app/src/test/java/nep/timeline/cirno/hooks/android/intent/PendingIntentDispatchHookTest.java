@@ -76,14 +76,21 @@ public class PendingIntentDispatchHookTest {
     }
 
     @Test public void mediaStackUsesTheExactVersionedPlatformBatchContract() {
-        for (int sdk = 31; sdk <= 36; sdk++) {
-            Object[] args = PendingIntentDispatchHook.activityBatchArgs(sdk);
+        for (int sdk = 31; sdk <= 38; sdk++) {
+            var candidates = PendingIntentDispatchHook.activityBatchCandidates(sdk);
+            assertEquals(sdk == 35 ? 2 : 1, candidates.length);
+            Object[] args = candidates[0];
             assertEquals(14, args.length);
             assertEquals("android.app.IApplicationThread", args[0]);
             assertEquals(android.content.Intent[].class, args[6]);
             assertEquals(String[].class, args[7]);
             assertEquals("com.android.server.am.PendingIntentRecord", args[12]);
             assertEquals(sdk == 34 || sdk == 35 ? "android.app.BackgroundStartPrivileges" : boolean.class, args[13]);
+            if (sdk == 35) {
+                Object[] expected = args.clone();
+                expected[13] = boolean.class;
+                assertArrayEquals(expected, candidates[1]);
+            }
         }
     }
 }

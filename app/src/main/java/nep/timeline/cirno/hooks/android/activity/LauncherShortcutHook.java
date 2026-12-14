@@ -17,6 +17,7 @@ import java.util.List;
 import io.github.libxposed.api.XposedInterface.Chain;
 import nep.timeline.cirno.binder.NotificationIntents;
 import nep.timeline.cirno.framework.HookTarget;
+import nep.timeline.cirno.hooks.android.intent.PendingIntentDispatchHook;
 import nep.timeline.cirno.reflect.CakeReflection;
 import nep.timeline.cirno.services.BackgroundStartPolicy.CallerState;
 
@@ -48,10 +49,7 @@ public final class LauncherShortcutHook extends ComponentGateHook {
                 : method(WM + "ActivityTaskManagerService$LocalService", "startActivitiesAsPackage", int.class,
                         String.class, String.class, int.class, Intent[].class, Bundle.class);
         if (inlinedPublisher) checked = local;
-        Method start = method(CONTROLLER, "startActivities", int.class, "android.app.IApplicationThread", int.class,
-                int.class, int.class, String.class, String.class, Intent[].class, String[].class, IBinder.class,
-                WM + "SafeActivityOptions", int.class, String.class, "com.android.server.am.PendingIntentRecord",
-                sdk == 34 || sdk == 35 ? "android.app.BackgroundStartPrivileges" : boolean.class);
+        Method start = PendingIntentDispatchHook.resolveActivityBatch(classLoader, sdk);
         obtain = method(CONTROLLER, "obtainStarter", STARTER, Intent.class, String.class);
         for (Method required : new Method[]{entry, checked, local, start, obtain}) deopt(required);
         if (sdk >= 37) deopt(method(LAUNCHER, "startShortcutInner", boolean.class, IBinder.class,

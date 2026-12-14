@@ -246,8 +246,7 @@ public final class PendingIntentDispatchHook extends MethodHook {
                 hasThread, false));
         HookTarget atms = target(activitySender, chain -> captureEntry(chain, record, 1, 3, hasThread, true));
         HookTarget inner = target(sendInner, chain -> captureInner(chain, hasThread));
-        Method batch = CakeReflection.findMethodExact("com.android.server.wm.ActivityStartController", classLoader,
-                "startActivities", activityBatchArgs(sdk));
+        Method batch = resolveActivityBatch(classLoader, sdk);
         Method info;
         boolean inlinedInfo;
         Class<?> starter = CakeReflection.findClass("com.android.server.wm.ActivityStarter", classLoader);
@@ -257,7 +256,7 @@ public final class PendingIntentDispatchHook extends MethodHook {
                 "obtainStarter", Intent.class, String.class);
         CakeReflection.findField(CakeReflection.findClass("com.android.server.wm.ActivityStarter", classLoader), "mController");
         CakeReflection.findField(CakeReflection.findClass("com.android.server.wm.ActivityStarter", classLoader), "mRequest");
-        if (batch.getReturnType() != int.class || !info.getReturnType().getName().equals("com.android.server.wm.ActivityStarter")
+        if (!info.getReturnType().getName().equals("com.android.server.wm.ActivityStarter")
                 || !XposedInstance.deoptimize(batch) || !XposedInstance.deoptimize(info))
             throw new IllegalStateException("Media Activity stack contract");
         HookTarget mediaBatch = target(batch, this::captureMediaBatch);
@@ -282,6 +281,24 @@ public final class PendingIntentDispatchHook extends MethodHook {
         targets.add(derived);
         required = targets.size();
         return targets.toArray(new HookTarget[0]);
+    }
+
+    public static Method resolveActivityBatch(ClassLoader loader, int sdk) {
+        Class<?> controller = CakeReflection.findClass("com.android.server.wm.ActivityStartController", loader);
+        Object[][] candidates = activityBatchCandidates(sdk);
+        for (Object[] args : candidates) {
+            Method batch = CakeReflection.findMethodExactIfExists(controller, "startActivities", args);
+            if (batch == null) continue;
+            if (batch.getReturnType() != int.class) throw new IllegalStateException("Unexpected return: " + batch);
+            return batch;
+        }
+        throw new NoSuchMethodError("ActivityStartController.startActivities: SDK " + sdk);
+    }
+
+    static Object[][] activityBatchCandidates(int sdk) {
+        // Some Android 15 builds already use the Android 16 boolean tail for both dispatch paths.
+        return sdk == 35 ? new Object[][]{activityBatchArgs(35), activityBatchArgs(36)}
+                : new Object[][]{activityBatchArgs(sdk)};
     }
 
     public static Object[] activityBatchArgs(int sdk) {

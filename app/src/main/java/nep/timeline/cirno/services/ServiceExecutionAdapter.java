@@ -92,11 +92,11 @@ public final class ServiceExecutionAdapter {
         return true;
     }
 
-    public static Method resolve(ClassLoader loader, Spec spec) throws ReflectiveOperationException {
+    public static Method resolve(ClassLoader loader, Spec spec, int sdk) throws ReflectiveOperationException {
         Class<?> type = Class.forName(spec.owner(), false, loader);
         for (Method method : type.getDeclaredMethods())
             if (matches(method, spec)) return method;
-        for (Spec fallback : alternatives(spec)) {
+        for (Spec fallback : alternatives(spec, sdk)) {
             for (Method method : type.getDeclaredMethods())
                 if (matches(method, fallback)) return method;
         }
@@ -106,7 +106,7 @@ public final class ServiceExecutionAdapter {
     public static List<Spec> dispatchCallers(ClassLoader loader, int sdk) throws ReflectiveOperationException {
         List<Spec> result = new ArrayList<>();
         for (Spec spec : dispatchCallers(sdk)) {
-            try { resolve(loader, spec); result.add(spec); }
+            try { resolve(loader, spec, sdk); result.add(spec); }
             catch (NoSuchMethodException absent) {
                 Spec fallback = switch (spec.name()) {
                     case "onProcessUnfrozen" -> spec("CachedAppOptimizer$FreezeHandler", "reportUnfreeze", "void",
@@ -114,16 +114,18 @@ public final class ServiceExecutionAdapter {
                     case "onProcessFrozenCancelled" -> spec("CachedAppOptimizer", "onProcessFrozenCancelled", "void", AM + "ProcessRecord");
                     default -> throw absent;
                 };
-                resolve(loader, fallback);
+                resolve(loader, fallback, sdk);
                 result.add(fallback);
             }
         }
         return List.copyOf(result);
     }
 
-    static List<Spec> alternatives(Spec spec) {
+    static List<Spec> alternatives(Spec spec, int sdk) {
         String s = AM + "ServiceRecord", p = AM + "ProcessRecord";
         String[] args = switch (spec.name()) {
+            case "unbindFinishedLocked" -> sdk == 35 ? new String[]{s, "android.content.Intent"} : null;
+            case "unbindFinished" -> sdk == 35 ? new String[]{"android.os.IBinder", "android.content.Intent"} : null;
             case "bumpServiceExecutingLocked" -> new String[]{s, "boolean", "java.lang.String", "int", "boolean"};
             case "serviceDoneExecutingLocked" -> spec.arguments().get(1).equals("int")
                     ? new String[]{s, "int", "int", "int"} : null;
