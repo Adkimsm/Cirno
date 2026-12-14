@@ -1,6 +1,9 @@
 package nep.timeline.cirno.services;
 
-/** Pure elapsed-time rules shared by audio evidence checks and tests. */
+import java.util.Map;
+import java.util.Set;
+
+/** Pure rules shared by audio evidence checks and tests. */
 public final class AudioPlaybackEvidencePolicy {
     public static final long START_GRACE_MS = 2_000L;
     public static final long UNKNOWN_MAX_MS = 30_000L;
@@ -29,5 +32,13 @@ public final class AudioPlaybackEvidencePolicy {
     public static boolean shouldWaitForMediaSession(boolean playerActive,
             boolean sessionSnapshotAvailable, boolean matchingSessionPlaying) {
         return !playerActive && !sessionSnapshotAvailable && !matchingSessionPlaying;
+    }
+
+    static boolean isRestoreCandidate(int uid, int userId, String packageName,
+            boolean alreadyTracked, boolean pendingStop, Set<Integer> activePlayerUids,
+            Map<Integer, Set<String>> activeSessionPackages) {
+        return alreadyTracked || pendingStop || activePlayerUids.contains(uid)
+                || (packageName != null && activeSessionPackages
+                        .getOrDefault(userId, Set.of()).contains(packageName));
     }
 }

@@ -19,11 +19,14 @@ public class AppStateAudioSnapshotTest {
         assertFalse(restored.hasRestoredAudioStop());
         old.replaceAudioSnapshot(Set.of(), false);
         old.setAudioStopPending(true);
+        assertTrue(old.hasAudioStop());
         restored.restoreState(old.saveState());
         assertTrue(restored.hasRestoredAudioStop());
+        assertTrue(restored.hasAudioStop());
         assertFalse(restored.isAudio());
         restored.replaceAudioSnapshot(Set.of(), true);
         assertFalse(restored.hasRestoredAudioStop());
+        assertFalse(restored.hasAudioStop());
     }
 
     @Test

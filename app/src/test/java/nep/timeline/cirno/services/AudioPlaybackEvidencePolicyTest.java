@@ -2,6 +2,10 @@ package nep.timeline.cirno.services;
 
 import org.junit.Test;
 
+import java.util.Map;
+import java.util.Set;
+
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
@@ -47,5 +51,37 @@ public class AudioPlaybackEvidencePolicyTest {
         assertFalse(AudioPlaybackEvidencePolicy.shouldWaitForMediaSession(true, false, false));
         assertFalse(AudioPlaybackEvidencePolicy.shouldWaitForMediaSession(false, true, false));
         assertFalse(AudioPlaybackEvidencePolicy.shouldWaitForMediaSession(false, false, true));
+    }
+
+    @Test
+    public void restoreSelectsOnlyTrackedPendingOrCurrentlyPlayingRecords() {
+        Set<Integer> playerUids = Set.of(10_001);
+        Map<Integer, Set<String>> sessions = Map.of(0, Set.of("media.session"));
+
+        assertTrue(AudioPlaybackEvidencePolicy.isRestoreCandidate(10_002, 0, "tracked",
+                true, false, Set.of(), Map.of()));
+        assertTrue(AudioPlaybackEvidencePolicy.isRestoreCandidate(10_003, 0, "pending",
+                false, true, Set.of(), Map.of()));
+        assertTrue(AudioPlaybackEvidencePolicy.isRestoreCandidate(10_001, 0, "player",
+                false, false, playerUids, sessions));
+        assertTrue(AudioPlaybackEvidencePolicy.isRestoreCandidate(10_004, 0, "media.session",
+                false, false, playerUids, sessions));
+        assertFalse(AudioPlaybackEvidencePolicy.isRestoreCandidate(10_005, 0, "idle",
+                false, false, playerUids, sessions));
+    }
+
+    @Test
+    public void hundredsOfIdleRecordsDoNotCrowdOutLatePlayersOrOtherUsers() {
+        Set<Integer> players = Set.of(10_500);
+        Map<Integer, Set<String>> sessions = Map.of(10, Set.of("music"));
+        int selected = 0;
+        for (int i = 0; i <= 500; i++) {
+            if (AudioPlaybackEvidencePolicy.isRestoreCandidate(10_000 + i, 0, "music",
+                    false, false, players, sessions))
+                selected++;
+        }
+        assertEquals(1, selected);
+        assertTrue(AudioPlaybackEvidencePolicy.isRestoreCandidate(1_010_000, 10, "music",
+                false, false, players, sessions));
     }
 }

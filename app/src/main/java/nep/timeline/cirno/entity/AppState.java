@@ -89,6 +89,10 @@ public class AppState {
         return audioStop == AudioStop.RESTORED;
     }
 
+    public synchronized boolean hasAudioStop() {
+        return audioStop != AudioStop.NONE;
+    }
+
     public synchronized void setAudioStopPending(boolean pending) {
         audioStop = pending ? AudioStop.PENDING : AudioStop.NONE;
     }

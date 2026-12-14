@@ -4,6 +4,7 @@ import org.junit.Test;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Set;
 
@@ -28,6 +29,35 @@ public class AudioPlaybackSchedulingTest {
 
     private void schedule(Evidence evidence) {
         evidence.scheduleRecheck(this::post, () -> allowed, () -> queries.add(evidence));
+    }
+
+    @Test
+    public void fullTableReclaimsCancelledStopsButKeepsLivePlayersAndPendingStops() {
+        IdentityHashMap<AppState, Evidence> tracked = new IdentityHashMap<>();
+        for (int i = 0; i < AudioPlaybackEvidence.MAX_TRACKED_RECORDS; i++) {
+            AppState state = new AppState();
+            Evidence evidence = new Evidence(state);
+            evidence.applyTrustedSnapshot(Set.of(i), false, 1_000);
+            tracked.put(state, evidence);
+        }
+        var stopped = tracked.entrySet().iterator().next();
+        AppState stoppedState = stopped.getKey();
+        assertTrue(stopped.getValue().applyTrustedSnapshot(Set.of(), false, 1_100));
+        assertFalse(AudioPlaybackEvidence.makeRoom(tracked.values()));
+        stoppedState.setAudioStopPending(false); // Freezer cancelled the callback.
+        assertTrue(AudioPlaybackEvidence.makeRoom(tracked.values()));
+        assertFalse(tracked.containsKey(stoppedState));
+        assertEquals(AudioPlaybackEvidence.MAX_TRACKED_RECORDS - 1, tracked.size());
+
+        AppState next = new AppState();
+        Evidence player = new Evidence(next);
+        tracked.put(next, player);
+        player.playerEvent(AudioHandler.PLAYER_STATE_STARTED, 42, 1_200);
+        player.applyTrustedSnapshot(Set.of(), false, 1_250);
+        assertFalse(AudioPlaybackEvidence.makeRoom(tracked.values()));
+        player.applyTrustedSnapshot(Set.of(), false, 3_200);
+        assertTrue(AudioPlaybackEvidence.makeRoom(tracked.values()));
+        assertFalse(tracked.containsKey(next));
     }
 
     @Test
@@ -116,13 +146,16 @@ public class AudioPlaybackSchedulingTest {
         AppState restored = new AppState();
         restored.restoreState(state.saveState());
         Evidence current = new Evidence(restored);
+        assertFalse(current.canRelease());
         assertFalse(current.snapshot().retainsExemption(1_200, 750));
         assertFalse(current.applyUnknown(1_200, 0, current.unknownAnchor(1_200)));
         assertTrue(current.applyTrustedSnapshot(Set.of(), false, 1_300));
         current.scheduleStop(this::post, current.playbackGeneration(), 250, () -> true, () -> allowed,
                 () -> queries.add(current));
         assertFalse(current.applyTrustedSnapshot(Set.of(), false, 1_450));
+        assertFalse(current.canRelease());
         timers.remove().run();
+        assertTrue(current.canRelease());
         assertEquals(List.of(current), queries);
         state.restoreState(restored.saveState());
         assertFalse(state.hasRestoredAudioStop());
@@ -134,8 +167,10 @@ public class AudioPlaybackSchedulingTest {
         Evidence evidence = new Evidence(state);
         evidence.applyTrustedSnapshot(Set.of(1), false, 1_000);
         assertFalse(evidence.applyUnknown(30_999, 0, evidence.unknownAnchor(30_999)));
+        assertFalse(evidence.canRelease());
         schedule(evidence);
         assertTrue(evidence.applyUnknown(31_000, 0, evidence.unknownAnchor(31_000)));
+        assertTrue(evidence.canRelease());
         assertFalse(state.isAudio());
         assertTrue(evidence.snapshot().unknownExpired());
         assertFalse(evidence.snapshot().hasEvidence());
