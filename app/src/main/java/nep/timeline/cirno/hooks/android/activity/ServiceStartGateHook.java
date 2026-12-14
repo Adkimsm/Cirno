@@ -46,7 +46,7 @@ public final class ServiceStartGateHook extends ComponentGateHook {
     private final ThreadLocal<Operation> operations = new ThreadLocal<>();
     private Method handleUser, associate, restarter;
     private boolean reorderedAssociation, inlinedRestarter;
-    private boolean threadedPiService;
+    private boolean threadedPiService, hasExtraRetrieveFlag;
 
     public ServiceStartGateHook(ClassLoader loader) { super(loader); }
 
@@ -74,8 +74,8 @@ public final class ServiceStartGateHook extends ComponentGateHook {
                 sdk < 34 ? int.class : long.class, String.class, String.class, int.class));
         Method start = method(SERVICES, "startServiceLocked", ComponentName.class, startArgs(sdk));
         Method bind = method(SERVICES, "bindServiceLocked", int.class, bindArgs(sdk));
-        Method retrieve = methodWithFallback(SERVICES, "retrieveServiceLocked", LOOKUP, retrieveArgs(sdk),
-                append(retrieveArgs(sdk), AM + "ProcessRecord", String.class));
+        Method retrieve = methodWithFallback(SERVICES, "retrieveServiceLocked", LOOKUP, retrieveCandidates(sdk));
+        hasExtraRetrieveFlag = hasExtraRetrieveFlag(retrieve.getParameterTypes());
         Object[] piArgs = sdk < 34 ? new Object[]{int.class, Intent.class, String.class, boolean.class, String.class,
                         String.class, int.class, boolean.class, IBinder.class}
                         : new Object[]{int.class, Intent.class, String.class, boolean.class, String.class,
@@ -135,6 +135,17 @@ public final class ServiceStartGateHook extends ComponentGateHook {
         if (sdk == 34) return append(base, DELEGATE, boolean.class);
         if (sdk >= 35) return append(base, DELEGATE, boolean.class, boolean.class, boolean.class);
         return base;
+    }
+
+    static Object[][] retrieveCandidates(int sdk) {
+        Object[] base = retrieveArgs(sdk);
+        Object[] vendor = append(base, AM + "ProcessRecord", String.class);
+        // On some Android 14 builds start forwards through a wrapper, but bind calls the final overload directly.
+        return sdk == 34 ? new Object[][]{base, vendor, retrieveArgs(35)} : new Object[][]{base, vendor};
+    }
+
+    static boolean hasExtraRetrieveFlag(Object[] types) {
+        return types.length > 16 && types[16] == boolean.class;
     }
 
     private static Object[] append(Object[] base, Object... tail) {
@@ -316,7 +327,7 @@ public final class ServiceStartGateHook extends ComponentGateHook {
             if (args.get(0) == operation.intent && args.get(1) == null && (boolean) args.get(7 + offset)
                     && !(boolean) args.get(9 + offset) && (sdk <= 32 || !(boolean) args.get(2))
                     && (sdk < 34 || (args.get(14) == null && !(boolean) args.get(15)))
-                    && (sdk < 35 || !(boolean) args.get(16))) {
+                    && (!hasExtraRetrieveFlag || !(boolean) args.get(16))) {
                 next = new Lookup((int) args.get(4 + offset), (int) args.get(5 + offset),
                         (int) args.get(6 + offset), (String) args.get(3 + offset));
             }

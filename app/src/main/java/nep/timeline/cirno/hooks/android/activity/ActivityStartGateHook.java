@@ -64,6 +64,7 @@ public final class ActivityStartGateHook extends ComponentGateHook {
     private final IdentityHashMap<Object, PageHost> finishedPages = new IdentityHashMap<>();
     private final int sdk = Build.VERSION.SDK_INT;
     private Method permission, initial, redirect, installer, reviewSender, continuationSender, finishPage, sendResult, abortOptions, findSource;
+    private Class<?>[] sendResultTypes;
     private boolean mergedIntercepts, reorderedReview;
     private final Method[] systemIntercepts = new Method[INTERCEPTS.length + 1];
     private int aborted, started, taskToFront, deliveredToTop, activitySenderType;
@@ -104,8 +105,11 @@ public final class ActivityStartGateHook extends ComponentGateHook {
         requireField(RECORD, "launchedFromUid", int.class);
         requireField(RECORD, "launchedFromPid", int.class);
         Method execute = method(STARTER, "executeRequest", int.class, request);
-        Method inner = method(STARTER, "startActivityInner", int.class, innerArgs(sdk));
-        Method unchecked = methodWithFallback(STARTER, "startActivityUnchecked", int.class, uncheckedArgs(sdk), uncheckedArgs(36));
+        Method inner = sdk == 34 ? methodWithFallback(STARTER, "startActivityInner", int.class, innerArgs(34), innerArgs(35))
+                : method(STARTER, "startActivityInner", int.class, innerArgs(sdk));
+        Method unchecked = methodWithFallback(STARTER, "startActivityUnchecked", int.class, sdk == 34
+                ? new Object[][]{uncheckedArgs(34), uncheckedArgs(35), uncheckedArgs(36)}
+                : new Object[][]{uncheckedArgs(sdk), uncheckedArgs(36)});
         initial = method(STARTER, "setInitialState", void.class, initialArgs(sdk));
         permission = methodWithFallback(SUPERVISOR, "checkStartAnyActivityPermission", boolean.class,
                 permissionArgs());
@@ -120,6 +124,9 @@ public final class ActivityStartGateHook extends ComponentGateHook {
         }
         systemIntercepts[INTERCEPTS.length] = CakeReflection.findMethodExactIfExists(CakeReflection.findClass(INTERCEPTOR, classLoader),
                 sdk <= 34 ? "interceptLockedManagedProfileIfNeeded" : "interceptLockedProfileIfNeeded");
+        if (sdk == 34 && systemIntercepts[INTERCEPTS.length] == null)
+            systemIntercepts[INTERCEPTS.length] = CakeReflection.findMethodExactIfExists(
+                    CakeReflection.findClass(INTERCEPTOR, classLoader), "interceptLockedProfileIfNeeded");
         if (systemIntercepts[INTERCEPTS.length] != null) {
             if (systemIntercepts[INTERCEPTS.length].getReturnType() != boolean.class) throw new IllegalStateException("Profile interceptor result type");
             deopt(systemIntercepts[INTERCEPTS.length]);
@@ -136,10 +143,8 @@ public final class ActivityStartGateHook extends ComponentGateHook {
                 String.class, String.class, String.class, Intent[].class, String[].class});
         reorderedReview = reviewSender.getParameterTypes()[1] == int.class;
         activitySenderType = CakeReflection.getStaticIntField(ActivityManager.class, "INTENT_SENDER_ACTIVITY");
-        Object[] resultArgs = sdk >= 35
-                ? new Object[]{int.class, String.class, int.class, int.class, Intent.class, IBinder.class, GRANTS}
-                : new Object[]{int.class, String.class, int.class, int.class, Intent.class, GRANTS};
-        sendResult = methodWithFallback(RECORD, "sendResult", void.class, resultArgs, append(resultArgs, boolean.class));
+        sendResult = methodWithFallback(RECORD, "sendResult", void.class, resultCandidates(sdk));
+        sendResultTypes = sendResult.getParameterTypes();
         abortOptions = method(ActivityOptions.class.getName(), "abort", void.class, ActivityOptions.class);
         findSource = method(sdk == 31 ? WM + "RootWindowContainer" : RECORD, "isInAnyTask", RECORD, IBinder.class);
         aborted = (int) CakeReflection.getStaticObjectField(ActivityManager.class, "START_ABORTED");
@@ -197,8 +202,23 @@ public final class ActivityStartGateHook extends ComponentGateHook {
     static Object[][] redirectCandidates(int sdk) {
         // Flyme calls the extended entry directly; its ten-argument overload is only a wrapper.
         Object[] flyme = append(redirectArgs(37), IBinder.class, int.class, RECORD);
+        if (sdk == 34) return new Object[][]{flyme, redirectArgs(34), redirectArgs(35)};
         if (sdk == 35 || sdk >= 37) return new Object[][]{flyme, redirectArgs(sdk), redirectArgs(36)};
         return new Object[][]{flyme, redirectArgs(sdk)};
+    }
+
+    static Object[][] resultCandidates(int sdk) {
+        Object[] legacy = {int.class, String.class, int.class, int.class, Intent.class, GRANTS};
+        Object[] token = {int.class, String.class, int.class, int.class, Intent.class, IBinder.class, GRANTS};
+        if (sdk == 34) return new Object[][]{legacy, append(legacy, boolean.class), token, append(token, boolean.class)};
+        Object[] args = sdk >= 35 ? token : legacy;
+        return new Object[][]{args, append(args, boolean.class)};
+    }
+
+    static Object[] canceledResultArgs(Class<?>[] types, String who, int code) {
+        Object[] args = types[5] == IBinder.class ? new Object[]{-1, who, code, Activity.RESULT_CANCELED, null, null, null}
+                : new Object[]{-1, who, code, Activity.RESULT_CANCELED, null, null};
+        return types[types.length - 1] == boolean.class ? append(args, false) : args;
     }
 
     private static Object[] append(Object[] first, Object... rest) {
@@ -776,10 +796,7 @@ public final class ActivityStartGateHook extends ComponentGateHook {
                 String who = (String) CakeReflection.getObjectField(record, "resultWho");
                 int code = CakeReflection.getIntField(record, "requestCode");
                 CakeReflection.setObjectField(record, "resultTo", null);
-                Object[] args = sdk >= 35 ? new Object[]{-1, who, code, Activity.RESULT_CANCELED, null, null, null}
-                        : new Object[]{-1, who, code, Activity.RESULT_CANCELED, null, null};
-                if (sendResult.getParameterCount() == args.length + 1) args = append(args, false);
-                sendResult.invoke(receiver, args);
+                sendResult.invoke(receiver, canceledResultArgs(sendResultTypes, who, code));
             }
         } catch (Throwable e) {
             Log.w("Activity refusal result cleanup failed", e);

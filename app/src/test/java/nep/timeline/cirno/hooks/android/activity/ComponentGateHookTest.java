@@ -136,6 +136,32 @@ public class ComponentGateHookTest {
         assertEquals(18, ServiceStartGateHook.retrieveArgs(36).length);
     }
 
+    @Test public void android14RetrieveDistinguishesVendorProcessFromExtraBoolean() {
+        var candidates = ServiceStartGateHook.retrieveCandidates(34);
+        assertArrayEquals(ServiceStartGateHook.retrieveArgs(34), candidates[0]);
+        assertFalse(ServiceStartGateHook.hasExtraRetrieveFlag(candidates[0]));
+        assertEquals(18, candidates[1].length);
+        assertEquals("com.android.server.am.ProcessRecord", candidates[1][16]);
+        assertFalse(ServiceStartGateHook.hasExtraRetrieveFlag(candidates[1]));
+        assertArrayEquals(ServiceStartGateHook.retrieveArgs(35), candidates[2]);
+        assertTrue(ServiceStartGateHook.hasExtraRetrieveFlag(candidates[2]));
+        assertTrue(ServiceStartGateHook.hasExtraRetrieveFlag(ServiceStartGateHook.retrieveCandidates(35)[1]));
+    }
+
+    @Test public void android14CanceledResultDistinguishesSevenArgumentOverloads() {
+        var candidates = ActivityStartGateHook.resultCandidates(34);
+        Object[][] expected = {
+                {-1, "caller", 42, 0, null, null}, {-1, "caller", 42, 0, null, null, false},
+                {-1, "caller", 42, 0, null, null, null}, {-1, "caller", 42, 0, null, null, null, false}
+        };
+        assertEquals(expected.length, candidates.length);
+        for (int i = 0; i < candidates.length; i++) {
+            Class<?>[] types = java.util.Arrays.stream(candidates[i])
+                    .map(type -> type instanceof String ? Object.class : (Class<?>) type).toArray(Class<?>[]::new);
+            assertArrayEquals(expected[i], ActivityStartGateHook.canceledResultArgs(types, "caller", 42));
+        }
+    }
+
     @Test public void androidSeventeenActivitySignaturesIncludeAllowlistAndBalVerdict() {
         assertArrayEquals(ActivityStartGateHook.innerArgs(35), ActivityStartGateHook.uncheckedArgs(35));
         var sixteen = ActivityStartGateHook.uncheckedArgs(36);
@@ -183,7 +209,7 @@ public class ComponentGateHookTest {
     @Test public void activityInterceptorCandidatesPreferFlymeEntryAndPreserveStandardFallbacks() {
         for (int sdk = 31; sdk <= 38; sdk++) {
             var candidates = ActivityStartGateHook.redirectCandidates(sdk);
-            assertEquals(sdk == 35 || sdk >= 37 ? 3 : 2, candidates.length);
+            assertEquals(sdk == 34 || sdk == 35 || sdk >= 37 ? 3 : 2, candidates.length);
             var flyme = candidates[0];
             assertEquals(15, flyme.length);
             assertArrayEquals(ActivityStartGateHook.redirectArgs(37), java.util.Arrays.copyOf(flyme, 12));
@@ -193,7 +219,7 @@ public class ComponentGateHookTest {
             assertSame(int.class, flyme[13]);
             assertEquals("com.android.server.wm.ActivityRecord", flyme[14]);
             assertArrayEquals(ActivityStartGateHook.redirectArgs(sdk), candidates[1]);
-            if (candidates.length == 3) assertArrayEquals(ActivityStartGateHook.redirectArgs(36), candidates[2]);
+            if (candidates.length == 3) assertArrayEquals(ActivityStartGateHook.redirectArgs(sdk == 34 ? 35 : 36), candidates[2]);
         }
     }
 

@@ -30,7 +30,7 @@ public final class ServiceExecutionHook extends MethodHook {
         ServiceExecutionAdapter adapter = new ServiceExecutionAdapter(classLoader, sdk);
         List<HookTarget> targets = new ArrayList<>();
         // Deoptimize direct callers as well as the private observation points.
-        for (var spec : ServiceExecutionAdapter.dispatchCallers(classLoader, sdk)) {
+        for (var spec : adapter.dispatchCallers(classLoader, sdk)) {
             Method method = ServiceExecutionAdapter.resolve(classLoader, spec, sdk);
             if (!XposedInstance.deoptimize(method)) throw new IllegalStateException("deopt: " + spec);
             if (spec.name().equals("requestServiceBindingLocked")) {
@@ -40,7 +40,7 @@ public final class ServiceExecutionHook extends MethodHook {
                         executable -> (CakeHooker.ReplacementCallback) chain -> withCaller(caller, null, chain::proceed)));
             }
         }
-        for (var spec : ServiceExecutionAdapter.specifications(sdk)) {
+        for (var spec : ServiceExecutionAdapter.specifications(sdk, adapter.hasDeferredTimeout())) {
             Method method = ServiceExecutionAdapter.resolve(classLoader, spec, sdk);
             if (!XposedInstance.deoptimize(method)) throw new IllegalStateException("deopt: " + spec);
             targets.add(HookTarget.resolve(method.toString(), ignored -> List.of(method),

@@ -27,6 +27,34 @@ public class ServiceExecutionAdapterTest {
         }
     }
 
+    @Test public void android14AcceptsBackportedServiceMethodsWithoutMixingDoneOverloads() {
+        var legacy = new java.util.ArrayList<>(ServiceExecutionAdapter.specifications(34));
+        legacy.addAll(ServiceExecutionAdapter.dispatchCallers(34));
+        var backported = new java.util.ArrayList<>(ServiceExecutionAdapter.specifications(35, false));
+        backported.addAll(ServiceExecutionAdapter.dispatchCallers(35, false));
+        for (var spec : legacy) {
+            var alternatives = ServiceExecutionAdapter.alternatives(spec, 34);
+            if (!backported.remove(spec)) assertTrue(spec.name(), backported.removeAll(alternatives));
+            if (spec.name().equals("serviceDoneExecutingLocked") && spec.arguments().get(1).equals("boolean"))
+                assertTrue(alternatives.isEmpty());
+        }
+        assertTrue(backported.toString(), backported.isEmpty());
+    }
+
+    static class DeferredTimeout { boolean mScheduleServiceTimeoutPending; }
+    static class WrongTimeout { int mScheduleServiceTimeoutPending; }
+
+    @Test public void android14OnlyRequiresDeferredTimeoutHooksWithBackportedField() throws Exception {
+        assertNull(ServiceExecutionAdapter.pendingField(Fixture.class, 34));
+        assertThrows(NoSuchFieldException.class, () -> ServiceExecutionAdapter.pendingField(Fixture.class, 35));
+        assertThrows(NoSuchFieldException.class, () -> ServiceExecutionAdapter.pendingField(WrongTimeout.class, 34));
+        assertNotNull(ServiceExecutionAdapter.pendingField(DeferredTimeout.class, 34));
+        assertEquals("scheduleServiceTimeoutIfNeededLocked", ServiceExecutionAdapter.specifications(34, true).getLast().name());
+        assertEquals(List.of("onProcessUnfrozen", "onProcessFrozenCancelled"),
+                ServiceExecutionAdapter.dispatchCallers(34, true).stream().skip(ServiceExecutionAdapter.dispatchCallers(34).size())
+                        .map(ServiceExecutionAdapter.Spec::name).toList());
+    }
+
     @Test public void android15UnbindCanOmitTheRebindFlagOnBothSides() throws Exception {
         for (String name : List.of("unbindFinishedLocked", "unbindFinished")) {
             var spec = ServiceExecutionAdapter.specifications(35).stream()

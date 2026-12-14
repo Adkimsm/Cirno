@@ -19,6 +19,10 @@ public final class ServiceExecutionAdapter {
     public static boolean supported(int sdk) { return sdk >= 31; }
 
     public static List<Spec> specifications(int sdk) {
+        return specifications(sdk, sdk >= 35);
+    }
+
+    public static List<Spec> specifications(int sdk, boolean deferredTimeout) {
         if (!supported(sdk)) return List.of();
         String s = AM + "ServiceRecord", p = AM + "ProcessRecord";
         List<Spec> specs = new ArrayList<>();
@@ -50,12 +54,16 @@ public final class ServiceExecutionAdapter {
                 sdk >= 37 ? new String[]{"android.os.IBinder", "int", "int", "int"}
                         : sdk >= 35 ? new String[]{"android.os.IBinder", "int", "int", "int", "android.content.Intent"}
                         : new String[]{"android.os.IBinder", "int", "int", "int"}));
-        if (sdk >= 35) specs.add(spec("ProcessServiceRecord", "scheduleServiceTimeoutIfNeededLocked", "void"));
+        if (deferredTimeout) specs.add(spec("ProcessServiceRecord", "scheduleServiceTimeoutIfNeededLocked", "void"));
         return List.copyOf(specs);
     }
 
     /** Direct callers of private observation points, to cover compiled call sites. */
     public static List<Spec> dispatchCallers(int sdk) {
+        return dispatchCallers(sdk, sdk >= 35);
+    }
+
+    static List<Spec> dispatchCallers(int sdk, boolean deferredTimeout) {
         if (!supported(sdk)) return List.of();
         String s = AM + "ServiceRecord", p = AM + "ProcessRecord";
         List<Spec> result = new ArrayList<>();
@@ -70,7 +78,7 @@ public final class ServiceExecutionAdapter {
                 ? new String[]{s, "boolean", "int"} : new String[]{s, "boolean"}));
         result.add(spec("ActiveServices", "removeConnectionLocked", sdk >= 35 ? "int" : "void",
                 AM + "ConnectionRecord", p, "com.android.server.wm.ActivityServiceConnectionsHolder", "boolean"));
-        if (sdk >= 35) {
+        if (deferredTimeout) {
             result.add(spec("ProcessServiceRecord", "onProcessUnfrozen", "void"));
             result.add(spec("ProcessServiceRecord", "onProcessFrozenCancelled", "void"));
         }
@@ -103,9 +111,9 @@ public final class ServiceExecutionAdapter {
         throw new NoSuchMethodException(spec.toString());
     }
 
-    public static List<Spec> dispatchCallers(ClassLoader loader, int sdk) throws ReflectiveOperationException {
+    public List<Spec> dispatchCallers(ClassLoader loader, int sdk) throws ReflectiveOperationException {
         List<Spec> result = new ArrayList<>();
-        for (Spec spec : dispatchCallers(sdk)) {
+        for (Spec spec : dispatchCallers(sdk, hasDeferredTimeout())) {
             try { resolve(loader, spec, sdk); result.add(spec); }
             catch (NoSuchMethodException absent) {
                 Spec fallback = switch (spec.name()) {
@@ -134,7 +142,24 @@ public final class ServiceExecutionAdapter {
             case "bringDownServiceLocked" -> new String[]{s, "boolean"};
             default -> null;
         };
-        return args == null ? List.of() : List.of(new Spec(spec.owner(), spec.name(), spec.result(), List.of(args)));
+        List<Spec> result = new ArrayList<>();
+        if (args != null) result.add(new Spec(spec.owner(), spec.name(), spec.result(), List.of(args)));
+        // Android 14 ROMs can backport individual service methods, including changes to return types.
+        if (sdk == 34) switch (spec.name()) {
+            case "requestServiceBindingLocked", "realStartServiceLocked" -> result.add(append(spec, "int"));
+            case "removeConnectionLocked" -> result.add(new Spec(spec.owner(), spec.name(), "int", spec.arguments()));
+            case "bumpServiceExecutingLocked" -> result.add(new Spec(spec.owner(), spec.name(), "void", List.of(args)));
+            case "serviceDoneExecuting", "serviceDoneExecutingLocked" -> {
+                if (spec.arguments().get(1).equals("int")) result.add(append(spec, "android.content.Intent"));
+            }
+        }
+        return List.copyOf(result);
+    }
+
+    private static Spec append(Spec spec, String type) {
+        List<String> args = new ArrayList<>(spec.arguments());
+        args.add(type);
+        return new Spec(spec.owner(), spec.name(), spec.result(), List.copyOf(args));
     }
 
     public ServiceExecutionAdapter(ClassLoader loader, int sdk) throws ReflectiveOperationException {
@@ -146,7 +171,8 @@ public final class ServiceExecutionAdapter {
         Class<?> psr = Class.forName(AM + "ProcessServiceRecord", false, loader);
         handler = field(ams, "mHandler", null);
         if (!Handler.class.isAssignableFrom(handler.getType())) throw new NoSuchFieldException("mHandler type");
-        psrApp = sdk >= 35 ? field(psr, "mApp", process) : null;
+        pending = pendingField(psr, sdk);
+        psrApp = pending != null ? field(psr, "mApp", process) : null;
         constants = sdk >= 34 ? field(ams, "mConstants", Class.forName(AM + "ActivityManagerConstants", false, loader)) : null;
         app = hostField(service, process, sdk);
         nesting = field(service, "executeNesting", int.class);
@@ -160,10 +186,23 @@ public final class ServiceExecutionAdapter {
         processServices = field(process, "mServices", psr);
         foreground = field(psr, "mExecServicesFg", boolean.class);
         executing = field(psr, "mExecutingServices", ArraySet.class);
-        pending = sdk >= 35 ? field(psr, "mScheduleServiceTimeoutPending", boolean.class) : null;
         Class<?> timeoutOwner = sdk >= 34 ? constants.getType() : active;
         timeout = field(timeoutOwner, "SERVICE_TIMEOUT", sdk >= 34 ? long.class : int.class);
         backgroundTimeout = field(timeoutOwner, "SERVICE_BACKGROUND_TIMEOUT", sdk >= 34 ? long.class : int.class);
+    }
+
+    public boolean hasDeferredTimeout() { return pending != null; }
+
+    static Field pendingField(Class<?> psr, int sdk) throws ReflectiveOperationException {
+        if (sdk < 34) return null;
+        Field field;
+        try { field = LocationRegistrationAdapter.findField(psr, "mScheduleServiceTimeoutPending"); }
+        catch (NoSuchFieldException missing) {
+            if (sdk == 34) return null;
+            throw missing;
+        }
+        if (field.getType() != boolean.class) throw new NoSuchFieldException("mScheduleServiceTimeoutPending type");
+        return field;
     }
 
     static Field hostField(Class<?> service, Class<?> process, int sdk) throws ReflectiveOperationException {
