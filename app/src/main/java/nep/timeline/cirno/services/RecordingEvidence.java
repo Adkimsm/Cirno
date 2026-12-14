@@ -92,9 +92,7 @@ public final class RecordingEvidence {
                 try {
                     Object raw = LocationRegistrationAdapter.field(process, "instance");
                     Object packages = LocationRegistrationAdapter.field(raw, "mPkgList");
-                    var method = packages.getClass().getDeclaredMethod("getPackageList");
-                    method.setAccessible(true);
-                    String[] names = (String[]) method.invoke(packages);
+                    String[] names = packageNames(packages);
                     if (names == null || names.length != 1 || !names[0].equals(record.getPackageName()))
                         return null;
                 } catch (ReflectiveOperationException error) {
@@ -106,6 +104,18 @@ public final class RecordingEvidence {
             }
         }
         return result;
+    }
+
+    static String[] packageNames(Object packages) throws ReflectiveOperationException {
+        java.lang.reflect.Method method;
+        try {
+            method = LocationRegistrationAdapter.findMethod(packages.getClass(), "getPackageList");
+        } catch (NoSuchMethodException ignored) {
+            method = LocationRegistrationAdapter.findMethod(packages.getClass(), "getPackageNames");
+        }
+        if (method.getReturnType() != String[].class)
+            throw new NoSuchMethodException("Expected String[] from " + method);
+        return (String[]) method.invoke(packages);
     }
 
     public static void tracked(Object source, RecordingIndex.Row row, RecordingIndex.Owner owner,

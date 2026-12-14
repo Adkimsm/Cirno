@@ -373,8 +373,16 @@ public final class LocationEvidence {
                 stage = "获取 LocationManagerService";
                 Class<?> manager = CakeReflection.findClass("android.os.ServiceManager", null);
                 lms = CakeReflection.callStaticMethod(manager, "getService", "location");
-                if (lms == null || !lms.getClass().getName().equals(LocationRegistrationAdapter.LMS))
-                    throw new IllegalStateException("LocationManagerService is not local");
+                if (lms == null) {
+                    complete = false;
+                    synchronized (LOCK) {
+                        if (validScanLocked(expected, serial)) index.markAllUnknown(now());
+                    }
+                    return;
+                }
+                if (!lms.getClass().getName().equals(LocationRegistrationAdapter.LMS))
+                    throw new IllegalStateException(
+                            "LocationManagerService is not local: " + lms.getClass().getName());
                 synchronized (LOCK) {
                     if (!validScanLocked(expected, serial)) return;
                     service = lms;
