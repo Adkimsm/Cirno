@@ -86,6 +86,31 @@ public class InteractionBroadcastHookTest {
         assertSame(int.class, backport[backport.length - 1]);
     }
 
+    static class Android15Ams {
+        final Object mReceiverResolver = new Object();
+
+        java.util.List<?> collectReceiverComponents(android.content.Intent intent, String type, int uid, int pid,
+                                                    int[] users, int[] allowList) {
+            return java.util.List.of();
+        }
+    }
+
+    static class BackportedAms {
+        final Android15Ams mBroadcastController = new Android15Ams();
+    }
+
+    @Test public void sdk35UsesAmsWhenItOwnsBroadcastCollection() {
+        var ams = new Android15Ams();
+        assertFalse(InteractionBroadcastHook.collectsInController(35, ams.getClass()));
+        assertSame(ams.mReceiverResolver, InteractionBroadcastHook.receiverResolver(35, ams));
+    }
+
+    @Test public void sdk35SupportsBackportedBroadcastController() {
+        var ams = new BackportedAms();
+        assertTrue(InteractionBroadcastHook.collectsInController(35, ams.getClass()));
+        assertSame(ams.mBroadcastController.mReceiverResolver, InteractionBroadcastHook.receiverResolver(35, ams));
+    }
+
     @Test public void sdk37CollectAddsIncludedPackagesWithoutMovingUsers() {
         for (int sdk = 31; sdk <= 37; sdk++) {
             var args = InteractionBroadcastHook.collectArgs(sdk);

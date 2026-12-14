@@ -63,14 +63,15 @@ public final class InteractionBroadcastHook extends MethodHook {
         Method entry = methodWithFallback(AM + "ActivityManagerService$LocalService", "broadcastIntentInPackage",
                 int.class, originalEntry, withThread);
         threadedEntry = entry.getParameterTypes()[0].getName().equals("android.app.IApplicationThread");
-        Method collect = method(sdk >= 36 ? AM + "BroadcastController" : AM + "ActivityManagerService",
+        boolean inController = collectsInController(sdk, CakeReflection.findClass(AM + "ActivityManagerService", classLoader));
+        Method collect = method(inController ? AM + "BroadcastController" : AM + "ActivityManagerService",
                 "collectReceiverComponents", List.class, collectArgs(sdk));
         result.add(hook(entry, chain -> entry(chain, sdk)));
         // Some older ROMs backport the third permission/package array without changing SDK_INT.
         Method direct = methodWithFallback(AM + "ActivityManagerService", "broadcastIntentWithFeature", int.class,
                 directEntryArgs(sdk), directEntryArgs(sdk >= 33 ? 31 : 33));
         result.add(hook(direct, this::directEntry));
-        if (sdk >= 36) {
+        if (inController) {
             Method controller = CakeReflection.findMethodExactIfExists(CakeReflection.findClass(AM + "BroadcastController", classLoader),
                     "broadcastIntentWithFeature", (Object[]) direct.getParameterTypes());
             if (controller != null) method(AM + "BroadcastController", "broadcastIntentWithFeature", int.class,
@@ -176,6 +177,12 @@ public final class InteractionBroadcastHook extends MethodHook {
     static Object[] dispatchArgs(int sdk) {
         return sdk >= 37 ? new Object[]{AM + "BroadcastProcessQueue", RECORD, int.class, Intent.class}
                 : new Object[]{AM + "BroadcastProcessQueue", RECORD, int.class};
+    }
+
+    static boolean collectsInController(int sdk, Class<?> ams) {
+        // Some Android 15 builds moved collection to BroadcastController but kept BroadcastQueueModernImpl.
+        return sdk >= 36 || (sdk == 35 && CakeReflection.findMethodExactIfExists(ams,
+                "collectReceiverComponents", collectArgs(sdk)) == null);
     }
 
     static Object[] collectArgs(int sdk) {
@@ -493,6 +500,12 @@ public final class InteractionBroadcastHook extends MethodHook {
 
     public record Registration(Object filter, ApplicationInfo info, String packageName) {}
 
+    static Object receiverResolver(int sdk, Object ams) {
+        if (sdk >= 36 || (sdk == 35 && CakeReflection.findFieldIfExists(ams.getClass(), "mReceiverResolver") == null))
+            ams = CakeReflection.getObjectField(ams, "mBroadcastController");
+        return CakeReflection.getObjectField(ams, "mReceiverResolver");
+    }
+
     /** Used only during Binder preparation, before any recovery is requested. */
     public static List<Registration> resolveRegistrations(Intent intent, String type, int user) {
         if (intent == null || intent.getComponent() != null || user < 0) return List.of();
@@ -505,8 +518,7 @@ public final class InteractionBroadcastHook extends MethodHook {
         Object snapshot = sdk <= 32 ? null : CakeReflection.callMethod(CakeReflection.callMethod(ams, "getPackageManagerInternal"), "snapshot");
         Object[] args = sdk <= 32 ? new Object[]{query, type, false, user} : new Object[]{snapshot, query, type, false, user};
         synchronized (ams) {
-            Object owner = sdk >= 36 ? CakeReflection.getObjectField(ams, "mBroadcastController") : ams;
-            Object resolver = CakeReflection.getObjectField(owner, "mReceiverResolver");
+            Object resolver = receiverResolver(sdk, ams);
             Object matches = CakeReflection.callMethod(resolver, "queryIntent", argTypes, args);
             if (matches == null) return List.of();
             if (!(matches instanceof List<?> result) || result.size() > 32) return null;
