@@ -58,7 +58,7 @@ public class RecordingQuerySchedulingTest {
     @Before public void start() {
         RecordingEvidence.scheduler = queue;
         RecordingEvidence.start();
-        RecordingEvidence.ready(null);
+        RecordingEvidence.ready(null, false);
     }
 
     @After public void stop() {

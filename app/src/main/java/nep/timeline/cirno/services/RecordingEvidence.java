@@ -3,8 +3,11 @@ package nep.timeline.cirno.services;
 import android.os.IBinder;
 import android.os.SystemClock;
 
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -29,7 +32,7 @@ public final class RecordingEvidence {
     private static RecordingIndex index = new RecordingIndex();
     private static RecordingAdapter adapter;
     private static Object monitor;
-    private static boolean running, posted, recoveryPosted, queryExpired;
+    private static boolean running, posted, recoveryPosted, queryExpired, skipOwnedQueries;
     private static long generation, revision, querySerial, lastWarning;
     private static Runnable tick, watchdog, queryWorker;
     private static final long QUERY_MS = 1_500L;
@@ -42,6 +45,7 @@ public final class RecordingEvidence {
         void cancelWorker(Runnable task) { Handlers.audioQuery.removeCallbacks(task); }
         List<RecordingIndex.Row> snapshot(RecordingAdapter adapter, Object source)
                 throws ReflectiveOperationException { return adapter.snapshot(source); }
+        String[] getPackagesForUid(int uid) { return ActivityManagerService.getPackagesForUid(uid); }
     }
 
     static QueryScheduler scheduler = new QueryScheduler();
@@ -52,8 +56,12 @@ public final class RecordingEvidence {
         synchronized (LOCK) { generation++; running = false; }
     }
 
-    public static void ready(RecordingAdapter verified) {
-        synchronized (LOCK) { adapter = verified; running = true; }
+    public static void ready(RecordingAdapter verified, boolean skipOwnedQueries) {
+        synchronized (LOCK) {
+            adapter = verified;
+            running = true;
+            RecordingEvidence.skipOwnedQueries = skipOwnedQueries;
+        }
     }
 
     public static long generation() { synchronized (LOCK) { return generation; } }
@@ -80,6 +88,7 @@ public final class RecordingEvidence {
             UNKNOWN_UIDS.clear(); allUnknown = false;
             posted = recoveryPosted = false;
             adapter = null; monitor = null;
+            skipOwnedQueries = false;
         }
     }
 
@@ -277,6 +286,26 @@ public final class RecordingEvidence {
                 && record.getProcessRecords().stream().anyMatch(candidate -> candidate == process);
     }
 
+    private static boolean canSkipOwnerLocked(RecordingIndex.Row row,
+            RecordingIndex.Entry entry) {
+        if (entry == null || DEAD.contains(row.identity())) return false;
+        RecordingIndex.Owner owner = entry.owner;
+        if (owner == null || row.uid() < 0 || row.uid() != entry.uid
+                || row.uid() != owner.uid()) return false;
+        if (owner.pid() <= 0 || !(owner.process() instanceof ProcessRecord)) return false;
+        return current(owner);
+    }
+
+    private record SkippedRow(RecordingIndex.Row row, RecordingIndex.Entry entry,
+            RecordingIndex.Owner owner) {}
+
+    private static boolean skipStillValidLocked(SkippedRow item) {
+        RecordingIndex.Entry entry = index.get(item.row.identity());
+        return entry == item.entry && entry != null && entry.owner == item.owner
+                && !allUnknown && !UNKNOWN_UIDS.contains(item.row.uid())
+                && canSkipOwnerLocked(item.row, entry);
+    }
+
     private static void postLocked() {
         if (posted) return;
         posted = true;
@@ -394,27 +423,72 @@ public final class RecordingEvidence {
             long capturedAt = now();
             stage = "读取录音状态列表";
             List<RecordingIndex.Row> rows = scheduler.snapshot(currentAdapter, source);
+            Map<Integer, RecordingIndex.Owner> uidOwners = new HashMap<>();
+            Map<Integer, List<SkippedRow>> skipped = new HashMap<>();
+            List<Integer> queryUids = new ArrayList<>();
+            synchronized (LOCK) {
+                if (queryExpired || !RecordingIndex.withinQueryDeadline(now(), deadline)) return;
+                if (!RecordingIndex.current(expected, generation, serial, querySerial,
+                        capturedRevision, revision, running) || monitor != source) {
+                    raced = true;
+                    return;
+                }
+                Map<Integer, List<RecordingIndex.Row>> rowsByUid = new LinkedHashMap<>();
+                for (RecordingIndex.Row row : rows) {
+                    if (row.uid() >= 0)
+                        rowsByUid.computeIfAbsent(row.uid(), ignored -> new ArrayList<>()).add(row);
+                }
+                int uniqueUids = 0;
+                for (var group : rowsByUid.entrySet()) {
+                    if (!RecordingIndex.withinQueryDeadline(now(), deadline)) return;
+                    if (uniqueUids++ >= 256)
+                        throw new IllegalStateException("Recording query owner capacity");
+                    int uid = group.getKey();
+                    boolean skip = skipOwnedQueries && !allUnknown && !UNKNOWN_UIDS.contains(uid);
+                    List<SkippedRow> skippedRows = skip ? new ArrayList<>() : null;
+                    if (skip) {
+                        for (RecordingIndex.Row row : group.getValue()) {
+                            RecordingIndex.Entry entry = index.get(row.identity());
+                            if (!canSkipOwnerLocked(row, entry)) {
+                                skip = false;
+                                break;
+                            }
+                            skippedRows.add(new SkippedRow(row, entry, entry.owner));
+                        }
+                    }
+                    if (skip) skipped.put(uid, skippedRows);
+                    else queryUids.add(uid);
+                }
+            }
             // UID-only owner verification is done here, outside every platform/module lock.
-            Map<Integer, RecordingIndex.Owner> uidOwners = new java.util.HashMap<>();
             stage = "查询 UID 归属";
-            for (RecordingIndex.Row row : rows) {
-                if (row.uid() < 0 || uidOwners.containsKey(row.uid())) continue;
+            for (int uid : queryUids) {
                 if (!RecordingIndex.withinQueryDeadline(now(), deadline)) return;
-                if (uidOwners.size() >= 256) throw new IllegalStateException("Recording query owner capacity");
-                String[] packages = ActivityManagerService.getPackagesForUid(row.uid());
+                String[] packages = scheduler.getPackagesForUid(uid);
                 RecordingIndex.Owner owner = null;
                 if (packages != null && packages.length == 1) {
-                    AppRecord record = AppService.peek(packages[0], row.uid() / 100_000);
-                    if (record != null && record.getUid() == row.uid())
-                        owner = new RecordingIndex.Owner(row.uid(), -1, record, record.getAppState(), null);
+                    AppRecord record = AppService.peek(packages[0], uid / 100_000);
+                    if (record != null && record.getUid() == uid)
+                        owner = new RecordingIndex.Owner(uid, -1, record, record.getAppState(), null);
                 }
-                uidOwners.put(row.uid(), owner);
+                uidOwners.put(uid, owner);
             }
             stage = "合并并发布录音证据";
             synchronized (LOCK) {
                 if (queryExpired || !RecordingIndex.withinQueryDeadline(now(), deadline)) return;
                 if (!RecordingIndex.current(expected, generation, serial, querySerial,
-                        capturedRevision, revision, running)) { raced = true; return; }
+                        capturedRevision, revision, running) || monitor != source) {
+                    raced = true;
+                    return;
+                }
+                for (List<SkippedRow> items : skipped.values()) {
+                    for (SkippedRow item : items) {
+                        if (!skipStillValidLocked(item)) {
+                            raced = true;
+                            return;
+                        }
+                    }
+                }
                 accepted = true;
                 monitor = source;
                 boolean unresolved = rows.stream().anyMatch(row -> row.uid() < 0

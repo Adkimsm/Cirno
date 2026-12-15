@@ -20,6 +20,7 @@ import nep.timeline.cirno.services.RecordingAdapter;
 import nep.timeline.cirno.services.RecordingEvidence;
 import nep.timeline.cirno.services.RecordingIndex;
 import nep.timeline.cirno.services.RecordingRequestScope;
+import nep.timeline.cirno.utils.SystemChecker;
 
 /** All required observer boundaries install as one adapter, or none becomes ready. */
 public final class RecordingMonitorHook extends MethodHook {
@@ -31,6 +32,7 @@ public final class RecordingMonitorHook extends MethodHook {
     private Method errorRegistration;
     private volatile Object errorSource;
     private volatile boolean observersInstalled;
+    private boolean skipOwnedQueries;
     private static final List<String> METHODS = List.of("trackRecorder", "updateSnapshot",
             "dispatchCallbacks", "onAudioServerDied");
 
@@ -173,7 +175,12 @@ public final class RecordingMonitorHook extends MethodHook {
     @Override protected void onHooked() {
         if (getInstalledHandleCount() == requiredHandleCount) {
             observersInstalled = true;
-            if (errorRegistration == null) RecordingEvidence.ready(adapter);
+            try { skipOwnedQueries = !SystemChecker.isSamsung(classLoader); }
+            catch (Throwable error) {
+                Diagnostics.warn("录音跳过查包检测失败", error);
+                skipOwnedQueries = false;
+            }
+            if (errorRegistration == null) RecordingEvidence.ready(adapter, skipOwnedQueries);
             else try {
                 // Reuse the actual callback after hot reload; anonymous class numbers vary by build.
                 var fields = Arrays.stream(errorRegistration.getDeclaringClass().getDeclaredFields())
@@ -214,7 +221,7 @@ public final class RecordingMonitorHook extends MethodHook {
                     catch (ReflectiveOperationException error) { RecordingEvidence.captureFailed("audioServerDied", error); }
                 }
             }) == null) return;
-            RecordingEvidence.ready(adapter);
+            RecordingEvidence.ready(adapter, skipOwnedQueries);
         } catch (ReflectiveOperationException | RuntimeException error) { Log.e("Recording error callback installation failed", error); }
     }
 
