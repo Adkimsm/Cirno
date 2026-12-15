@@ -935,25 +935,7 @@ public class ReKernel {
                         }
                     }
 
-                    ByteBuffer byteBuffer = ByteBuffer.allocateDirect(DEFAULT_RECV_BUFSIZE).order(ByteOrder.nativeOrder());
-                    AsciiView view = new AsciiView();
-                    while (running.get()) {
-                        try {
-                            byteBuffer.clear();
-                            int length = Os.read(descriptor, byteBuffer);
-                            if (length > 0)
-                                resolver(Callback.Category.Legacy, view.set(byteBuffer, 0, length), callback);
-                        } catch (ErrnoException e) {
-                            if (!descriptor.valid() || e.errno == OsConstants.EBADF)
-                                break;
-                        } catch (StringIndexOutOfBoundsException | InterruptedIOException |
-                                 NumberFormatException _) {
-                        } catch (Exception e) {
-                            callback.exception(e);
-                            if (!running.get())
-                                break;
-                        }
-                    }
+                    readEvents(descriptor, Callback.Category.Legacy, callback);
                 }, "Re-Kernel-Legacy");
                 reader.setDaemon(true);
                 reader.start();
@@ -976,6 +958,52 @@ public class ReKernel {
             }
 
             return -1;
+        }
+
+        private static void readEvents(FileDescriptor fd, Callback.Category category, Callback callback) {
+            ByteBuffer buffer = ByteBuffer.allocateDirect(DEFAULT_RECV_BUFSIZE).order(ByteOrder.nativeOrder());
+            AsciiView view = new AsciiView();
+            int failures = 0;
+            while (running.get() && fd.valid()) {
+                buffer.clear();
+                int length = 0;
+                try {
+                    length = Os.read(fd, buffer);
+                } catch (ErrnoException e) {
+                    if (e.errno == OsConstants.EBADF) return;
+                } catch (InterruptedIOException ignored) {
+                    // A close can interrupt a blocking read. Check the descriptor before retrying.
+                } catch (Exception e) {
+                    if (failures == 0 && running.get()) callback.exception(e);
+                }
+                if (length <= 0) {
+                    if (!running.get() || !fd.valid()) return;
+                    // Retry a single interruption immediately; bound repeated empty/error reads.
+                    failures = Math.min(failures + 1, 9);
+                    if (failures > 1) {
+                        try {
+                            Thread.sleep(Math.min(1000L, 10L << (failures - 2)));
+                        } catch (InterruptedException interrupted) {
+                            Thread.currentThread().interrupt();
+                            return;
+                        }
+                    }
+                    continue;
+                }
+                failures = 0;
+                try {
+                    if (category == Callback.Category.Legacy) {
+                        resolver(category, view.set(buffer, 0, length), callback);
+                    } else {
+                        long region = extractEventRegion(buffer, length);
+                        if (region >= 0 && (int) region > 0)
+                            resolver(category, view.set(buffer, (int) (region >>> 32), (int) region), callback);
+                    }
+                } catch (StringIndexOutOfBoundsException | NumberFormatException ignored) {
+                } catch (Exception e) {
+                    callback.exception(e);
+                }
+            }
         }
 
         public static int registerListener(Callback callback, boolean searchNetlinkUnit, int chooseNetlinkUnit) {
@@ -1023,28 +1051,8 @@ public class ReKernel {
 
                 setVersion(readVersion());
 
-                Thread reader = new Thread(() -> {
-                    ByteBuffer byteBuffer = ByteBuffer.allocateDirect(DEFAULT_RECV_BUFSIZE).order(ByteOrder.nativeOrder());
-                    AsciiView view = new AsciiView();
-                    while (running.get()) {
-                        try {
-                            byteBuffer.clear();
-                            int length = Os.read(activeFd, byteBuffer);
-                            long region = extractEventRegion(byteBuffer, length);
-                            if (region >= 0 && (int) region > 0)
-                                resolver(Callback.Category.Generic, view.set(byteBuffer, (int) (region >>> 32), (int) region), callback);
-                        } catch (ErrnoException e) {
-                            if (!activeFd.valid() || e.errno == OsConstants.EBADF)
-                                break;
-                        } catch (StringIndexOutOfBoundsException | InterruptedIOException |
-                                 NumberFormatException _) {
-                        } catch (Exception e) {
-                            callback.exception(e);
-                            if (!running.get())
-                                break;
-                        }
-                    }
-                }, "Re-Kernel-Netlink");
+                Thread reader = new Thread(() -> readEvents(activeFd, Callback.Category.Generic, callback),
+                        "Re-Kernel-Netlink");
                 reader.setDaemon(true);
                 reader.start();
                 readerThread = reader;
