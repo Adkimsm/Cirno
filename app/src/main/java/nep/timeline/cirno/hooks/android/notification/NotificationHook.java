@@ -4,13 +4,14 @@ import java.lang.reflect.Method;
 import java.util.List;
 
 import nep.timeline.cirno.entity.AppRecord;
-import nep.timeline.cirno.entity.AppState;
 import nep.timeline.cirno.framework.HookTarget;
 import nep.timeline.cirno.framework.MethodHook;
 import nep.timeline.cirno.log.Log;
 import nep.timeline.cirno.reflect.CakeHooker;
 import nep.timeline.cirno.reflect.CakeReflection;
 import nep.timeline.cirno.services.AppService;
+import nep.timeline.cirno.threads.FreezerHandler;
+import nep.timeline.cirno.threads.Handlers;
 
 public class NotificationHook extends MethodHook {
     private static final String TARGET_CLASS = "com.android.server.notification.NotificationManagerService";
@@ -26,13 +27,11 @@ public class NotificationHook extends MethodHook {
             public void call(CakeHooker.BeforeHookCallback callback) {
                 int userId = (int) callback.getArgs()[7];
                 String packageName = callback.getArgs()[0].toString();
-                AppRecord appRecord = AppService.get(packageName, userId);
-                if (appRecord != null) {
-                    AppState appState = appRecord.getAppState();
-                    if (appState.setWaitingNotification(false)) {
-                        Log.d(packageName + " 接收消息通知");
-                    }
-                }
+                // Preserve ordering with a push already queued by BroadcastIntentHook.
+                Handlers.broadcast.post(() -> {
+                    AppRecord record = AppService.peek(packageName, userId);
+                    if (record != null) FreezerHandler.notificationReceived(record);
+                });
             }
         };
     }

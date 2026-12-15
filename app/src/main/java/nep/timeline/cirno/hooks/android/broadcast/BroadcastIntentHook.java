@@ -7,7 +7,6 @@ import java.util.List;
 
 import nep.timeline.cirno.GlobalVars;
 import nep.timeline.cirno.entity.AppRecord;
-import nep.timeline.cirno.entity.AppState;
 import nep.timeline.cirno.framework.HookTarget;
 import nep.timeline.cirno.framework.MethodHook;
 import nep.timeline.cirno.log.Log;
@@ -109,15 +108,6 @@ public class BroadcastIntentHook extends MethodHook {
                 AppRecord appRecord = AppService.get(packageName, userId);
                 if (appRecord == null) {
                     return;
-                }
-
-                AppState appState = appRecord.getAppState();
-                if (appState.isVisible()) {
-                    appState.setWaitingNotification(false);
-                    return;
-                }
-                if (!appState.setWaitingNotification(true)) {
-                    appRecord.clearWaitingNotificationRunnable();
                 }
 
                 FreezerService.temporaryUnfreezeIfNeed(

@@ -29,7 +29,7 @@ public class AppState {
     private volatile boolean overlay = false;
     private volatile boolean vpn = false;
     private volatile boolean networkActive = false;
-    private volatile boolean waitingNotification = false;
+    private volatile Runnable notificationTimeout;
 
     public synchronized boolean setVpn(boolean value) {
         if (vpn == value)
@@ -45,11 +45,14 @@ public class AppState {
         return true;
     }
 
-    public synchronized boolean setWaitingNotification(boolean value) {
-        if (waitingNotification == value)
-            return false;
-        waitingNotification = value;
-        return true;
+    public synchronized Runnable replaceNotificationTimeout(Runnable next) {
+        Runnable old = notificationTimeout;
+        notificationTimeout = next;
+        return old;
+    }
+
+    public Runnable getNotificationTimeout() {
+        return notificationTimeout;
     }
 
     public synchronized boolean addActivity(IBinder activity) {
@@ -225,7 +228,7 @@ public class AppState {
     }
 
     public boolean isWaitingNotification() {
-        return waitingNotification;
+        return notificationTimeout != null;
     }
 
 
@@ -244,7 +247,6 @@ public class AppState {
         state.put("overlay", overlay);
         state.put("vpn", vpn);
         state.put("networkActive", networkActive);
-        state.put("waitingNotification", waitingNotification);
         return state;
     }
 
@@ -286,9 +288,8 @@ public class AppState {
         updateOverlayState();
         vpn = getBoolean(state, "vpn");
         networkActive = getBoolean(state, "networkActive");
-        // waitingNotification 不恢复：对应的超时轮询 Runnable 无法随状态重建，
-        // 若恢复为 true 该应用将因 WAITING_PUSH_RESPONSE 豁免而永远不被冻结
-        waitingNotification = false;
+        // A wait belongs to its original process lifetime and handler queue.
+        notificationTimeout = null;
     }
 
     private static List<?> getList(Map<?, ?> state, String key) {

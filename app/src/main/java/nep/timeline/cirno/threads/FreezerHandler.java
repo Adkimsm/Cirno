@@ -115,32 +115,36 @@ public class FreezerHandler {
         });
     }
 
-    public static void sendWaitingNotificationFreezeMessage(AppRecord appRecord, long interval) {
-        long startTime = System.currentTimeMillis();
-        AppState appState = appRecord.getAppState();
-        Runnable waitingNotificationRunnable = new Runnable() {
-            @Override
-            public void run() {
-                synchronized (appRecord) {
-                    if (appRecord.getWaitingNotificationRunnable() != this) return;
-                    if (appRecord.getAppState() == appState && appState.isWaitingNotification()) {
-                        if (System.currentTimeMillis() - startTime <= interval) {
-                            Handlers.notification.postDelayed(this, 1000);
-                            return;
-                        }
-                        appState.setWaitingNotification(false);
-                    }
-                    appRecord.clearWaitingNotificationRunnable();
-                }
-                synchronized (appState) {
-                    if (appRecord.getAppState() != appState) return;
-                    FreezerHandler.sendFreezeMessageIgnoreMessages(appRecord);
-                }
-                Log.d(appRecord.getPackageName() + " 消息处理结束，发送冻结消息");
-            }
-        };
-        appRecord.setWaitingNotificationRunnable(waitingNotificationRunnable);
-        Handlers.notification.post(waitingNotificationRunnable);
+    public static void waitForNotification(AppRecord record, AppState state, long interval) {
+        synchronized (state) {
+            if (record.getAppState() != state || state.isVisible()) return;
+            Runnable timeout = new Runnable() {
+                @Override public void run() { finishNotificationWait(record, state, this); }
+            };
+            Runnable old = state.replaceNotificationTimeout(timeout);
+            if (old != null) Handlers.notification.removeCallbacks(old);
+            if (!Handlers.notification.postDelayed(timeout, Math.max(0L, interval))) timeout.run();
+        }
+    }
+
+    public static void cancelNotificationWait(AppState state) {
+        Runnable old = state.replaceNotificationTimeout(null);
+        if (old != null) Handlers.notification.removeCallbacks(old);
+    }
+
+    public static void notificationReceived(AppRecord record) {
+        AppState state = record.getAppState();
+        Runnable timeout = state.getNotificationTimeout();
+        if (timeout != null) finishNotificationWait(record, state, timeout);
+    }
+
+    private static void finishNotificationWait(AppRecord record, AppState state, Runnable timeout) {
+        synchronized (state) {
+            if (record.getAppState() != state || state.getNotificationTimeout() != timeout) return;
+            cancelNotificationWait(state);
+            if (!state.isVisible() && !state.hasLaterTemporaryFreeze(SystemClock.uptimeMillis(), getFreezeDelayMs()))
+                sendFreezeMessageIgnoreMessages(record);
+        }
     }
 
     private static void sendFreezeMessageDelayed(AppRecord appRecord, long delayMs, boolean temporary, int what) {

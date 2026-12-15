@@ -72,6 +72,7 @@ public class ActivityStatsHook extends MethodHook {
 
                 if (appRecord.getAppState().isVisible()) {
                     Log.d(appRecord.getPackageNameWithUser() + " 进入前台");
+                    FreezerHandler.cancelNotificationWait(appRecord.getAppState());
                     FreezerService.thaw(appRecord);
                 } else {
                     Log.d(appRecord.getPackageNameWithUser() + " 进入后台");

@@ -247,18 +247,26 @@ public class FreezerService {
         if (!blacklisted && appRecord.isSystem())
             return;
 
+        AppState state = appRecord.getAppState();
+        boolean push = Objects.equals(reason, "MESSAGE PUSH");
+        if (push && state.isVisible()) return;
         if (appRecord.isFrozen()) {
-            if (Objects.equals(reason, "MESSAGE PUSH")) {
+            if (push) {
                 Log.i(appRecord.getPackageNameWithUser() + " " + reason);
             } else {
                 Log.d(appRecord.getPackageNameWithUser() + " " + reason);
             }
         }
 
-        thaw(appRecord);
-        if (appRecord.getAppState().isWaitingNotification()) {
-            FreezerHandler.sendWaitingNotificationFreezeMessage(appRecord, interval);
+        if (push) {
+            synchronized (state) {
+                if (appRecord.getAppState() != state || state.isVisible()) return;
+                FreezerHandler.removeAppMessage(appRecord);
+                FreezerHandler.waitForNotification(appRecord, state, interval);
+            }
+            thawProcesses(appRecord);
         } else {
+            thaw(appRecord);
             FreezerHandler.sendTemporaryFreezeMessage(appRecord, interval);
         }
     }

@@ -6,7 +6,6 @@ import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import nep.timeline.cirno.CommonConstants;
-import nep.timeline.cirno.threads.Handlers;
 import nep.timeline.cirno.utils.AutofillData;
 import nep.timeline.cirno.utils.CredentialData;
 import nep.timeline.cirno.utils.InputMethodData;
@@ -27,7 +26,6 @@ public class AppRecord {
     private volatile LocationEvidenceSnapshot locationEvidenceSnapshot = LocationEvidenceSnapshot.inactive();
     private volatile RecordingEvidenceSnapshot recordingEvidenceSnapshot = RecordingEvidenceSnapshot.inactive();
     private volatile ServiceExecutionSnapshot serviceExecutionSnapshot = ServiceExecutionSnapshot.EMPTY;
-    private volatile Runnable waitingNotificationRunnable;
 
     public AppRecord(ApplicationInfo applicationInfo) {
         this.packageName = applicationInfo.packageName;
@@ -103,24 +101,6 @@ public class AppRecord {
 
     public void setAudioEvidenceSnapshot(AudioEvidenceSnapshot snapshot) {
         audioEvidenceSnapshot = snapshot == null ? AudioEvidenceSnapshot.inactive() : snapshot;
-    }
-
-    public synchronized void setWaitingNotificationRunnable(Runnable runnable) {
-        if (waitingNotificationRunnable != null) {
-            Handlers.notification.removeCallbacks(waitingNotificationRunnable);
-        }
-        waitingNotificationRunnable = runnable;
-    }
-
-    public synchronized void clearWaitingNotificationRunnable() {
-        if (waitingNotificationRunnable != null) {
-            Handlers.notification.removeCallbacks(waitingNotificationRunnable);
-            waitingNotificationRunnable = null;
-        }
-    }
-
-    public synchronized Runnable getWaitingNotificationRunnable() {
-        return waitingNotificationRunnable;
     }
 
     public String getPackageNameWithUser() {

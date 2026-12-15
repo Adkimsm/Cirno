@@ -39,7 +39,7 @@ public class ServiceFreezeSchedulingTest {
     }
 
     @After public void tearDown() {
-        record.clearWaitingNotificationRunnable();
+        FreezerHandler.cancelNotificationWait(record.getAppState());
         FreezerHandler.removeAppMessage(record);
     }
 
@@ -213,23 +213,54 @@ public class ServiceFreezeSchedulingTest {
         assertFalse(record.isServiceFreezeDeferred());
     }
 
+    @Test public void repeatedPushReplacesTimeoutAndNotificationCompletesOnce() throws InterruptedException {
+        onFreezer(() -> {
+            record.reset();
+            var state = record.getAppState();
+            FreezerHandler.waitForNotification(record, state, 60_000);
+            Runnable first = state.getNotificationTimeout();
+            FreezerHandler.waitForNotification(record, state, 60_000);
+            Runnable second = state.getNotificationTimeout();
+            assertFalse(Handlers.notification.hasCallbacks(first));
+            first.run();
+            assertSame(second, state.getNotificationTimeout());
+            assertFalse(FreezerHandler.handler.hasMessages(0, record));
+            FreezerHandler.notificationReceived(record);
+            assertFalse(state.isWaitingNotification());
+            assertFalse(Handlers.notification.hasCallbacks(second));
+            assertTrue(FreezerHandler.handler.hasMessages(0, record));
+            FreezerHandler.removeAppMessage(record);
+            second.run();
+            assertFalse(FreezerHandler.handler.hasMessages(0, record));
+        });
+    }
+
+    @Test public void notificationTimeoutEndsWaitButRespectsLongerTemporaryWakeup() throws InterruptedException {
+        onFreezer(() -> {
+            record.reset();
+            var state = record.getAppState();
+            FreezerHandler.waitForNotification(record, state, 60_000);
+            FreezerHandler.sendTemporaryFreezeMessage(record, 90_000);
+            state.getNotificationTimeout().run();
+            assertFalse(state.isWaitingNotification());
+            assertTrue(state.hasLaterTemporaryFreeze(SystemClock.uptimeMillis(), 60_000));
+        });
+    }
+
     @Test public void oldNotificationCompletionCannotRestartNewCountdown() throws InterruptedException {
         onFreezer(() -> {
-            // Hold off the notification worker while replaying the old callback after reset.
-            synchronized (record) {
-                var oldState = record.getAppState();
-                oldState.setWaitingNotification(true);
-                FreezerHandler.sendWaitingNotificationFreezeMessage(record, 60_000);
-                Runnable old = record.getWaitingNotificationRunnable();
-                record.reset();
-                record.getAppState().addActivity(new Binder());
-                FreezerHandler.sendTemporaryFreezeMessage(record, 60_000);
-                oldState.setWaitingNotification(false);
-                old.run();
-                assertNull(record.getWaitingNotificationRunnable());
-                assertTrue(FreezerHandler.handler.hasMessages(0, record));
-                assertTrue(record.getAppState().hasLaterTemporaryFreeze(SystemClock.uptimeMillis(), 30_000));
-            }
+            record.reset();
+            var oldState = record.getAppState();
+            FreezerHandler.waitForNotification(record, oldState, 60_000);
+            Runnable old = oldState.getNotificationTimeout();
+            FreezerHandler.cancelNotificationWait(oldState);
+            record.reset();
+            record.getAppState().addActivity(new Binder());
+            FreezerHandler.sendTemporaryFreezeMessage(record, 60_000);
+            old.run();
+            assertFalse(record.getAppState().isWaitingNotification());
+            assertTrue(FreezerHandler.handler.hasMessages(0, record));
+            assertTrue(record.getAppState().hasLaterTemporaryFreeze(SystemClock.uptimeMillis(), 30_000));
         });
     }
 

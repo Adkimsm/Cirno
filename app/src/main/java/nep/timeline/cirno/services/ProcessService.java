@@ -201,6 +201,7 @@ public class ProcessService {
                     // The queue token survives reset. Serialize with old-state posts, not the AppRecord lock.
                     synchronized (appRecord.getAppState()) {
                         FreezerHandler.removeAppMessage(appRecord);
+                        FreezerHandler.cancelNotificationWait(appRecord.getAppState());
                         appRecord.reset();
                     }
                     AudioPlaybackEvidence.forget(appRecord);
