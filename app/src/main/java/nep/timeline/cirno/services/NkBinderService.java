@@ -2,6 +2,7 @@ package nep.timeline.cirno.services;
 
 import android.net.LocalSocket;
 import android.net.LocalSocketAddress;
+import android.os.SystemClock;
 
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -23,7 +24,8 @@ public class NkBinderService {
     private static final int MESSAGE_LENGTH = 128;
     private static final long TEMP_UNFREEZE_INTERVAL_MS = 3000L;
     private static final long RECONNECT_BASE_DELAY_MS = 3000L;
-    private static final long RECONNECT_MAX_DELAY_MS = 30000L;
+    private static final long RECONNECT_MAX_DELAY_MS = 180_000L;
+    private static final long DISCONNECT_LOG_INTERVAL_MS = 300_000L;
     public static volatile boolean received = false;
     private static final AtomicBoolean isRunning = new AtomicBoolean(false);
     private static volatile LocalSocket activeSocket;
@@ -70,8 +72,10 @@ public class NkBinderService {
 
         executor.execute(() -> {
             long reconnectDelay = RECONNECT_BASE_DELAY_MS;
+            long nextDisconnectLog = 0;
 
             while (isRunning.get()) {
+                Exception failure = null;
                 try (LocalSocket socket = new LocalSocket()) {
                     activeSocket = socket;
                     socket.connect(new LocalSocketAddress("nkbinder", LocalSocketAddress.Namespace.ABSTRACT));
@@ -141,8 +145,7 @@ public class NkBinderService {
                         });
                     }
                 } catch (Exception e) {
-                    if (isRunning.get())
-                        Log.w("nkBinder 连接失败", e);
+                    failure = e;
                 } finally {
                     activeSocket = null;
                 }
@@ -150,7 +153,13 @@ public class NkBinderService {
                 if (!isRunning.get())
                     break;
 
-                Log.d("nkBinder 断开连接, " + reconnectDelay + "ms 后重连");
+                long now = SystemClock.elapsedRealtime();
+                if (now >= nextDisconnectLog) {
+                    nextDisconnectLog = now + DISCONNECT_LOG_INTERVAL_MS;
+                    String message = "nkBinder 断开连接, " + reconnectDelay + "ms 后重连";
+                    if (failure == null) Log.d(message);
+                    else Log.w(message, failure);
+                }
                 try {
                     Thread.sleep(reconnectDelay);
                 } catch (InterruptedException e) {
