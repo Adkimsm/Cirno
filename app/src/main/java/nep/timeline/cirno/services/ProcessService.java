@@ -44,6 +44,11 @@ public class ProcessService {
         }
 
         attachStartProtection(processRecord);
+        if (scheduleFreeze) {
+            if (oldRecord != null && oldRecord.peekAppRecord() != appRecord)
+                NetworkSpeedMonitor.onProcessesChanged(oldRecord.peekAppRecord());
+            NetworkSpeedMonitor.onProcessesChanged(appRecord);
+        }
 
         // 被替换的旧记录若仍处于冻结状态且是不同 pid，解冻旧进程避免其永久卡死
         if (oldRecord != null) RecordingEvidence.onProcessRemoved(oldRecord);
@@ -69,7 +74,10 @@ public class ProcessService {
 
     public static void onPidMapped(Object record) {
         ProcessRecord process = getProcessRecord(record);
-        if (process != null && process.getSystemRecord() == record) attachStartProtection(process);
+        if (process != null && process.getSystemRecord() == record) {
+            attachStartProtection(process);
+            NetworkSpeedMonitor.onProcessesChanged(process.peekAppRecord());
+        }
     }
 
     private static void attachStartProtection(ProcessRecord process) {
@@ -201,6 +209,7 @@ public class ProcessService {
                 }
             }
         }
+        NetworkSpeedMonitor.onProcessesChanged(appRecord);
         InteractionBroadcastHook.onProcessRemoved(processRecord.getSystemRecord());
         if (thawOnRemove && shouldThaw)
             FrozenRW.thaw(thawUid, thawPid);

@@ -147,6 +147,7 @@ public class FreezerService {
             }
 
             appRecord.setFrozen(true);
+            NetworkSpeedMonitor.onProcessesChanged(appRecord);
 
             Handlers.network.post(() -> {
                 // 冻结后毫秒级被解冻的场景下，不再销毁已恢复运行应用的 TCP 连接
@@ -194,6 +195,7 @@ public class FreezerService {
             }
 
             appRecord.setFrozen(hasFrozenProcess(appRecord));
+            NetworkSpeedMonitor.onProcessesChanged(appRecord);
         }
     }
 

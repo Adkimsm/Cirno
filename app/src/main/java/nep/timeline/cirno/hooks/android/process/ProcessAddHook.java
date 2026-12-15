@@ -2,10 +2,12 @@ package nep.timeline.cirno.hooks.android.process;
 
 import android.os.Build;
 
+import nep.timeline.cirno.configs.checkers.AppConfigs;
 import nep.timeline.cirno.framework.HookTarget;
 import nep.timeline.cirno.framework.MethodHook;
 import nep.timeline.cirno.reflect.CakeHooker;
 import nep.timeline.cirno.services.MonitorBinderHub;
+import nep.timeline.cirno.services.NetworkSpeedMonitor;
 import nep.timeline.cirno.services.OomAdjService;
 import nep.timeline.cirno.services.ProcessService;
 import nep.timeline.cirno.threads.Handlers;
@@ -43,7 +45,20 @@ public class ProcessAddHook extends MethodHook {
                 }
             }
         });
-        if (Build.VERSION.SDK_INT < 31 || Build.VERSION.SDK_INT > 36)
+        // addProcessNameLocked can run before the PID exists. Our addPidLocked
+        // hook only covers API 31–36, so observe PID assignment directly on 37+.
+        if (Build.VERSION.SDK_INT >= 37)
+            return new HookTarget[]{addProcessName,
+                    HookTarget.method("com.android.server.am.ProcessRecord", "setPid", new Object[]{int.class},
+                            new CakeHooker.Callback() {
+                        @Override public void call(CakeHooker.AfterHookCallback callback) {
+                            if (callback.throwable != null || !AppConfigs.hasAnyNetworkSpeedApps()) return;
+                            ProcessRecord process = ProcessService.getProcessRecord(callback.getThisObject());
+                            if (process != null && process.getSystemRecord() == callback.getThisObject())
+                                NetworkSpeedMonitor.onProcessesChanged(process.peekAppRecord());
+                        }
+                    })};
+        if (Build.VERSION.SDK_INT < 31)
             return new HookTarget[]{addProcessName};
         return new HookTarget[]{addProcessName,
                 HookTarget.method("com.android.server.am.ActivityManagerService", "addPidLocked",
