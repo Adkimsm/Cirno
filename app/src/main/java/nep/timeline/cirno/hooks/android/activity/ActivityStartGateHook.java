@@ -110,7 +110,7 @@ public final class ActivityStartGateHook extends ComponentGateHook {
         Method unchecked = methodWithFallback(STARTER, "startActivityUnchecked", int.class, sdk == 34
                 ? new Object[][]{uncheckedArgs(34), uncheckedArgs(35), uncheckedArgs(36)}
                 : new Object[][]{uncheckedArgs(sdk), uncheckedArgs(36)});
-        initial = method(STARTER, "setInitialState", void.class, initialArgs(sdk));
+        initial = methodWithFallback(STARTER, "setInitialState", void.class, initialCandidates(sdk));
         permission = methodWithFallback(SUPERVISOR, "checkStartAnyActivityPermission", boolean.class,
                 permissionArgs());
         redirect = methodWithFallback(INTERCEPTOR, "intercept", boolean.class,
@@ -177,6 +177,10 @@ public final class ActivityStartGateHook extends ComponentGateHook {
         if (sdk >= 37) return append(innerArgs(sdk), WM + "Transition", boolean.class, int.class);
         if (sdk >= 36) return append(innerArgs(sdk), WM + "Transition", boolean.class);
         return innerArgs(sdk);
+    }
+
+    static Object[][] initialCandidates(int sdk) {
+        return sdk == 36 ? new Object[][]{initialArgs(36), initialArgs(37)} : new Object[][]{initialArgs(sdk)};
     }
 
     static Object[] initialArgs(int sdk) {

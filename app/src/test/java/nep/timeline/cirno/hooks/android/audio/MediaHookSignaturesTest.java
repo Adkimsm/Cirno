@@ -39,8 +39,14 @@ public class MediaHookSignaturesTest {
         boolean send(Context context, KeyEvent event, MediaSessionService service, String pkg,
                 int pid, int uid, String reportedPkg, int result,
                 PendingIntent.OnFinished finished, Handler handler) { return true; }
+        boolean send(Context context, KeyEvent event, MediaSessionService service, String pkg,
+                int pid, int uid, String reportedPkg, int result,
+                PendingIntent.OnFinished finished, Handler handler, long duration) { return true; }
     }
     static class WrongHolderWithService {
+        boolean send(Context context, KeyEvent event, MediaSessionService service, String pkg,
+                int pid, int uid, String reportedPkg, int result,
+                PendingIntent.OnFinished finished, Handler handler, int duration) { return true; }
         boolean send(Context context, KeyEvent event, Object service, String pkg,
                 int pid, int uid, String reportedPkg, int result,
                 PendingIntent.OnFinished finished, Handler handler) { return true; }
@@ -80,8 +86,8 @@ public class MediaHookSignaturesTest {
     }
 
     @Test public void backportedHolderAcceptsExactServiceContractWithoutSdkCheck() {
-        // This ten-argument contract also occurs on SDK 36 OEM services.jar builds.
-        assertTrue(MediaHookSignatures.isHolderSend(HolderWithService.class.getDeclaredMethods()[0]));
+        for (Method method : HolderWithService.class.getDeclaredMethods())
+            assertTrue(method.toString(), MediaHookSignatures.isHolderSend(method));
     }
 
     @Test public void serviceHolderRejectsWrongTypesReturnAndArgumentOrder() {

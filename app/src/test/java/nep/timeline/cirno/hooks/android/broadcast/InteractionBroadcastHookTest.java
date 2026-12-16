@@ -111,6 +111,22 @@ public class InteractionBroadcastHookTest {
         assertSame(ams.mBroadcastController.mReceiverResolver, InteractionBroadcastHook.receiverResolver(35, ams));
     }
 
+    static class PixelController {
+        java.util.List<?> collectReceiverComponents(android.content.Intent intent, String type, int uid, int pid,
+                                                    int[] users, int[] allowList, String[] includedPackages) {
+            return java.util.List.of();
+        }
+    }
+
+    @Test public void android16AcceptsIncludedPackagesOnlyWhenStandardCollectionIsMissing() {
+        assertArrayEquals(InteractionBroadcastHook.collectArgs(36),
+                InteractionBroadcastHook.collectArgs(36, Android15Ams.class));
+        assertArrayEquals(InteractionBroadcastHook.collectArgs(37),
+                InteractionBroadcastHook.collectArgs(36, PixelController.class));
+        assertArrayEquals(InteractionBroadcastHook.collectArgs(35),
+                InteractionBroadcastHook.collectArgs(35, PixelController.class));
+    }
+
     @Test public void sdk37CollectAddsIncludedPackagesWithoutMovingUsers() {
         for (int sdk = 31; sdk <= 37; sdk++) {
             var args = InteractionBroadcastHook.collectArgs(sdk);

@@ -153,6 +153,21 @@ public final class ServiceExecutionAdapter {
                 if (spec.arguments().get(1).equals("int")) result.add(append(spec, "android.content.Intent"));
             }
         }
+        // Some Android 16 builds use binding tokens and omit the completion Intent.
+        if (sdk == 36) {
+            String binder = "android.os.IBinder", binding = AM + "IntentBindRecord";
+            String[] updated = switch (spec.name()) {
+                case "publishServiceLocked" -> new String[]{s, binding, binder};
+                case "unbindFinishedLocked" -> new String[]{s, binding};
+                case "publishService" -> new String[]{binder, binder, binder};
+                case "unbindFinished" -> new String[]{binder, binder};
+                case "serviceDoneExecuting" -> new String[]{binder, "int", "int", "int"};
+                case "serviceDoneExecutingLocked" -> spec.arguments().get(1).equals("int")
+                        ? new String[]{s, "int", "int", "int", "boolean"} : null;
+                default -> null;
+            };
+            if (updated != null) result.add(new Spec(spec.owner(), spec.name(), spec.result(), List.of(updated)));
+        }
         return List.copyOf(result);
     }
 

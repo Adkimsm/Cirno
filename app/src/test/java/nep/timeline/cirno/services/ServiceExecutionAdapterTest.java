@@ -71,6 +71,20 @@ public class ServiceExecutionAdapterTest {
         assertThrows(NoSuchMethodException.class, () -> ServiceExecutionAdapter.resolve(loader, spec, 34));
     }
 
+    @Test public void android16AcceptsTokenBasedCallbacksWithoutMixingDoneOverloads() {
+        var newer = ServiceExecutionAdapter.specifications(37);
+        int matched = 0;
+        for (var spec : ServiceExecutionAdapter.specifications(36)) {
+            var alternatives = ServiceExecutionAdapter.alternatives(spec, 36);
+            if (spec.name().equals("serviceDoneExecutingLocked") && spec.arguments().get(1).equals("boolean"))
+                assertTrue(alternatives.isEmpty());
+            if (!spec.arguments().contains("android.content.Intent")) continue;
+            assertTrue(spec.name(), alternatives.stream().anyMatch(newer::contains));
+            matched++;
+        }
+        assertEquals(6, matched);
+    }
+
     @Test public void sdk37UsesBindingTokensAndRemovesDoneIntent() {
         for (int sdk : new int[]{36, 37}) {
             var specs = ServiceExecutionAdapter.specifications(sdk);

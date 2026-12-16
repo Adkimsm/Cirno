@@ -162,6 +162,15 @@ public class ComponentGateHookTest {
         }
     }
 
+    @Test public void android16PrefersIntegerInitialStateAndAcceptsBackportedVerdict() {
+        var candidates = ActivityStartGateHook.initialCandidates(36);
+        assertEquals(2, candidates.length);
+        assertArrayEquals(ActivityStartGateHook.initialArgs(36), candidates[0]);
+        assertArrayEquals(ActivityStartGateHook.initialArgs(37), candidates[1]);
+        assertEquals(1, ActivityStartGateHook.initialCandidates(35).length);
+        assertEquals(1, ActivityStartGateHook.initialCandidates(37).length);
+    }
+
     @Test public void androidSeventeenActivitySignaturesIncludeAllowlistAndBalVerdict() {
         assertArrayEquals(ActivityStartGateHook.innerArgs(35), ActivityStartGateHook.uncheckedArgs(35));
         var sixteen = ActivityStartGateHook.uncheckedArgs(36);

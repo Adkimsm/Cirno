@@ -19,6 +19,10 @@ final class MediaHookSignatures {
                     "java.lang.String", "int", "int", "java.lang.String", "int",
                     "android.app.PendingIntent$OnFinished", "android.os.Handler")
                 || matches(method, "send", boolean.class, "android.content.Context",
+                    "android.view.KeyEvent", "com.android.server.media.MediaSessionService",
+                    "java.lang.String", "int", "int", "java.lang.String", "int",
+                    "android.app.PendingIntent$OnFinished", "android.os.Handler", "long")
+                || matches(method, "send", boolean.class, "android.content.Context",
                     "android.view.KeyEvent", "java.lang.String", "int",
                     "android.app.PendingIntent$OnFinished", "android.os.Handler", "long");
     }

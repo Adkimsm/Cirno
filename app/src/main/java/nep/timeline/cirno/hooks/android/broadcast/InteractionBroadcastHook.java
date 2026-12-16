@@ -64,8 +64,9 @@ public final class InteractionBroadcastHook extends MethodHook {
                 int.class, originalEntry, withThread);
         threadedEntry = entry.getParameterTypes()[0].getName().equals("android.app.IApplicationThread");
         boolean inController = collectsInController(sdk, CakeReflection.findClass(AM + "ActivityManagerService", classLoader));
-        Method collect = method(inController ? AM + "BroadcastController" : AM + "ActivityManagerService",
-                "collectReceiverComponents", List.class, collectArgs(sdk));
+        String collector = inController ? AM + "BroadcastController" : AM + "ActivityManagerService";
+        Method collect = method(collector, "collectReceiverComponents", List.class,
+                collectArgs(sdk, CakeReflection.findClass(collector, classLoader)));
         result.add(hook(entry, chain -> entry(chain, sdk)));
         // Some older ROMs backport the third permission/package array without changing SDK_INT.
         Method direct = methodWithFallback(AM + "ActivityManagerService", "broadcastIntentWithFeature", int.class,
@@ -183,6 +184,14 @@ public final class InteractionBroadcastHook extends MethodHook {
         // Some Android 15 builds moved collection to BroadcastController but kept BroadcastQueueModernImpl.
         return sdk >= 36 || (sdk == 35 && CakeReflection.findMethodExactIfExists(ams,
                 "collectReceiverComponents", collectArgs(sdk)) == null);
+    }
+
+    static Object[] collectArgs(int sdk, Class<?> owner) {
+        Object[] primary = collectArgs(sdk);
+        // Android 16 can add included packages independently of the queue changes.
+        if (sdk == 36 && CakeReflection.findMethodExactIfExists(owner, "collectReceiverComponents", primary) == null)
+            return collectArgs(37);
+        return primary;
     }
 
     static Object[] collectArgs(int sdk) {
