@@ -62,6 +62,8 @@ public class ProcessService {
         }
 
         if (scheduleFreeze)
+            AudioPlaybackEvidence.onProcessAdded(appRecord);
+        if (scheduleFreeze)
             FreezerHandler.sendFreezeMessage(appRecord);
 
         if (scheduleFreeze)

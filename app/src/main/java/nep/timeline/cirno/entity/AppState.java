@@ -23,6 +23,7 @@ public class AppState {
     private volatile boolean audio = false;
     private enum AudioStop { NONE, RESTORED, PENDING }
     private AudioStop audioStop = AudioStop.NONE;
+    private long audioStopDeadlineUptime;
     private long temporaryFreezeUntil;
     private volatile boolean recording = false;
     private volatile boolean camera = false;
@@ -83,8 +84,10 @@ public class AppState {
         interfaceIds.clear();
         interfaceIds.addAll(activeIds);
         audio = active;
-        if (active)
+        if (active) {
             audioStop = AudioStop.NONE;
+            audioStopDeadlineUptime = 0;
+        }
         return changed;
     }
 
@@ -98,6 +101,20 @@ public class AppState {
 
     public synchronized void setAudioStopPending(boolean pending) {
         audioStop = pending ? AudioStop.PENDING : AudioStop.NONE;
+        if (!pending)
+            audioStopDeadlineUptime = 0;
+    }
+
+    public synchronized long getAudioStopDeadline() {
+        return audioStopDeadlineUptime;
+    }
+
+    public synchronized void setAudioStopDeadline(long uptime) {
+        audioStopDeadlineUptime = Math.max(0L, uptime);
+    }
+
+    public synchronized boolean hasAudioStopDeadline() {
+        return audioStop != AudioStop.NONE && audioStopDeadlineUptime > 0;
     }
 
     public synchronized void setTemporaryFreezeUntil(long uptime) {
@@ -241,8 +258,10 @@ public class AppState {
         state.put("appVisibleWindowTokens", new ArrayList<>(appVisibleWindowTokens));
         state.put("appOpVisibleWindowTokens", new ArrayList<>(appOpVisibleWindowTokens));
         state.put("visible", visible);
-        if (audioStop != AudioStop.NONE)
+        if (audioStop != AudioStop.NONE) {
             state.put("pendingAudioStop", true);
+            state.put("audioStopDeadline", audioStopDeadlineUptime);
+        }
         state.put("camera", camera);
         state.put("overlay", overlay);
         state.put("vpn", vpn);
@@ -280,6 +299,9 @@ public class AppState {
         // Audio exemptions are rebuilt from live platform snapshots after reload.
         audio = false;
         audioStop = getBoolean(state, "pendingAudioStop") ? AudioStop.RESTORED : AudioStop.NONE;
+        Object savedDeadline = state.get("audioStopDeadline");
+        audioStopDeadlineUptime = audioStop != AudioStop.NONE && savedDeadline instanceof Number
+                ? Math.max(0L, ((Number) savedDeadline).longValue()) : 0;
         // Rebuild from live recording states; old IDs/booleans are not trusted across reload.
         recording = false;
         camera = getBoolean(state, "camera") || !cameraIds.isEmpty();

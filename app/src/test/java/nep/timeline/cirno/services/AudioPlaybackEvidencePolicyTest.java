@@ -84,4 +84,81 @@ public class AudioPlaybackEvidencePolicyTest {
         assertTrue(AudioPlaybackEvidencePolicy.isRestoreCandidate(1_010_000, 10, "music",
                 false, false, players, sessions));
     }
+
+    @Test
+    public void evidenceDecisionTableFollowsAttributionThenPositiveThenCompleteness() {
+        // Attribution failure cannot be overridden by any other positive source.
+        assertEquals(AudioPlaybackEvidencePolicy.Decision.UNKNOWN,
+                AudioPlaybackEvidencePolicy.decide(false, true, false, true, false, true, true));
+        // Any trusted player or same-user/same-package PLAYING session establishes ACTIVE.
+        assertEquals(AudioPlaybackEvidencePolicy.Decision.ACTIVE,
+                AudioPlaybackEvidencePolicy.decide(true, true, true, false, true, false, true));
+        assertEquals(AudioPlaybackEvidencePolicy.Decision.ACTIVE,
+                AudioPlaybackEvidencePolicy.decide(true, false, true, true, false, false, true));
+        // Unknown route / transitioning / incomplete session without positive is UNKNOWN.
+        assertEquals(AudioPlaybackEvidencePolicy.Decision.UNKNOWN,
+                AudioPlaybackEvidencePolicy.decide(true, false, true, false, false, true, true));
+        assertEquals(AudioPlaybackEvidencePolicy.Decision.UNKNOWN,
+                AudioPlaybackEvidencePolicy.decide(true, false, false, false, true, true, true));
+        assertEquals(AudioPlaybackEvidencePolicy.Decision.UNKNOWN,
+                AudioPlaybackEvidencePolicy.decide(true, false, false, false, false, false, true));
+        // Only all relevant sources trusted and stopped is INACTIVE.
+        assertEquals(AudioPlaybackEvidencePolicy.Decision.INACTIVE,
+                AudioPlaybackEvidencePolicy.decide(true, false, false, false, false, true, true));
+        assertEquals(AudioPlaybackEvidencePolicy.Decision.UNKNOWN,
+                AudioPlaybackEvidencePolicy.decide(true, false, false, false, false, true, false));
+    }
+
+    @Test
+    public void stableSourceRecheckAndFreezeDeferralRequireExplicitProof() {
+        assertTrue(AudioPlaybackEvidencePolicy.needsRecheck(false, true, false, 0, 0, false));
+        assertFalse(AudioPlaybackEvidencePolicy.needsRecheck(true, true, false, 0, 0, false));
+        assertTrue(AudioPlaybackEvidencePolicy.needsRecheck(true, true, true, 0, 0, false));
+        assertTrue(AudioPlaybackEvidencePolicy.needsRecheck(true, false, false, 1_000, 0, false));
+        assertTrue(AudioPlaybackEvidencePolicy.needsRecheck(true, false, false, 0, 1_000, false));
+        assertFalse(AudioPlaybackEvidencePolicy.needsRecheck(true, true, false, 0, 0, true));
+
+        assertFalse(AudioPlaybackEvidencePolicy.deferEligible(false, true, true, true, true,
+                false, false, false));
+        assertTrue(AudioPlaybackEvidencePolicy.deferEligible(true, true, true, true, true,
+                false, false, false));
+        assertFalse(AudioPlaybackEvidencePolicy.deferEligible(true, true, true, true, true,
+                true, false, false));
+        assertFalse(AudioPlaybackEvidencePolicy.deferEligible(true, true, true, true, true,
+                false, true, false));
+        assertFalse(AudioPlaybackEvidencePolicy.deferEligible(true, true, true, true, true,
+                false, false, true));
+    }
+
+    @Test
+    public void conflictProbeIsNarrowAndWeakMusicSignalNeverAuthorizes() {
+        assertFalse(AudioPlaybackEvidencePolicy.needsConflictProbe(true, true, false, true));
+        assertFalse(AudioPlaybackEvidencePolicy.needsConflictProbe(false, true, true, true));
+        assertTrue(AudioPlaybackEvidencePolicy.needsConflictProbe(true, true, true, true));
+        assertTrue(AudioPlaybackEvidencePolicy.isConfirmableMusicUsage(
+                android.media.AudioAttributes.USAGE_MEDIA,
+                android.media.AudioAttributes.CONTENT_TYPE_MUSIC));
+        assertFalse(AudioPlaybackEvidencePolicy.isConfirmableMusicUsage(
+                android.media.AudioAttributes.USAGE_NOTIFICATION,
+                android.media.AudioAttributes.CONTENT_TYPE_MUSIC));
+        assertFalse(AudioPlaybackEvidencePolicy.isConfirmableMusicUsage(
+                android.media.AudioAttributes.USAGE_MEDIA,
+                android.media.AudioAttributes.CONTENT_TYPE_SPEECH));
+        assertTrue(AudioPlaybackEvidencePolicy.shouldReadRemoteMusic(false));
+        assertFalse(AudioPlaybackEvidencePolicy.shouldReadRemoteMusic(true));
+        assertTrue(AudioPlaybackEvidencePolicy.weakProbeRequiresReview(false, true));
+        assertTrue(AudioPlaybackEvidencePolicy.weakProbeRequiresReview(true, false));
+        assertFalse(AudioPlaybackEvidencePolicy.weakProbeRequiresReview(false, false));
+    }
+
+    @Test
+    public void elapsedAndUptimeDeadlinesAreSeparated() {
+        assertEquals(0L, AudioPlaybackEvidencePolicy.stopRemainingMs(6_000, 6_000, 5_000));
+        assertEquals(4_200L, AudioPlaybackEvidencePolicy.stopRemainingMs(6_000, 1_800, 5_000));
+        assertEquals(5_000L, AudioPlaybackEvidencePolicy.stopRemainingMs(0, 1_800, 5_000));
+        assertTrue(AudioPlaybackEvidencePolicy.stopDeadlineReached(6_000, 6_000));
+        assertFalse(AudioPlaybackEvidencePolicy.stopDeadlineReached(6_000, 5_999));
+        assertTrue(AudioPlaybackEvidencePolicy.deferDeadlineReached(302_500, 302_500));
+        assertFalse(AudioPlaybackEvidencePolicy.deferDeadlineReached(302_500, 302_499));
+    }
 }

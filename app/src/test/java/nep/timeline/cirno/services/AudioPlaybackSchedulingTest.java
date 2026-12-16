@@ -352,4 +352,179 @@ public class AudioPlaybackSchedulingTest {
         timers.remove().run();
         assertEquals(List.of(evidence), queries);
     }
+
+    @Test
+    public void startCandidateDoesNotSlideWithRepeatedOrNewStartsAndExpiresOnce() {
+        Evidence evidence = new Evidence(new AppState());
+        evidence.playerEvent(AudioHandler.PLAYER_STATE_STARTED, 1, 1_000);
+        evidence.playerEvent(AudioHandler.PLAYER_STATE_STARTED, 1, 1_500);
+        evidence.playerEvent(AudioHandler.PLAYER_STATE_STARTED, 2, 2_500);
+        assertFalse(evidence.applyTrustedSnapshot(Set.of(), false, 2_999));
+        assertTrue(evidence.applyTrustedSnapshot(Set.of(), false, 3_000));
+        assertTrue(evidence.candidateExpired());
+        assertFalse(evidence.applyTrustedSnapshot(Set.of(), false, 3_001));
+        assertFalse(evidence.snapshot().retainsExemption(3_001, 750));
+    }
+
+    @Test
+    public void unknownWindowExpiresAtFixedAnchorAndNewPlaybackCanRestartIt() {
+        Evidence evidence = new Evidence(new AppState());
+        evidence.applyTrustedSnapshot(Set.of(1), false, 1_000);
+        assertFalse(evidence.applyUnknown(30_999, 0, evidence.unknownAnchor(30_999)));
+        assertTrue(evidence.applyUnknown(31_000, 0, evidence.unknownAnchor(31_000)));
+        assertFalse(evidence.applyUnknown(31_001, 0, evidence.unknownAnchor(31_001)));
+        assertTrue(evidence.snapshot().unknownExpired());
+        assertFalse(evidence.snapshot().retainsExemption(31_001, 750));
+        evidence.playerEvent(AudioHandler.PLAYER_STATE_STARTED, 2, 32_000);
+        assertFalse(evidence.applyUnknown(32_100, 0, evidence.unknownAnchor(32_100)));
+        assertFalse(evidence.snapshot().unknownExpired());
+        assertTrue(evidence.applyUnknown(62_000, 0, evidence.unknownAnchor(62_000)));
+    }
+
+    @Test
+    public void failedUnknownWithoutHistoryCreatesNoProtectionOrDeferral() {
+        Evidence evidence = new Evidence(new AppState(), true);
+        assertFalse(evidence.applyUnknown(1_000, 0, evidence.unknownAnchor(1_000)));
+        assertFalse(evidence.snapshot().retainsExemption(1_001, 750));
+        assertFalse(evidence.canDefer(true, true));
+        assertTrue(evidence.canRelease());
+    }
+
+    @Test
+    public void unknownAfterActiveCannotBypassHistoricalDeadlineOrAuthorizeThaw() {
+        Evidence evidence = new Evidence(new AppState());
+        evidence.applyTrustedSnapshot(Set.of(1), false, 1_000);
+        assertFalse(evidence.applyUnknown(1_200, 1_200, evidence.unknownAnchor(1_200)));
+        var snapshot = evidence.snapshot();
+        assertTrue(snapshot.active());
+        assertTrue(snapshot.snapshotUnknown());
+        assertTrue(snapshot.retainsExemption(30_999, 750));
+        assertFalse(snapshot.retainsExemption(31_000, 750));
+        assertTrue(evidence.applyUnknown(31_000, 0, evidence.unknownAnchor(31_000)));
+        assertTrue(evidence.snapshot().unknownExpired());
+    }
+
+    @Test
+    public void stableProvenSourceSkipsOnlyTrustedActiveRecheck() {
+        Evidence stable = new Evidence(new AppState(), true);
+        stable.applyTrustedSnapshot(Set.of(1), false, 1_000);
+        stable.scheduleRecheck(this::post, () -> true, () -> queries.add(stable));
+        assertTrue(timers.isEmpty());
+
+        stable.playerEvent(AudioHandler.PLAYER_STATE_STARTED, 2, 1_100);
+        stable.scheduleRecheck(this::post, () -> true, () -> queries.add(stable));
+        assertEquals(1, timers.size());
+        timers.remove().run();
+        assertEquals(List.of(stable), queries);
+        queries.clear();
+
+        stable.playerEvent(AudioHandler.PLAYER_STATE_STOPPED, 2, 1_200);
+        stable.scheduleRecheck(this::post, () -> true, () -> queries.add(stable));
+        assertEquals(1, timers.size());
+        timers.clear();
+
+        Evidence fallback = new Evidence(new AppState());
+        fallback.applyTrustedSnapshot(Set.of(1), false, 1_000);
+        fallback.scheduleRecheck(this::post, () -> true, () -> queries.add(fallback));
+        assertEquals(1, timers.size());
+    }
+
+    @Test
+    public void stableSourceStillUsesOneBoundedRecheckWhenProofMissing() {
+        Evidence evidence = new Evidence(new AppState());
+        evidence.applyTrustedSnapshot(Set.of(1), false, 1_000);
+        evidence.scheduleRecheck(this::post, () -> true, () -> queries.add(evidence));
+        assertEquals(1, timers.size());
+        timers.remove().run();
+        assertEquals(List.of(evidence), queries);
+    }
+
+    @Test
+    public void deferralUsesOneFixedDeadlineAndConsumesBudgetUntilNewActive() {
+        Evidence evidence = new Evidence(new AppState(), true);
+        evidence.applyTrustedSnapshot(Set.of(1), false, 1_000);
+        assertTrue(evidence.canDefer(true, true));
+        long deadline = evidence.beginDefer(301_000, 301_000);
+        assertEquals(302_500L, deadline);
+        for (int i = 0; i < 100; i++)
+            assertEquals(deadline, evidence.beginDefer(301_000 + i, 301_000 + i));
+        assertFalse(evidence.expireDefer(302_499));
+        assertFalse(evidence.deferExpiryHandled());
+        assertTrue(evidence.expireDefer(302_500));
+        assertTrue(evidence.deferExpiryHandled());
+        assertFalse(evidence.expireDefer(302_500));
+        assertFalse(evidence.canDefer(true, true));
+        assertTrue(evidence.applyUnknown(302_600, 0, evidence.unknownAnchor(302_600)));
+        assertFalse(evidence.canDefer(true, true));
+
+        evidence.applyTrustedSnapshot(Set.of(1), false, 303_000);
+        assertTrue(evidence.canDefer(true, true));
+        assertFalse(evidence.deferExpiryHandled());
+        assertEquals(304_500L, evidence.beginDefer(303_000, 303_000));
+    }
+
+    @Test
+    public void expiredUnknownCannotOpenDeferralAndTwoTargetsHaveIndependentDeadlines() {
+        Evidence expired = new Evidence(new AppState(), true);
+        expired.applyTrustedSnapshot(Set.of(1), false, 1_000);
+        expired.applyUnknown(31_000, 0, expired.unknownAnchor(31_000));
+        assertFalse(expired.canDefer(true, true));
+
+        Evidence a = new Evidence(new AppState(), true);
+        Evidence b = new Evidence(new AppState(), true);
+        a.applyTrustedSnapshot(Set.of(1), false, 1_000);
+        b.applyTrustedSnapshot(Set.of(2), false, 1_000);
+        assertEquals(2_500L, a.beginDefer(1_000, 1_000));
+        assertEquals(3_500L, b.beginDefer(2_000, 2_000));
+        assertTrue(a.expireDefer(2_500));
+        assertFalse(b.expireDefer(2_500));
+        assertFalse(b.expireDefer(2_700));
+        assertTrue(b.expireDefer(3_500));
+    }
+
+    @Test
+    public void stopDeadlineSurvivesReleaseAndRepeatedEmptySnapshots() {
+        AppState state = new AppState();
+        Evidence evidence = new Evidence(state);
+        List<Long> delays = new ArrayList<>();
+        List<String> actions = new ArrayList<>();
+        evidence.applyTrustedSnapshot(Set.of(1), false, 1_000);
+        evidence.playerEvent(AudioHandler.PLAYER_STATE_STOPPED, 1, 1_000);
+        assertTrue(evidence.applyTrustedSnapshot(Set.of(), false, 1_000));
+        evidence.playerEvent(AudioHandler.PLAYER_STATE_RELEASED, 1, 1_100);
+        assertFalse(evidence.applyTrustedSnapshot(Set.of(), false, 1_500));
+        long generation = evidence.playbackGeneration();
+        evidence.scheduleStop((task, ms) -> {
+            delays.add(ms);
+            return timers.add(task);
+        }, generation, 5_000, () -> true, () -> allowed, () -> actions.add("freeze"));
+        assertEquals(List.of(5_000L), delays);
+        assertEquals(1, timers.size());
+
+        // A resume just before the old deadline must cancel the queued freeze.
+        evidence.playerEvent(AudioHandler.PLAYER_STATE_STARTED, 2, 5_999);
+        timers.remove().run();
+        assertTrue(actions.isEmpty());
+        assertFalse(evidence.applyTrustedSnapshot(Set.of(2), false, 5_999));
+        assertTrue(actions.isEmpty());
+    }
+
+    @Test
+    public void maskedAudioFreezeRetryStillHonorsOriginalStopDeadline() {
+        // Simulates P2 masking of the freezer 250ms AUDIO retry: the confirmed-stop deadline
+        // remains authoritative and only remaining time is re-posted.
+        long deadline = 6_000L;
+        assertEquals(4_900L, AudioPlaybackEvidencePolicy.stopRemainingMs(deadline, 1_100L, 5_000L));
+        assertEquals(4_200L, AudioPlaybackEvidencePolicy.stopRemainingMs(deadline, 1_800L, 5_000L));
+        assertFalse(AudioPlaybackEvidencePolicy.stopDeadlineReached(deadline, 5_999L));
+        assertTrue(AudioPlaybackEvidencePolicy.stopDeadlineReached(deadline, 6_000L));
+
+        AppState state = new AppState();
+        state.setAudioStopPending(true);
+        state.setAudioStopDeadline(deadline);
+        assertTrue(state.hasAudioStopDeadline());
+        state.setAudioStopPending(false);
+        assertFalse(state.hasAudioStopDeadline());
+        assertEquals(0L, state.getAudioStopDeadline());
+    }
 }

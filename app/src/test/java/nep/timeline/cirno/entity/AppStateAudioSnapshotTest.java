@@ -4,6 +4,7 @@ import org.junit.Test;
 
 import java.util.Set;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
@@ -61,5 +62,48 @@ public class AppStateAudioSnapshotTest {
         assertFalse(state.replaceAudioSnapshot(Set.of(), true));
         assertTrue(state.replaceAudioSnapshot(Set.of(), false));
         assertFalse(state.isAudio());
+    }
+
+    @Test
+    public void stopDeadlineIsRestoredAndClearedOnlyByItsOwnLifecycle() {
+        AppState state = new AppState();
+        state.setAudioStopPending(true);
+        state.setAudioStopDeadline(6_000L);
+        assertTrue(state.hasAudioStopDeadline());
+        assertTrue(state.getAudioStopDeadline() == 6_000L);
+
+        AppState restored = new AppState();
+        restored.restoreState(state.saveState());
+        assertTrue(restored.hasRestoredAudioStop());
+        assertTrue(restored.getAudioStopDeadline() == 6_000L);
+
+        restored.replaceAudioSnapshot(Set.of(1), true);
+        assertFalse(restored.hasAudioStop());
+        assertFalse(restored.hasAudioStopDeadline());
+        assertEquals(0L, restored.getAudioStopDeadline());
+    }
+
+    @Test
+    public void unknownDeadlineCannotBeBypassedByFreshActiveSnapshot() {
+        AudioEvidenceSnapshot unknown = new AudioEvidenceSnapshot(true, true, true, false,
+                false, false, 0, 1_000, 1_200, 7, new AppState());
+        assertTrue(unknown.retainsExemption(30_999, 750));
+        assertFalse(unknown.retainsExemption(31_000, 750));
+
+        AudioEvidenceSnapshot active = new AudioEvidenceSnapshot(true, true, false, false,
+                false, false, 0, 0, 1_000, 7, new AppState());
+        assertTrue(active.retainsExemption(1_750, 750));
+        assertTrue(active.retainsExemption(1_751, 750));
+        assertFalse(active.retainsExemption(31_000, 750));
+    }
+
+    @Test
+    public void snapshotFreshnessIsNotExtendedByRepeatedUnknownResults() {
+        AudioEvidenceSnapshot snapshot = new AudioEvidenceSnapshot(false, true, true, false,
+                false, false, 0, 1_000, 5_000, 7, new AppState());
+        assertFalse(snapshot.retainsExemption(31_000, 750));
+        AudioEvidenceSnapshot noHistory = new AudioEvidenceSnapshot(false, false, true, false,
+                false, false, 0, 0, 5_000, 7, new AppState());
+        assertFalse(noHistory.retainsExemption(5_100, 750));
     }
 }

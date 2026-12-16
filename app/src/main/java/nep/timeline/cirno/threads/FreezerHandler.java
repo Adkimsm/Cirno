@@ -20,7 +20,8 @@ public class FreezerHandler {
             if (appRecord.getAppState() != state) return;
             handler.removeCallbacksAndMessages(appRecord);
             state.setTemporaryFreezeUntil(0);
-            state.setAudioStopPending(false);
+            // Removing queued messages does not erase an outstanding audio-stop obligation;
+            // only new trusted playback, instance reset or the reached deadline may do that.
         }
     }
 
@@ -81,24 +82,111 @@ public class FreezerHandler {
             long evidenceRevision) {
         if (appRecord == null || expectedState == null)
             return;
-        handler.post(() -> {
+        boolean posted = handler.post(() -> {
             if (appRecord.getAppState() == expectedState
                     && nep.timeline.cirno.services.AudioPlaybackEvidence.isCurrentActive(
-                            appRecord, expectedState, evidenceRevision))
-                FreezerService.thaw(appRecord);
+                            appRecord, expectedState, evidenceRevision)) {
+                long generation = nep.timeline.cirno.services.AudioPlaybackEvidence
+                        .currentPlaybackGeneration(appRecord, expectedState, evidenceRevision);
+                if (generation < 0)
+                    return;
+                boolean pendingFreeze = handler.hasMessages(FREEZE, appRecord)
+                        || handler.hasMessages(LOCATION_FREEZE, appRecord);
+                boolean needsRestore = appRecord.isFrozen() || hasFrozenProcess(appRecord)
+                        || pendingFreeze || expectedState.hasAudioStop();
+                if (!needsRestore
+                        && nep.timeline.cirno.services.AudioPlaybackEvidence.isThawCompleted(
+                                appRecord, expectedState, evidenceRevision, generation))
+                    return;
+                nep.timeline.cirno.services.AudioPlaybackDiagnostics.count(
+                        nep.timeline.cirno.services.AudioPlaybackDiagnostics.Counter.THAW_EXECUTED);
+                try {
+                    FreezerService.thaw(appRecord);
+                    nep.timeline.cirno.services.AudioPlaybackEvidence.markThawCompleted(
+                            appRecord, expectedState, evidenceRevision, generation);
+                } catch (Throwable error) {
+                    Log.e("音频解冻", error);
+                }
+            }
         });
+        if (posted) {
+            nep.timeline.cirno.services.AudioPlaybackDiagnostics.count(
+                    nep.timeline.cirno.services.AudioPlaybackDiagnostics.Counter.THAW_POSTED);
+        } else {
+            nep.timeline.cirno.services.AudioPlaybackDiagnostics.count(
+                    nep.timeline.cirno.services.AudioPlaybackDiagnostics.Counter.POST_REJECTED);
+            Log.w("音频解冻任务投递失败");
+        }
+    }
+
+    private static boolean hasFrozenProcess(AppRecord appRecord) {
+        for (nep.timeline.cirno.virtuals.ProcessRecord processRecord
+                : appRecord.getProcessRecords()) {
+            if (processRecord != null && !processRecord.isDeathProcess()
+                    && processRecord.isFrozen())
+                return true;
+        }
+        return false;
     }
 
     /** Use the same token as background freezes so thaw and later protection can cancel this stop. */
     public static boolean postAudioStop(AppRecord appRecord, AppState state, Runnable task, long delayMs) {
         synchronized (state) {
             long now = SystemClock.uptimeMillis();
-            if (appRecord.getAppState() != state || state.hasLaterTemporaryFreeze(now, delayMs))
+            long deadline = state.getAudioStopDeadline();
+            long effectiveDelay = deadline > 0 ? Math.max(0L, deadline - now) : delayMs;
+            if (deadline <= 0) {
+                deadline = now + Math.max(0L, delayMs);
+                state.setAudioStopDeadline(deadline);
+            }
+            if (appRecord.getAppState() != state
+                    || state.hasLaterTemporaryFreeze(now, effectiveDelay))
                 return false;
             handler.removeCallbacksAndMessages(appRecord);
             state.setTemporaryFreezeUntil(0);
             state.setAudioStopPending(true);
-            return handler.postAtTime(task, appRecord, now + delayMs);
+            boolean posted = handler.postAtTime(task, appRecord, now + Math.max(0L, effectiveDelay));
+            if (!posted) {
+                nep.timeline.cirno.services.AudioPlaybackDiagnostics.count(
+                        nep.timeline.cirno.services.AudioPlaybackDiagnostics.Counter.POST_REJECTED);
+                // Keep the obligation visible; retry once on the same worker if it is still alive.
+                boolean retried = handler.post(() -> task.run());
+                if (!retried)
+                    Log.w("音频停播任务投递失败");
+            }
+            return posted;
+        }
+    }
+
+    /**
+     * Re-installs a missing stop successor at the original deadline without extending or
+     * shortening the configured user delay.
+     */
+    public static boolean ensureAudioStopSuccessor(AppRecord appRecord, AppState state,
+            long deadlineUptime) {
+        synchronized (state) {
+            if (appRecord.getAppState() != state || !state.hasAudioStop()
+                    || deadlineUptime <= 0)
+                return false;
+            long now = SystemClock.uptimeMillis();
+            if (deadlineUptime <= now)
+                return false;
+            if (handler.hasMessages(FREEZE, appRecord)
+                    || handler.hasMessages(LOCATION_FREEZE, appRecord))
+                return true;
+            Message message = Message.obtain(handler, () -> {
+                try {
+                    FreezerService.freezer(appRecord, state);
+                } catch (Throwable error) {
+                    Log.e("Freezer", error);
+                }
+            });
+            message.what = FREEZE;
+            message.obj = appRecord;
+            boolean posted = handler.sendMessageAtTime(message, deadlineUptime);
+            if (!posted)
+                Log.w("音频停播后继投递失败");
+            return posted;
         }
     }
 
@@ -106,13 +194,25 @@ public class FreezerHandler {
             long evidenceRevision) {
         if (appRecord == null || expectedState == null)
             return;
-        handler.post(() -> {
-            if (appRecord.getAppState() == expectedState
-                    && !expectedState.hasLaterTemporaryFreeze(SystemClock.uptimeMillis(), 0)
-                    && nep.timeline.cirno.services.AudioPlaybackEvidence.isCurrentInactive(
-                            appRecord, expectedState, evidenceRevision))
+        boolean posted = handler.post(() -> {
+            if (appRecord.getAppState() != expectedState
+                    || expectedState.hasLaterTemporaryFreeze(SystemClock.uptimeMillis(), 0))
+                return;
+            if (nep.timeline.cirno.services.AudioPlaybackEvidence.isCurrentInactive(
+                    appRecord, expectedState, evidenceRevision)) {
                 FreezerService.freezer(appRecord, expectedState);
+            } else if (nep.timeline.cirno.services.AudioPlaybackEvidence.isCurrentInactiveStale(
+                    appRecord, expectedState, evidenceRevision)) {
+                // The final inactive state is still current for this exact instance; only the
+                // 750ms freshness gate rejected a late queue. Re-evaluate all protections once.
+                FreezerService.freezer(appRecord, expectedState);
+            }
         });
+        if (!posted) {
+            nep.timeline.cirno.services.AudioPlaybackDiagnostics.count(
+                    nep.timeline.cirno.services.AudioPlaybackDiagnostics.Counter.POST_REJECTED);
+            Log.w("音频冻结任务投递失败");
+        }
     }
 
     public static void waitForNotification(AppRecord record, AppState state, long interval) {
@@ -168,7 +268,6 @@ public class FreezerHandler {
     private static void postFreezeLocked(AppRecord appRecord, AppState state, int what, long when, boolean temporary) {
         if (appRecord.getAppState() != state) return;
         handler.removeCallbacksAndMessages(appRecord);
-        state.setAudioStopPending(false);
         Message message = Message.obtain(handler, () -> {
             try {
                 FreezerService.freezer(appRecord, state);
@@ -180,6 +279,9 @@ public class FreezerHandler {
         message.obj = appRecord;
         boolean posted = handler.sendMessageAtTime(message, when);
         state.setTemporaryFreezeUntil(posted && temporary ? when : 0);
+        if (!posted)
+            nep.timeline.cirno.services.AudioPlaybackDiagnostics.count(
+                    nep.timeline.cirno.services.AudioPlaybackDiagnostics.Counter.POST_REJECTED);
     }
 
     /**

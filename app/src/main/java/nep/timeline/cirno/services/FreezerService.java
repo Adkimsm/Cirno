@@ -63,7 +63,8 @@ public class FreezerService {
                 if (exemption == FreezeExemption.NETWORK_SPEED) {
                     FreezerHandler.sendTemporaryFreezeMessage(appRecord, TRANSIENT_EXEMPTION_RECHECK_MS);
                 } else if (exemption == FreezeExemption.AUDIO) {
-                    FreezerHandler.sendTemporaryFreezeMessage(appRecord, 250L);
+                    // Trusted playback is refreshed by player/session events and on-demand
+                    // P1.4 deferral; candidate/UNKNOWN states retain their bounded recheck chain.
                 } else if (exemption == FreezeExemption.RECORDING) {
                     FreezerHandler.sendTemporaryFreezeMessage(appRecord,
                             RecordingEvidence.remainingMs(appRecord));
@@ -74,6 +75,32 @@ public class FreezerService {
                 }
                 return;
             }
+
+            // A confirmed stop keeps its original absolute deadline even if an old retry or
+            // ordinary freeze message was dequeued before the stop successor was installed.
+            boolean audioStillAllowed = AppConfigs.isBackgroundPlayAllowed(
+                    appRecord.getPackageName(), appRecord.getUserId())
+                    && !AppConfigs.isBlackApp(appRecord.getPackageName(), appRecord.getUserId());
+            if (appRecord.getAppState() == expectedState && appRecord.getAppState().hasAudioStop()) {
+                if (!audioStillAllowed) {
+                    appRecord.getAppState().setAudioStopPending(false);
+                } else {
+                    long audioDeadline = appRecord.getAppState().getAudioStopDeadline();
+                    if (audioDeadline > 0) {
+                        long nowUptime = android.os.SystemClock.uptimeMillis();
+                        if (AudioPlaybackEvidencePolicy.stopDeadlineReached(audioDeadline, nowUptime)) {
+                            appRecord.getAppState().setAudioStopPending(false);
+                        } else {
+                            FreezerHandler.ensureAudioStopSuccessor(appRecord,
+                                    appRecord.getAppState(), audioDeadline);
+                            return;
+                        }
+                    }
+                }
+            }
+
+            if (AudioPlaybackEvidence.requestFreezeDefer(appRecord, expectedState))
+                return;
 
             boolean hasFrozenProcess = false;
             for (ProcessRecord processRecord : appRecord.getProcessRecords()) {
@@ -147,6 +174,7 @@ public class FreezerService {
             }
 
             appRecord.setFrozen(true);
+            AudioPlaybackDiagnostics.count(AudioPlaybackDiagnostics.Counter.ACTUAL_FREEZE);
             NetworkSpeedMonitor.onProcessesChanged(appRecord);
 
             Handlers.network.post(() -> {
@@ -177,6 +205,7 @@ public class FreezerService {
             appRecord.setServiceFreezeDeferred(false);
             if (!appRecord.isFrozen())
                 return;
+            boolean hadFrozenProcess = hasFrozenProcess(appRecord);
 
             if (AppConfigs.isNetworkMessageAllowed(appRecord.getPackageName(), appRecord.getUserId())) {
                 if (XiaomiHooks.isAvailable())
@@ -195,6 +224,8 @@ public class FreezerService {
             }
 
             appRecord.setFrozen(hasFrozenProcess(appRecord));
+            if (hadFrozenProcess && !appRecord.isFrozen())
+                AudioPlaybackDiagnostics.count(AudioPlaybackDiagnostics.Counter.THAW_ACTUAL);
             NetworkSpeedMonitor.onProcessesChanged(appRecord);
         }
     }
