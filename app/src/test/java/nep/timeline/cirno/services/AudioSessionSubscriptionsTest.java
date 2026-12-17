@@ -1,10 +1,16 @@
 package nep.timeline.cirno.services;
 
+import android.content.ComponentName;
+import android.media.session.MediaSessionManager.OnActiveSessionsChangedListener;
+import android.os.Handler;
+import android.os.UserHandle;
+
 import org.junit.Test;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Executor;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -18,6 +24,59 @@ public class AudioSessionSubscriptionsTest {
     private final Object controllerB = new Object();
     private final Object callbackA = new Object();
     private final Object callbackB = new Object();
+
+    private static class FrameworkManager {
+        public void addOnActiveSessionsChangedListener(OnActiveSessionsChangedListener listener,
+                ComponentName component, Handler handler) {}
+
+        public void addOnActiveSessionsChangedListener(ComponentName component, UserHandle user,
+                Executor executor, OnActiveSessionsChangedListener listener) {}
+    }
+
+    @Test
+    public void selectsCrossUserOverloadOnAndroid12Through17() throws Exception {
+        assertEquals(FrameworkManager.class.getDeclaredMethod("addOnActiveSessionsChangedListener",
+                ComponentName.class, UserHandle.class, Executor.class,
+                OnActiveSessionsChangedListener.class),
+                AudioPlaybackEvidence.findActiveSessionsListenerMethod(FrameworkManager.class));
+    }
+
+    @Test
+    public void startupAndReloadAcceptSubscriptionsWithTheLiveListenerGeneration() throws Exception {
+        var field = AudioPlaybackEvidence.class.getDeclaredField("SESSION_SUBSCRIPTIONS");
+        field.setAccessible(true);
+        var live = (AudioSessionSubscriptions) field.get(null);
+        var key = new AudioSessionSubscriptions.Key(0, "usb");
+        long previous = -1;
+        for (int i = 0; i < 2; i++) {
+            AudioPlaybackEvidence.start();
+            try {
+                long generation = AudioPlaybackEvidence.lifecycleGeneration();
+                assertTrue(generation > previous);
+                assertTrue(live.reserve(key, controllerA, callbackA, "music", generation));
+                assertEquals(AudioSessionSubscriptions.Completion.ACCEPTED,
+                        live.complete(key, generation, controllerA));
+                assertTrue(live.ownsCallback(key, generation, callbackA));
+                previous = generation;
+            } finally {
+                AudioPlaybackEvidence.stopForHotReload();
+            }
+            assertFalse(live.isRegistered(key));
+        }
+    }
+
+    @Test
+    public void reboundTokenRejectsLateStateAndDestroyCallbacksWithinSameGeneration() {
+        var key = new AudioSessionSubscriptions.Key(0, "usb");
+        long gen = index.generation();
+        assertTrue(index.reserve(key, controllerA, callbackA, "music", gen));
+        index.complete(key, gen, controllerA);
+        index.removePackage(0, "music");
+        assertTrue(index.reserve(key, controllerA, callbackB, "music", gen));
+        index.complete(key, gen, controllerA);
+        assertFalse(index.ownsCallback(key, gen, callbackA));
+        assertTrue(index.ownsCallback(key, gen, callbackB));
+    }
 
     @Test
     public void sameTokenReusesOneSlotAndDifferentUsersAreIsolated() {

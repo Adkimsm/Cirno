@@ -143,9 +143,14 @@ final class AudioSessionSubscriptions {
     }
 
     boolean isCurrent(Key key, long expectedGeneration) {
+        return ownsCallback(key, expectedGeneration, null);
+    }
+
+    boolean ownsCallback(Key key, long expectedGeneration, Object callback) {
         synchronized (lock) {
             Slot slot = slots.get(key);
             return slot != null && slot.active && slot.generation == expectedGeneration
+                    && (callback == null || slot.callback == callback)
                     && expectedGeneration == generation;
         }
     }

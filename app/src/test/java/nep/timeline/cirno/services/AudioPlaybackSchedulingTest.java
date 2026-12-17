@@ -189,6 +189,29 @@ public class AudioPlaybackSchedulingTest {
     }
 
     @Test
+    public void sessionOnlyPlaybackResumesWithoutAudioTrackAndCancelsPreviousStop() {
+        AppState state = new AppState();
+        Evidence evidence = new Evidence(state, true);
+        assertFalse(evidence.applyTrustedSnapshot(Set.of(), true, 1_000));
+        long first = evidence.playbackGeneration();
+        assertTrue(state.isAudio());
+        assertTrue(evidence.snapshot().retainsExemption(1_100, 750));
+        assertFalse(evidence.applyTrustedSnapshot(Set.of(), true, 1_200));
+        assertEquals(first, evidence.playbackGeneration());
+        assertTrue(evidence.applyTrustedSnapshot(Set.of(), false, 1_300));
+        assertTrue(state.hasAudioStop());
+        evidence.scheduleStop(this::post, first, 250, () -> true, () -> allowed,
+                () -> queries.add(evidence));
+        assertFalse(evidence.applyTrustedSnapshot(Set.of(), true, 1_400));
+        assertTrue(evidence.playbackGeneration() > first);
+        assertFalse(state.hasAudioStop());
+        timers.remove().run();
+        assertTrue(queries.isEmpty());
+        assertTrue(evidence.applyTrustedSnapshot(Set.of(), false, 1_800));
+        assertFalse(state.isAudio());
+    }
+
+    @Test
     public void onlyLastPlayerOrSessionEndingStartsCountdown() {
         Evidence evidence = new Evidence(new AppState());
         assertFalse(evidence.applyTrustedSnapshot(Set.of(), false, 1_000));

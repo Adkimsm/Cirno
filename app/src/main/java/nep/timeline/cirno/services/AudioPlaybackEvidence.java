@@ -5,10 +5,8 @@ import android.content.Context;
 import android.media.AudioManager;
 import android.media.AudioPlaybackConfiguration;
 import android.media.session.MediaController;
-import android.media.session.MediaSession;
 import android.media.session.MediaSessionManager;
 import android.media.session.PlaybackState;
-import android.os.Handler;
 import android.os.SystemClock;
 import android.os.UserHandle;
 
@@ -24,6 +22,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.Executor;
 import java.util.function.BooleanSupplier;
 
 import nep.timeline.cirno.configs.checkers.AppConfigs;
@@ -58,7 +57,7 @@ public final class AudioPlaybackEvidence {
     private static final Set<Integer> routeCapabilityObservedUids = new HashSet<>();
     private static long revision;
     private static long restoreSerial;
-    private static long lifecycleGeneration;
+    private static long lifecycleGeneration = -1;
     private static long nextCapacityWarning;
 
     private static final Object EVENT_LOCK = new Object();
@@ -72,6 +71,7 @@ public final class AudioPlaybackEvidence {
     private static AudioManager playbackCallbackManager;
     private static AudioManager.AudioPlaybackCallback playbackCallback;
     private static long playbackCallbackGeneration;
+    private static boolean listenersRegistered;
     private static volatile boolean sourceCoverageProven;
 
     private AudioPlaybackEvidence() {
@@ -80,7 +80,8 @@ public final class AudioPlaybackEvidence {
     public static void start() {
         synchronized (LOCK) {
             active = true;
-            lifecycleGeneration++;
+            // reset() advances the subscription generation at teardown, not at startup.
+            lifecycleGeneration = SESSION_SUBSCRIPTIONS.generation();
             routeCapabilityObservedUids.clear();
             EVIDENCE.clear();
             PENDING.clear();
@@ -99,7 +100,7 @@ public final class AudioPlaybackEvidence {
         sourceCoverageProven = false;
         synchronized (LOCK) {
             active = false;
-            lifecycleGeneration++;
+            lifecycleGeneration = -1;
             EVIDENCE.clear();
             PENDING.clear();
             restoreSerial++;
@@ -141,13 +142,22 @@ public final class AudioPlaybackEvidence {
     private static void schedulePackageSessionCleanup(int userId, String packageName) {
         if (packageName == null)
             return;
+        long generation = lifecycleGeneration();
         try {
             Handlers.audio.post(() -> {
+                if (generation != lifecycleGeneration())
+                    return;
+                AppRecord current = AppService.peek(packageName, userId);
+                if (current != null && !current.getProcessRecords().isEmpty() && audioAllowed(current))
+                    return; // Already restarted or re-enabled before cleanup ran.
                 List<AudioSessionSubscriptions.Registration> removed =
                         SESSION_SUBSCRIPTIONS.removePackage(userId, packageName);
                 if (removed.isEmpty())
                     return;
                 synchronized (EVENT_LOCK) {
+                    UserSessionListener listener = USER_SESSION_LISTENERS.get(userId);
+                    if (listener != null)
+                        listener.unboundPackages.add(packageName);
                     for (AudioSessionSubscriptions.Registration registration : removed)
                         SESSION_STATES.remove(registration.key);
                 }
@@ -223,8 +233,11 @@ public final class AudioPlaybackEvidence {
 
     /** Register event sources before the one calibration read. */
     private static void registerAndDiscover(List<AppRecord> records, long serial) {
-        boolean coverage = ensureEventListeners(records);
-        updateSourceCoverage(lifecycleGeneration(), coverage);
+        synchronized (LOCK) {
+            if (!active || serial != restoreSerial)
+                return;
+        }
+        ensureEventListeners(AppService.getAllRecordsSnapshot());
         // Calibration runs after listener registration, then the blocking read goes to audioQuery.
         if (!Handlers.audioQuery.post(() -> discoverPlayback(records, serial, true)))
             Log.w("音频播放恢复查询投递失败");
@@ -232,11 +245,16 @@ public final class AudioPlaybackEvidence {
 
     private static void updateSourceCoverage(long generation, boolean proven) {
         synchronized (LOCK) {
-            if (!active || lifecycleGeneration != generation)
+            if (!active || lifecycleGeneration != generation || sourceCoverageProven == proven)
                 return;
             sourceCoverageProven = proven;
-            for (Evidence evidence : EVIDENCE.values())
+            for (var entry : EVIDENCE.entrySet()) {
+                Evidence evidence = entry.getValue();
                 evidence.stableSourceProven = proven;
+                // Losing a previously stable listener must restart the stopped recheck chain.
+                if (!proven && evidence.active)
+                    enqueueLocked(entry.getKey());
+            }
         }
     }
 
@@ -314,6 +332,9 @@ public final class AudioPlaybackEvidence {
                     FreezerHandler.sendFreezeMessageIgnoreMessages(record);
             }
         }
+        // Rebind sessions that were already open when background playback was enabled.
+        if (!records.isEmpty())
+            Handlers.audio.post(() -> ensureEventListeners(AppService.getAllRecordsSnapshot()));
     }
 
     public static void onPlayerEvent(AppRecord record, int event, int interfaceId) {
@@ -368,6 +389,7 @@ public final class AudioPlaybackEvidence {
     public static void onProcessAdded(AppRecord record) {
         if (record == null)
             return;
+        ensureUserListenerFor(record);
         synchronized (LOCK) {
             if (!active)
                 return;
@@ -386,21 +408,23 @@ public final class AudioPlaybackEvidence {
             publishSnapshot(record, evidence);
             enqueueLocked(record, AudioPlaybackDiagnostics.Counter.ENQUEUE_EVENT);
         }
-        ensureUserListenerFor(record.getUserId());
     }
 
-    private static void ensureUserListenerFor(int userId) {
+    private static void ensureUserListenerFor(AppRecord record) {
         long generation = lifecycleGeneration();
+        if (generation < 0)
+            return;
         synchronized (EVENT_LOCK) {
-            UserSessionListener listener = USER_SESSION_LISTENERS.get(userId);
-            if (listener != null && listener.generation == generation)
+            UserSessionListener listener = USER_SESSION_LISTENERS.get(record.getUserId());
+            if (listener != null && listener.generation == generation
+                    && (listener.seedPending || (listener.covered
+                            && !listener.unboundPackages.contains(record.getPackageName()))))
                 return;
         }
         try {
             Handlers.audio.post(() -> {
-                List<AppRecord> records = AppService.getAllRecordsSnapshot();
-                boolean coverage = ensureEventListeners(records);
-                updateSourceCoverage(lifecycleGeneration(), coverage);
+                if (generation == lifecycleGeneration())
+                    ensureEventListeners(AppService.getAllRecordsSnapshot());
             });
         } catch (Throwable error) {
             Diagnostics.warn("音频用户监听补注册投递失败", error);
@@ -425,17 +449,21 @@ public final class AudioPlaybackEvidence {
         }
     }
 
-    private static boolean ensureEventListeners(List<AppRecord> records) {
+    private static void ensureEventListeners(List<AppRecord> records) {
         long generation = lifecycleGeneration();
-        Context context;
+        if (generation < 0)
+            return;
+        Context context = null;
         try {
             context = ActivityManagerService.getContext();
         } catch (Throwable error) {
             Diagnostics.warn("音频事件监听缺少 Context", error);
-            return false;
         }
-        if (context == null)
-            return false;
+        if (context == null) {
+            listenersRegistered = false;
+            updateSourceCoverage(generation, false);
+            return;
+        }
         boolean playback = ensurePlaybackCallback(context, generation);
         Set<Integer> users = new HashSet<>();
         if (records != null) {
@@ -445,7 +473,8 @@ public final class AudioPlaybackEvidence {
             }
         }
         boolean sessions = ensureUserSessionListeners(context, users, generation);
-        return playback && sessions;
+        listenersRegistered = playback && sessions;
+        refreshSessionCoverage(generation);
     }
 
     private static boolean ensurePlaybackCallback(Context context, long generation) {
@@ -557,21 +586,85 @@ public final class AudioPlaybackEvidence {
         }
     }
 
-    private static final class UserSessionListener {
+    private static final class UserSessionListener implements
+            MediaSessionManager.OnActiveSessionsChangedListener {
         final int userId;
         final long generation;
         final MediaSessionManager manager;
-        final Object listener;
-        final Method removeMethod;
+        final UserHandle user;
+        final Set<String> unboundPackages = new HashSet<>();
+        long listRevision;
+        volatile boolean seedPending;
+        volatile boolean covered;
 
-        UserSessionListener(int userId, long generation, MediaSessionManager manager,
-                Object listener, Method removeMethod) {
+        UserSessionListener(int userId, long generation, MediaSessionManager manager, UserHandle user) {
             this.userId = userId;
             this.generation = generation;
             this.manager = manager;
-            this.listener = listener;
-            this.removeMethod = removeMethod;
+            this.user = user;
         }
+
+        // Both live lists and initial results are serialized on Handlers.audio.
+        @Override
+        public void onActiveSessionsChanged(List<MediaController> controllers) {
+            applySessionList(controllers, true);
+        }
+
+        private void applySessionList(List<MediaController> controllers, boolean retry) {
+            synchronized (EVENT_LOCK) {
+                if (USER_SESSION_LISTENERS.get(userId) != this)
+                    return;
+            }
+            long revision = ++listRevision;
+            seedPending = false;
+            covered = false;
+            try {
+                if (controllers != null)
+                    covered = processActiveSessions(this, controllers);
+            } catch (Throwable error) {
+                Diagnostics.warn("媒体会话订阅失败", "user=" + userId, error);
+            }
+            refreshSessionCoverage(generation);
+            if (retry && !covered) {
+                Handlers.audio.postDelayed(() -> {
+                    synchronized (EVENT_LOCK) {
+                        if (USER_SESSION_LISTENERS.get(userId) != this)
+                            return;
+                    }
+                    if (listRevision == revision && lifecycleGeneration() == generation)
+                        seed(false);
+                }, RECHECK_MS);
+            }
+        }
+
+        void seed(boolean retry) {
+            if (seedPending)
+                return;
+            long expected = ++listRevision;
+            covered = false;
+            seedPending = Handlers.audioQuery.post(() -> {
+                List<MediaController> controllers = null;
+                try {
+                    controllers = querySessions(manager, user);
+                } catch (Throwable error) {
+                    Diagnostics.warn("媒体会话初始化失败", "user=" + userId, error);
+                }
+                List<MediaController> result = controllers;
+                Handlers.audio.post(() -> {
+                    if (listRevision == expected && lifecycleGeneration() == generation)
+                        applySessionList(result, retry);
+                });
+            });
+        }
+    }
+
+    private static void refreshSessionCoverage(long generation) {
+        boolean covered = listenersRegistered;
+        synchronized (EVENT_LOCK) {
+            for (UserSessionListener listener : USER_SESSION_LISTENERS.values())
+                covered &= listener.covered;
+        }
+        updateSourceCoverage(generation, covered);
     }
 
     private static boolean ensureUserSessionListeners(Context context, Set<Integer> users,
@@ -611,47 +704,38 @@ public final class AudioPlaybackEvidence {
                 SESSION_STATES.keySet().removeIf(key -> key.userId() == listener.userId);
             }
         }
-        Method addMethod = findActiveSessionsListenerMethod(manager.getClass(), true);
-        Method removeMethod = findActiveSessionsListenerMethod(manager.getClass(), false);
+        Method addMethod = findActiveSessionsListenerMethod(MediaSessionManager.class);
         Method userHandleOf = CakeReflection.findMethodExactIfExists(
                 UserHandle.class, "of", int.class);
-        if (addMethod == null || removeMethod == null || userHandleOf == null)
+        if (addMethod == null || userHandleOf == null) {
+            Log.w("媒体会话跨用户监听接口不可用");
             return false;
+        }
         boolean allUsersCovered = true;
         for (int userId : users) {
+            UserSessionListener existing;
             synchronized (EVENT_LOCK) {
-                UserSessionListener existing = USER_SESSION_LISTENERS.get(userId);
-                if (existing != null && existing.generation == generation)
-                    continue;
+                existing = USER_SESSION_LISTENERS.get(userId);
             }
-            MediaSessionManager.OnActiveSessionsChangedListener listener =
-                    controllers -> handleActiveSessionsChanged(userId, generation, controllers);
+            if (existing != null) {
+                if (!existing.covered || !existing.unboundPackages.isEmpty())
+                    existing.seed(true);
+                continue;
+            }
+            UserSessionListener holder;
             try {
                 UserHandle user = (UserHandle) userHandleOf.invoke(null, userId);
-                Object[] args = addMethod.getParameterCount() == 3
-                        ? new Object[]{listener, user, Handlers.audio}
-                        : new Object[]{listener, user};
-                addMethod.invoke(manager, args);
+                holder = new UserSessionListener(userId, generation, manager, user);
+                addMethod.invoke(manager, null, user, (Executor) Handlers.audio::post, holder);
             } catch (Throwable error) {
                 Diagnostics.warn("媒体会话列表监听注册失败", "user=" + userId, error);
                 allUsersCovered = false;
                 continue;
             }
-            if (lifecycleGeneration() != generation) {
-                try {
-                    removeMethod.invoke(manager, listener);
-                } catch (Throwable ignored) {
-                }
-                allUsersCovered = false;
-                continue;
-            }
-            UserSessionListener holder = new UserSessionListener(userId, generation, manager,
-                    listener, removeMethod);
             synchronized (EVENT_LOCK) {
-                if (lifecycleGeneration() != generation) {
-                    // Stale registration: release outside this lock below.
-                } else {
+                if (lifecycleGeneration() == generation) {
                     USER_SESSION_LISTENERS.put(userId, holder);
+                    holder.seed(true);
                     continue;
                 }
             }
@@ -661,38 +745,15 @@ public final class AudioPlaybackEvidence {
         return allUsersCovered;
     }
 
-    private static Method findActiveSessionsListenerMethod(Class<?> type, boolean add) {
-        String name = add ? "addOnActiveSessionsChangedListener"
-                : "removeOnActiveSessionsChangedListener";
-        for (Class<?> current = type; current != null; current = current.getSuperclass()) {
-            for (Method method : current.getDeclaredMethods()) {
-                if (!method.getName().equals(name))
-                    continue;
-                Class<?>[] params = method.getParameterTypes();
-                if (add) {
-                    if (params.length < 2 || params.length > 3
-                            || params[0] != MediaSessionManager.OnActiveSessionsChangedListener.class
-                            || params[1] != UserHandle.class)
-                        continue;
-                    if (params.length == 3 && params[2] != Handler.class)
-                        continue;
-                } else if (params.length != 1
-                        || params[0] != MediaSessionManager.OnActiveSessionsChangedListener.class) {
-                    continue;
-                }
-                try {
-                    method.setAccessible(true);
-                } catch (Throwable ignored) {
-                }
-                return method;
-            }
-        }
-        return null;
+    static Method findActiveSessionsListenerMethod(Class<?> type) {
+        return CakeReflection.findMethodExactIfExists(type, "addOnActiveSessionsChangedListener",
+                ComponentName.class, UserHandle.class, Executor.class,
+                MediaSessionManager.OnActiveSessionsChangedListener.class);
     }
 
     private static void removeUserListener(UserSessionListener listener) {
         try {
-            listener.removeMethod.invoke(listener.manager, listener.listener);
+            listener.manager.removeOnActiveSessionsChangedListener(listener);
         } catch (Throwable ignored) {
         }
     }
@@ -701,34 +762,30 @@ public final class AudioPlaybackEvidence {
             MediaController controller) {
     }
 
-    private static void handleActiveSessionsChanged(int userId, long generation,
+    private static boolean processActiveSessions(UserSessionListener listener,
             List<MediaController> controllers) {
+        int userId = listener.userId;
+        long generation = listener.generation;
         if (lifecycleGeneration() != generation)
-            return;
-        List<SessionEntry> entries = new ArrayList<>();
-        if (controllers != null) {
-            for (MediaController controller : controllers) {
-                if (controller == null)
-                    continue;
-                MediaSession.Token token = controller.getSessionToken();
-                if (token == null)
-                    continue;
-                PlaybackState state = controller.getPlaybackState();
-                entries.add(new SessionEntry(token, controller.getPackageName(),
-                        state == null ? -1 : state.getState(), controller));
-            }
-        }
-        Handlers.audio.post(() -> processActiveSessions(userId, generation, entries));
-    }
-
-    private static void processActiveSessions(int userId, long generation,
-            List<SessionEntry> entries) {
-        if (lifecycleGeneration() != generation)
-            return;
+            return false;
+        boolean covered = true;
+        Set<String> unbound = new HashSet<>();
         Map<Object, Object> controllersByToken = new LinkedHashMap<>();
         Map<Object, SessionEntry> entriesByToken = new LinkedHashMap<>();
         Set<Object> changedTokens = new HashSet<>();
-        for (SessionEntry entry : entries) {
+        for (MediaController controller : controllers) {
+            if (controller == null || controller.getSessionToken() == null
+                    || controller.getPackageName() == null)
+                return false;
+            String pkg = controller.getPackageName();
+            AppRecord managed = AppService.peek(pkg, userId);
+            if (managed == null || managed.getProcessRecords().isEmpty() || !audioAllowed(managed)) {
+                unbound.add(pkg);
+                continue;
+            }
+            PlaybackState state = controller.getPlaybackState();
+            SessionEntry entry = new SessionEntry(controller.getSessionToken(), pkg,
+                    state == null ? -1 : state.getState(), controller);
             controllersByToken.put(entry.token, entry.controller);
             entriesByToken.put(entry.token, entry);
             AudioSessionSubscriptions.Key key = new AudioSessionSubscriptions.Key(userId,
@@ -746,17 +803,15 @@ public final class AudioPlaybackEvidence {
             unbindRegistration(registration);
         for (Object token : diff.added.keySet()) {
             SessionEntry entry = entriesByToken.get(token);
-            if (entry == null || entry.packageName == null)
-                continue;
-            AppRecord managed = AppService.peek(entry.packageName, userId);
-            if (managed == null || !audioAllowed(managed))
-                continue;
             AudioSessionSubscriptions.Key key = new AudioSessionSubscriptions.Key(userId, token);
             MediaController.Callback callback = createControllerCallback(key, entry.packageName,
                     generation, entry.controller);
             if (!SESSION_SUBSCRIPTIONS.reserve(key, entry.controller, callback,
-                    entry.packageName, generation))
+                    entry.packageName, generation)) {
+                covered = false;
+                unbound.add(entry.packageName);
                 continue;
+            }
             boolean registered = false;
             try {
                 entry.controller.registerCallback(callback, Handlers.audio);
@@ -766,11 +821,15 @@ public final class AudioPlaybackEvidence {
             }
             if (!registered) {
                 SESSION_SUBSCRIPTIONS.fail(key, generation, entry.controller);
+                covered = false;
+                unbound.add(entry.packageName);
                 continue;
             }
             AudioSessionSubscriptions.Completion completion = SESSION_SUBSCRIPTIONS.complete(
                     key, generation, entry.controller);
             if (completion != AudioSessionSubscriptions.Completion.ACCEPTED) {
+                covered = false;
+                unbound.add(entry.packageName);
                 try {
                     entry.controller.unregisterCallback(callback);
                 } catch (Throwable ignored) {
@@ -780,12 +839,21 @@ public final class AudioPlaybackEvidence {
         // Update stored per-token state and invalidate affected packages once per list callback.
         Set<String> affectedPackages = new HashSet<>();
         synchronized (EVENT_LOCK) {
+            if (USER_SESSION_LISTENERS.get(userId) != listener)
+                return false;
+            listener.unboundPackages.clear();
+            listener.unboundPackages.addAll(unbound);
             SESSION_STATES.keySet().removeIf(key -> key.userId() == userId
                     && !controllersByToken.containsKey(key.token()));
             for (Map.Entry<Object, SessionEntry> entry : entriesByToken.entrySet()) {
                 AudioSessionSubscriptions.Key key = new AudioSessionSubscriptions.Key(userId,
                         entry.getKey());
-                SESSION_STATES.put(key, entry.getValue().playbackState);
+                // State read before registration can race a transition. Never deduplicate
+                // the first callback against that pre-registration value.
+                if (diff.added.containsKey(entry.getKey()))
+                    SESSION_STATES.remove(key);
+                else
+                    SESSION_STATES.put(key, entry.getValue().playbackState);
             }
         }
         for (AudioSessionSubscriptions.Registration registration : diff.removed) {
@@ -804,9 +872,10 @@ public final class AudioPlaybackEvidence {
         }
         for (String packageName : affectedPackages) {
             AppRecord record = AppService.peek(packageName, userId);
-            if (record != null)
+            if (record != null && audioAllowed(record))
                 onSessionChanged(record, generation);
         }
+        return covered;
     }
 
     private static MediaController.Callback createControllerCallback(
@@ -816,7 +885,7 @@ public final class AudioPlaybackEvidence {
             @Override
             public void onPlaybackStateChanged(PlaybackState state) {
                 if (lifecycleGeneration() != generation
-                        || !SESSION_SUBSCRIPTIONS.isCurrent(key, generation))
+                        || !SESSION_SUBSCRIPTIONS.ownsCallback(key, generation, this))
                     return;
                 int playbackState = state == null ? -1 : state.getState();
                 boolean changed;
@@ -833,15 +902,23 @@ public final class AudioPlaybackEvidence {
 
             @Override
             public void onSessionDestroyed() {
-                if (lifecycleGeneration() != generation)
+                if (lifecycleGeneration() != generation
+                        || !SESSION_SUBSCRIPTIONS.ownsCallback(key, generation, this))
                     return;
                 AudioSessionSubscriptions.Registration registration =
                         SESSION_SUBSCRIPTIONS.destroy(key, generation, controller);
+                if (registration == null)
+                    return;
                 synchronized (EVENT_LOCK) {
                     SESSION_STATES.remove(key);
+                    UserSessionListener listener = USER_SESSION_LISTENERS.get(key.userId());
+                    if (listener != null && listener.seedPending) {
+                        // Re-read the list rather than re-adding the destroyed token from a late seed.
+                        listener.seedPending = false;
+                        listener.seed(false);
+                    }
                 }
-                if (registration != null)
-                    unbindRegistration(registration);
+                unbindRegistration(registration);
                 AppRecord record = AppService.peek(packageName, key.userId());
                 if (record != null)
                     onSessionChanged(record, generation);
@@ -1714,6 +1791,9 @@ public final class AudioPlaybackEvidence {
             snapshotUnknown = false;
             candidateExpired = false;
             if (active) {
+                // A session-only resume has no AudioTrack START to renew the thaw generation.
+                if (sessionActive && !wasPlaying && !hadCandidate)
+                    playbackGeneration++;
                 lastTrustedActive = now;
                 stopDue = false;
                 deferActive = false;
@@ -1864,18 +1944,25 @@ public final class AudioPlaybackEvidence {
         }
     }
 
+    @SuppressWarnings("unchecked")
+    private static List<MediaController> querySessions(MediaSessionManager manager, UserHandle user)
+            throws ReflectiveOperationException {
+        Method query = CakeReflection.findMethodExactIfExists(MediaSessionManager.class,
+                "getActiveSessionsForUser", ComponentName.class, UserHandle.class);
+        if (query == null)
+            throw new NoSuchMethodException("getActiveSessionsForUser");
+        return (List<MediaController>) query.invoke(manager, null, user);
+    }
+
     private static void readActiveSessions(Context context, Set<Integer> userIds,
             Snapshot snapshot) {
         MediaSessionManager sessionManager = (MediaSessionManager) context.getSystemService(
                 Context.MEDIA_SESSION_SERVICE);
         if (sessionManager == null)
             return;
-        java.lang.reflect.Method query = CakeReflection.findMethodExactIfExists(
-                sessionManager.getClass(), "getActiveSessionsForUser",
-                android.content.ComponentName.class, UserHandle.class);
-        java.lang.reflect.Method userHandleOf = CakeReflection.findMethodExactIfExists(
+        Method userHandleOf = CakeReflection.findMethodExactIfExists(
                 UserHandle.class, "of", int.class);
-        if (query == null || userHandleOf == null)
+        if (userHandleOf == null)
             return;
         for (int userId : userIds) {
             SessionState state = new SessionState();
@@ -1884,18 +1971,18 @@ public final class AudioPlaybackEvidence {
                     AudioPlaybackDiagnostics.Counter.QUERY_SESSION_ROW, 1);
             try {
                 UserHandle user = (UserHandle) userHandleOf.invoke(null, userId);
-                Object value = query.invoke(sessionManager, null, user);
-                if (!(value instanceof List<?> controllers))
+                List<MediaController> controllers = querySessions(sessionManager, user);
+                if (controllers == null)
                     continue;
-                for (Object item : controllers) {
-                    if (!(item instanceof MediaController controller)
-                            || controller.getPackageName() == null)
+                for (MediaController controller : controllers) {
+                    if (controller == null || controller.getPackageName() == null)
                         continue;
                     AudioPlaybackDiagnostics.count(
                             AudioPlaybackDiagnostics.Counter.QUERY_CONTROLLER);
                     PlaybackState playbackState = controller.getPlaybackState();
                     if (playbackState == null) {
-                        state.complete = false;
+                        // An unreadable session cannot confirm a stop for its owner.
+                        state.transitioningPackages.add(controller.getPackageName());
                         continue;
                     }
                     int playback = playbackState.getState();
