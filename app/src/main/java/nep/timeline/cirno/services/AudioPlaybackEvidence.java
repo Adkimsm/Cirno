@@ -412,7 +412,7 @@ public final class AudioPlaybackEvidence {
 
     private static void ensureUserListenerFor(AppRecord record) {
         long generation = lifecycleGeneration();
-        if (generation < 0)
+        if (generation < 0 || !MonitorBinderHub.isBootCompleted())
             return;
         synchronized (EVENT_LOCK) {
             UserSessionListener listener = USER_SESSION_LISTENERS.get(record.getUserId());
@@ -451,7 +451,8 @@ public final class AudioPlaybackEvidence {
 
     private static void ensureEventListeners(List<AppRecord> records) {
         long generation = lifecycleGeneration();
-        if (generation < 0)
+        // AudioManager and MediaSessionManager cache a missing service before AMS.systemReady.
+        if (generation < 0 || !MonitorBinderHub.isBootCompleted())
             return;
         Context context = null;
         try {
