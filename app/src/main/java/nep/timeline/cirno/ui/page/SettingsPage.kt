@@ -204,13 +204,13 @@ private fun SettingsContent(
                         Slider(
                             value = holder.networkSpeedThreshold,
                             onValueChange = {
-                                holder.networkSpeedThreshold = it
+                                holder.networkSpeedThreshold = snapSpeedThreshold(it)
                             },
                             onValueChangeFinished = {
                                 holder.commitNetworkSpeedThreshold()
                             },
-                            valueRange = 102400f..2097152f,
-                            steps = 99,
+                            valueRange = NETWORK_SPEED_THRESHOLD_MIN.toFloat()..NETWORK_SPEED_THRESHOLD_MAX.toFloat(),
+                            steps = 0,
                             modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 12.dp),
                         )
                         val hookTypeItems = holder.hookTypeItems()

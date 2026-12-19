@@ -44,6 +44,7 @@ import top.yukonga.miuix.kmp.theme.ThemePaletteStyle
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
 internal fun hookTypeValue(label: String): String = when (label) {
     "Auto" -> GlobalSettings.HOOK_TYPE_AUTO
@@ -65,6 +66,15 @@ internal fun hookTypeLabel(value: String): String = when (value) {
     GlobalSettings.HOOK_TYPE_REKERNEL_EBPF -> "Re-Kernel eBPF"
     GlobalSettings.HOOK_TYPE_NKBINDER -> "nkBinder"
     else -> value
+}
+
+internal const val NETWORK_SPEED_THRESHOLD_MIN = 1024
+internal const val NETWORK_SPEED_THRESHOLD_MAX = 2097152
+private const val NETWORK_SPEED_THRESHOLD_STEP = 1024
+
+internal fun snapSpeedThreshold(value: Float): Float {
+    val snapped = (value / NETWORK_SPEED_THRESHOLD_STEP).roundToInt() * NETWORK_SPEED_THRESHOLD_STEP
+    return snapped.coerceIn(NETWORK_SPEED_THRESHOLD_MIN, NETWORK_SPEED_THRESHOLD_MAX).toFloat()
 }
 
 internal fun formatSpeedThreshold(bytesPerSec: Int): String {
@@ -264,7 +274,8 @@ class SettingsStateHolder(
 
     fun commitNetworkSpeedThreshold() {
         val previous = globalSettings.networkSpeedThreshold
-        globalSettings.networkSpeedThreshold = networkSpeedThreshold.toInt().coerceIn(102400, 2097152)
+        globalSettings.networkSpeedThreshold = snapSpeedThreshold(networkSpeedThreshold).toInt()
+            .coerceIn(NETWORK_SPEED_THRESHOLD_MIN, NETWORK_SPEED_THRESHOLD_MAX)
         saveGlobalSettingsAsync("网速识别阈值更新失败") {
             globalSettings.networkSpeedThreshold = previous
             networkSpeedThreshold = previous.toFloat()

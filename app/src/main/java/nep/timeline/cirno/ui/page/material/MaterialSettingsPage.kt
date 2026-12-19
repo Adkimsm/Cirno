@@ -26,10 +26,13 @@ import androidx.compose.ui.unit.dp
 import nep.timeline.cirno.BuildConfig
 import nep.timeline.cirno.R
 import nep.timeline.cirno.ui.app.LocalUpdateAppState
+import nep.timeline.cirno.ui.page.NETWORK_SPEED_THRESHOLD_MAX
+import nep.timeline.cirno.ui.page.NETWORK_SPEED_THRESHOLD_MIN
 import nep.timeline.cirno.ui.page.formatSpeedThreshold
 import nep.timeline.cirno.ui.page.rememberHookTypeIndex
 import nep.timeline.cirno.ui.page.rememberSettingsBackupLaunchers
 import nep.timeline.cirno.ui.page.rememberSettingsScreenState
+import nep.timeline.cirno.ui.page.snapSpeedThreshold
 import nep.timeline.cirno.ui.utils.AnimatedExpand
 import nep.timeline.cirno.ui.utils.UiPrefs
 
@@ -108,9 +111,9 @@ fun MaterialSettingsPage(
                         title = stringResource(R.string.network_speed_threshold),
                         valueText = formatSpeedThreshold(holder.networkSpeedThreshold.toInt()),
                         value = holder.networkSpeedThreshold,
-                        valueRange = 102400f..2097152f,
-                        steps = 99,
-                        onValueChange = { holder.networkSpeedThreshold = it },
+                        valueRange = NETWORK_SPEED_THRESHOLD_MIN.toFloat()..NETWORK_SPEED_THRESHOLD_MAX.toFloat(),
+                        steps = 0,
+                        onValueChange = { holder.networkSpeedThreshold = snapSpeedThreshold(it) },
                         onValueFinished = {
                             holder.commitNetworkSpeedThreshold()
                         },
