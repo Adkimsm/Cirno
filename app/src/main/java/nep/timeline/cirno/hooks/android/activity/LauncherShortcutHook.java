@@ -33,7 +33,7 @@ public final class LauncherShortcutHook extends ComponentGateHook {
     private Method obtain;
     private boolean inlinedPublisher;
 
-    public LauncherShortcutHook(ClassLoader loader) { super(loader); }
+    public LauncherShortcutHook(ClassLoader loader) { super(loader, "跟踪桌面快捷方式启动"); }
 
     @Override protected HookTarget[] getTargets() {
         int sdk = Build.VERSION.SDK_INT;

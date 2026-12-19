@@ -24,7 +24,7 @@ import nep.timeline.cirno.utils.SystemChecker;
 public class WindowRemoveHook extends MethodHook {
 
     public WindowRemoveHook(ClassLoader classLoader) {
-        super(classLoader);
+        super(classLoader, "跟踪悬浮窗移除");
     }
 
     @Override

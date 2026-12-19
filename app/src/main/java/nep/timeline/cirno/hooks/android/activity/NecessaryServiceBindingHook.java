@@ -41,7 +41,7 @@ public final class NecessaryServiceBindingHook extends ComponentGateHook {
     private int required;
     private boolean inlinedAccessibility;
 
-    public NecessaryServiceBindingHook(ClassLoader loader) { super(loader); }
+    public NecessaryServiceBindingHook(ClassLoader loader) { super(loader, "跟踪必要服务绑定"); }
 
     @Override protected HookTarget[] getTargets() {
         int sdk = Build.VERSION.SDK_INT;

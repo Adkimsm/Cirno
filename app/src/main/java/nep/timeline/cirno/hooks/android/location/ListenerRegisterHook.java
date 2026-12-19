@@ -12,7 +12,7 @@ import nep.timeline.cirno.services.LocationRequestScope;
 
 /** Captures public request context, never grants a location exemption. */
 public class ListenerRegisterHook extends MethodHook {
-    public ListenerRegisterHook(ClassLoader loader) { super(loader); }
+    public ListenerRegisterHook(ClassLoader loader) { super(loader, "跟踪定位请求来源"); }
 
     @Override protected HookTarget[] getTargets() {
         return new HookTarget[]{HookTarget.method(LocationRegistrationAdapter.LMS,

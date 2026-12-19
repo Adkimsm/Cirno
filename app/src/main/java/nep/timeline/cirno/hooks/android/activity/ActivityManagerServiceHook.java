@@ -12,7 +12,7 @@ import nep.timeline.cirno.utils.SystemChecker;
 
 public class ActivityManagerServiceHook extends MethodHook {
     public ActivityManagerServiceHook(ClassLoader classLoader) {
-        super(classLoader);
+        super(classLoader, "监听系统服务管理器");
     }
 
     @Override

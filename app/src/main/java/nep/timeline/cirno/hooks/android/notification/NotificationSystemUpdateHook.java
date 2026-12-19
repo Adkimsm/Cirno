@@ -8,7 +8,7 @@ import nep.timeline.cirno.reflect.CakeHooker;
 
 public class NotificationSystemUpdateHook extends MethodHook {
     public NotificationSystemUpdateHook(ClassLoader classLoader) {
-        super(classLoader);
+        super(classLoader, "跟踪系统通知更新");
     }
 
     @Override

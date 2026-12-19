@@ -44,7 +44,7 @@ public final class NotificationInteractionHook extends MethodHook {
     private volatile WorkChallenge workChallenge;
     private String workChallengeAction;
 
-    public NotificationInteractionHook(ClassLoader loader) { super(loader); }
+    public NotificationInteractionHook(ClassLoader loader) { super(loader, "跟踪通知点击来源"); }
 
     @Override protected HookTarget[] getTargets() {
         try { return resolveTargets(); }

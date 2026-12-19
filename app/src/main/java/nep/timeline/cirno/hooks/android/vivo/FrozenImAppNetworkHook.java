@@ -25,7 +25,7 @@ public class FrozenImAppNetworkHook extends MethodHook {
     private static final long TEMP_UNFREEZE_INTERVAL_MS = 3000L;
 
     public FrozenImAppNetworkHook(ClassLoader classLoader) {
-        super(classLoader);
+        super(classLoader, "处理 Vivo 网络事件解冻");
     }
 
     @Override

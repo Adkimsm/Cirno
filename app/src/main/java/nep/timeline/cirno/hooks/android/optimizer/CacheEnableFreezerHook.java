@@ -10,7 +10,7 @@ import nep.timeline.cirno.services.CachedAppOptimizer;
 
 public class CacheEnableFreezerHook extends MethodHook {
     public CacheEnableFreezerHook(ClassLoader classLoader) {
-        super(classLoader);
+        super(classLoader, "禁用系统冻结开关");
     }
 
     @Override

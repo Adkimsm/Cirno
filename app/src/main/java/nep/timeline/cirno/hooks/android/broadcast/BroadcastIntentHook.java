@@ -22,7 +22,7 @@ public class BroadcastIntentHook extends MethodHook {
     private static final String TARGET_METHOD = "broadcastIntentLocked";
 
     public BroadcastIntentHook(ClassLoader classLoader) {
-        super(classLoader);
+        super(classLoader, "为消息推送广播安排临时解冻");
     }
 
     @Override

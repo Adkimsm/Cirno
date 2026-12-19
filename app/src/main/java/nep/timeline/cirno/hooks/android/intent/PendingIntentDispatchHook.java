@@ -142,7 +142,7 @@ public final class PendingIntentDispatchHook extends MethodHook {
 
     private int required;
 
-    public PendingIntentDispatchHook(ClassLoader loader) { super(loader); }
+    public PendingIntentDispatchHook(ClassLoader loader) { super(loader, "跟踪 PendingIntent 调用来源"); }
 
     public static Dispatch current() {
         Dispatch dispatch = DISPATCHES.get();

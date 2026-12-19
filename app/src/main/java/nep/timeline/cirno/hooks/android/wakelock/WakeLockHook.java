@@ -15,7 +15,7 @@ import nep.timeline.cirno.utils.SystemChecker;
 
 public class WakeLockHook extends MethodHook {
     public WakeLockHook(ClassLoader classLoader) {
-        super(classLoader);
+        super(classLoader, "拦截唤醒锁获取");
     }
 
     @Override

@@ -16,6 +16,7 @@ import nep.timeline.cirno.reflect.CakeHooker;
 public abstract class MethodHook {
     protected static final int ANY_VERSION = -1;
     protected final ClassLoader classLoader;
+    private final String successName;
 
     private final Object stateLock = new Object();
     private final List<XposedInterface.HookHandle> handles = new ArrayList<>();
@@ -24,8 +25,9 @@ public abstract class MethodHook {
     private boolean closed;
     private volatile boolean hooked;
 
-    public MethodHook(ClassLoader classLoader) {
+    public MethodHook(ClassLoader classLoader, String successName) {
         this.classLoader = classLoader;
+        this.successName = successName;
     }
 
     public final void install() {
@@ -251,7 +253,7 @@ public abstract class MethodHook {
             try {
                 executable.setAccessible(true);
                 out.add(CakeHooker.hook(executable, callback));
-                Log.i(target.label() + " "
+                Log.hookSuccess(successName, target.label() + " "
                         + Arrays.toString(executable.getParameterTypes())
                         + " -> 成功Hook完毕!");
             } catch (Throwable throwable) {

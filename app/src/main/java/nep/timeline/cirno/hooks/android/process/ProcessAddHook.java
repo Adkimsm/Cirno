@@ -15,7 +15,7 @@ import nep.timeline.cirno.virtuals.ProcessRecord;
 
 public class ProcessAddHook extends MethodHook {
     public ProcessAddHook(ClassLoader classLoader) {
-        super(classLoader);
+        super(classLoader, "跟踪进程创建");
     }
 
     @Override

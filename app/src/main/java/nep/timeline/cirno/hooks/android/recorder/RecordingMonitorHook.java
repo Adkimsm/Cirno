@@ -36,7 +36,7 @@ public final class RecordingMonitorHook extends MethodHook {
     private static final List<String> METHODS = List.of("trackRecorder", "updateSnapshot",
             "dispatchCallbacks", "onAudioServerDied");
 
-    public RecordingMonitorHook(ClassLoader loader) { super(loader); }
+    public RecordingMonitorHook(ClassLoader loader) { super(loader, "监控录音状态"); }
 
     @Override protected HookTarget[] getTargets() throws Throwable {
         int sdk = Build.VERSION.SDK_INT;
