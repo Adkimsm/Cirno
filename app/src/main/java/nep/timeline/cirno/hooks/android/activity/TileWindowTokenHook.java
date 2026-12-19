@@ -13,7 +13,7 @@ import nep.timeline.cirno.reflect.CakeReflection;
 
 /** WMS captures success evidence only; package queries and recovery run on the Binder endpoint. */
 public final class TileWindowTokenHook extends ComponentGateHook {
-    public TileWindowTokenHook(ClassLoader loader) { super(loader); }
+    public TileWindowTokenHook(ClassLoader loader) { super(loader, "跟踪快捷设置图块窗口令牌"); }
 
     @Override protected HookTarget[] getTargets() {
         int sdk = Build.VERSION.SDK_INT;

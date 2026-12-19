@@ -8,7 +8,7 @@ import nep.timeline.cirno.utils.AnrHelper;
 
 public class ANRHook extends MethodHook {
     public ANRHook(ClassLoader classLoader) {
-        super(classLoader);
+        super(classLoader, "拦截 ANR 处理");
     }
 
     @Override

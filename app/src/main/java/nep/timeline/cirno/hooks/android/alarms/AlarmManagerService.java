@@ -8,7 +8,7 @@ import nep.timeline.cirno.utils.ForceAppStandbyListener;
 
 public class AlarmManagerService extends MethodHook {
     public AlarmManagerService(ClassLoader classLoader) {
-        super(classLoader);
+        super(classLoader, "捕获闹钟服务监听器");
     }
 
     @Override

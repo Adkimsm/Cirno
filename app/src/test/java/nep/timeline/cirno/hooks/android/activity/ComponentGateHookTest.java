@@ -106,7 +106,7 @@ public class ComponentGateHookTest {
     }
 
     @Test public void exactFallbackSelectsFirstSupportedCandidateAndSkipsMissingVendorClasses() {
-        var hook = new ComponentGateHook(getClass().getClassLoader()) {
+        var hook = new ComponentGateHook(getClass().getClassLoader(), "测试组件门禁") {
             @Override protected HookTarget[] getTargets() { return new HookTarget[0]; }
         };
         String owner = PermissionContract.class.getName();
@@ -265,7 +265,7 @@ public class ComponentGateHookTest {
     }
 
     @Test public void activityInterceptorFallbackSelectsActualFlymeEntryInsteadOfUnusedWrapper() {
-        var hook = new ComponentGateHook(getClass().getClassLoader()) {
+        var hook = new ComponentGateHook(getClass().getClassLoader(), "测试组件门禁") {
             @Override protected HookTarget[] getTargets() { return new HookTarget[0]; }
         };
         for (int sdk = 35; sdk <= 38; sdk++) {

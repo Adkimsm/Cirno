@@ -16,7 +16,7 @@ import nep.timeline.cirno.utils.ReflectUtils;
 
 public class CameraStateHook extends MethodHook {
     public CameraStateHook(ClassLoader classLoader) {
-        super(classLoader);
+        super(classLoader, "跟踪相机使用状态");
     }
 
     @Override

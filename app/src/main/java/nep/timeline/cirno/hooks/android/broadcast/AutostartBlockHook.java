@@ -23,7 +23,7 @@ public class AutostartBlockHook extends MethodHook {
     private static final ThreadLocal<Intent> PREPARATION_QUERY = new ThreadLocal<>();
 
     public AutostartBlockHook(ClassLoader classLoader) {
-        super(classLoader);
+        super(classLoader, "过滤自启动广播接收者");
     }
 
     /** Return platform candidates to the internal preparer only, never to an app query. */

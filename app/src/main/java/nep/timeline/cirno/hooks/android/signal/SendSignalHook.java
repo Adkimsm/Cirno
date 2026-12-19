@@ -10,7 +10,7 @@ import nep.timeline.cirno.virtuals.ProcessRecord;
 
 public class SendSignalHook extends MethodHook {
     public SendSignalHook(ClassLoader classLoader) {
-        super(classLoader);
+        super(classLoader, "跟踪进程强杀");
     }
 
     @Override

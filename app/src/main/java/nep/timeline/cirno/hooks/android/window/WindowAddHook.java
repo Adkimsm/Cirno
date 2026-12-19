@@ -16,7 +16,7 @@ public class WindowAddHook extends MethodHook {
     private static final int TYPE_APPLICATION_OVERLAY = 2038;
 
     public WindowAddHook(ClassLoader classLoader) {
-        super(classLoader);
+        super(classLoader, "跟踪悬浮窗显示");
     }
 
     @Override

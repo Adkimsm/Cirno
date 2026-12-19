@@ -33,7 +33,7 @@ public class VivoFreezeDenyHook extends MethodHook {
     private static final String PROCESS_INFO = "com.vivo.services.rms.appmng.ProcessInfo";
 
     public VivoFreezeDenyHook(ClassLoader classLoader) {
-        super(classLoader);
+        super(classLoader, "拦截 Vivo 原生冻结");
     }
 
     @Override

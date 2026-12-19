@@ -19,7 +19,7 @@ public class AutofillManagerServiceImplHook extends MethodHook {
     private static final long FAILED_SESSION_ID = 0x7fffffffL;
 
     public AutofillManagerServiceImplHook(ClassLoader classLoader) {
-        super(classLoader);
+        super(classLoader, "跟踪自动填充会话的开始与更新");
     }
 
     @Override

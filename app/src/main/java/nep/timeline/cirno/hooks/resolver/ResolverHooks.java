@@ -52,7 +52,7 @@ public final class ResolverHooks extends MethodHook {
     }
 
     public ResolverHooks(ClassLoader loader, boolean legacy, boolean forwarder) {
-        super(loader);
+        super(loader, "跟踪应用选择器来源");
         this.legacy = legacy;
         this.forwarder = forwarder;
     }

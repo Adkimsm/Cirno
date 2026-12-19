@@ -25,7 +25,7 @@ public class ActivityStatsHook extends MethodHook {
     private final List<Integer> events = List.of(UsageEvents.Event.ACTIVITY_RESUMED, UsageEvents.Event.ACTIVITY_PAUSED, UsageEvents.Event.ACTIVITY_STOPPED, UsageEvents.Event.ACTIVITY_STOPPED + 1);
 
     public ActivityStatsHook(ClassLoader classLoader) {
-        super(classLoader);
+        super(classLoader, "获取 Activity 使用状态");
     }
 
     @Override

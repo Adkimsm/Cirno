@@ -56,7 +56,7 @@ public class SendMediaButtonHook extends MethodHook {
             "playFromUri", "next", "previous", "seekTo");
 
     public SendMediaButtonHook(ClassLoader classLoader) {
-        super(classLoader);
+        super(classLoader, "跟踪媒体按键控制");
     }
 
     @Override

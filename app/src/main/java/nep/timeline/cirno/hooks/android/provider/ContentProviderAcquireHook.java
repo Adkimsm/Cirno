@@ -16,7 +16,7 @@ public class ContentProviderAcquireHook extends MethodHook {
     private static final long TEMP_UNFREEZE_INTERVAL_MS = 3000L;
 
     public ContentProviderAcquireHook(ClassLoader classLoader) {
-        super(classLoader);
+        super(classLoader, "为内容提供器访问临时解冻");
     }
 
     @Override

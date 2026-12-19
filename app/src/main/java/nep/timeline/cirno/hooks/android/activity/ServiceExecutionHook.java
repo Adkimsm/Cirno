@@ -22,7 +22,7 @@ public final class ServiceExecutionHook extends MethodHook {
     private ServiceExecutionEvidence evidence;
     private int required;
 
-    public ServiceExecutionHook(ClassLoader loader) { super(loader); }
+    public ServiceExecutionHook(ClassLoader loader) { super(loader, "保护服务执行"); }
 
     @Override protected HookTarget[] getTargets() throws Throwable {
         int sdk = Build.VERSION.SDK_INT;

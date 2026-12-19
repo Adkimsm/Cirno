@@ -50,7 +50,7 @@ public final class InteractionBroadcastHook extends MethodHook {
     private Class<?> registeredFilter;
     private boolean threadedEntry;
 
-    public InteractionBroadcastHook(ClassLoader loader) { super(loader); }
+    public InteractionBroadcastHook(ClassLoader loader) { super(loader, "跟踪交互广播来源"); }
 
     @Override protected HookTarget[] getTargets() {
         int sdk = Build.VERSION.SDK_INT;

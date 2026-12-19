@@ -12,7 +12,7 @@ public class DeviceIdleWhitelistUpdateHook extends MethodHook {
     private static final String TARGET_CLASS = "com.android.server.DeviceIdleController";
     private static final String TARGET_METHOD = "updateWhitelistAppIdsLocked";
 
-    public DeviceIdleWhitelistUpdateHook(ClassLoader classLoader) { super(classLoader); }
+    public DeviceIdleWhitelistUpdateHook(ClassLoader classLoader) { super(classLoader, "同步电池优化白名单"); }
 
     @Override
     protected HookTarget[] getTargets() {

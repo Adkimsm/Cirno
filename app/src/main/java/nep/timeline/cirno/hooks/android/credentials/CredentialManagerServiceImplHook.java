@@ -16,7 +16,7 @@ import nep.timeline.cirno.utils.ReflectUtils;
 public class CredentialManagerServiceImplHook extends MethodHook {
 
     public CredentialManagerServiceImplHook(ClassLoader classLoader) {
-        super(classLoader);
+        super(classLoader, "跟踪凭据提供方会话");
     }
 
     @Override

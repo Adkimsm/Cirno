@@ -14,6 +14,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 import nep.timeline.cirno.entity.AppRecord;
 import nep.timeline.cirno.log.Log;
+import nep.timeline.cirno.rekernel.ReKernelFailureWarnings;
 import nep.timeline.cirno.threads.Handlers;
 import nep.timeline.cirno.virtuals.ProcessRecord;
 
@@ -63,6 +64,7 @@ public class NkBinderService {
     public static void start(ClassLoader classLoader) {
         if (!isRunning.compareAndSet(false, true))
             return;
+        long warningRound = ReKernelFailureWarnings.awaitAsync(ReKernelFailureWarnings.ASYNC_NKBINDER);
 
         ExecutorService executor = executorService;
         if (executor == null || executor.isShutdown()) {
@@ -81,7 +83,8 @@ public class NkBinderService {
                     socket.connect(new LocalSocketAddress("nkbinder", LocalSocketAddress.Namespace.ABSTRACT));
                     socket.setSoTimeout(0);
 
-                    Log.i("已连接至 nkBinder");
+                    ReKernelFailureWarnings.onBackendAvailable(warningRound);
+                    Log.i("成功连接到 NkBinder");
                     StatusBinderHub.setSignal(StatusBinderHub.SIGNAL_HOOK_TYPE, "nkBinder");
                     received = true;
                     reconnectDelay = RECONNECT_BASE_DELAY_MS;
@@ -168,6 +171,7 @@ public class NkBinderService {
                 reconnectDelay = Math.min(reconnectDelay * 2, RECONNECT_MAX_DELAY_MS);
             }
 
+            ReKernelFailureWarnings.connectionAbandoned(ReKernelFailureWarnings.ASYNC_NKBINDER, warningRound);
             isRunning.set(false);
         });
     }

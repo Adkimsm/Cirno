@@ -69,7 +69,7 @@ public final class ActivityStartGateHook extends ComponentGateHook {
     private final Method[] systemIntercepts = new Method[INTERCEPTS.length + 1];
     private int aborted, started, taskToFront, deliveredToTop, activitySenderType;
 
-    public ActivityStartGateHook(ClassLoader loader) { super(loader); }
+    public ActivityStartGateHook(ClassLoader loader) { super(loader, "拦截应用启动"); }
 
     public void invalidateOrigins() {
         synchronized (forwards) { forwards.clear(); }

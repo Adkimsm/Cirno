@@ -9,6 +9,7 @@ import nep.timeline.cirno.hooks.android.xiaomi.MilletMonitorHook;
 import nep.timeline.cirno.hooks.android.xiaomi.XiaomiHooks;
 import nep.timeline.cirno.hooks.android.vivo.VivoHooks;
 import nep.timeline.cirno.rekernel.ReKernel;
+import nep.timeline.cirno.rekernel.ReKernelFailureWarnings;
 import nep.timeline.cirno.services.NkBinderService;
 import nep.timeline.cirno.services.StatusBinderHub;
 
@@ -28,6 +29,7 @@ public class FreezeHookManager {
     }
 
     public void start(ClassLoader classLoader) {
+        ReKernelFailureWarnings.beginRound();
         greezeHook.install();
         milletHook.install();
         xiaomiHooks.install();
@@ -95,5 +97,6 @@ public class FreezeHookManager {
                 }));
             }
         }
+        ReKernelFailureWarnings.finishRound();
     }
 }

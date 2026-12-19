@@ -16,7 +16,7 @@ import nep.timeline.cirno.virtuals.ProcessRecord;
 
 public class BroadcastDeliveryHook extends MethodHook {
     public BroadcastDeliveryHook(ClassLoader classLoader) {
-        super(classLoader);
+        super(classLoader, "拦截广播投递");
     }
 
     @Override

@@ -13,7 +13,7 @@ public class FreezeStateSupervisorHook extends MethodHook {
     private static final long TEMP_UNFREEZE_INTERVAL_MS = 3000L;
 
     public FreezeStateSupervisorHook(ClassLoader classLoader) {
-        super(classLoader);
+        super(classLoader, "跟踪 Vivo 冻结状态监督事件");
     }
 
     @Override
