@@ -13,7 +13,7 @@ import nep.timeline.cirno.virtuals.ProcessRecord;
 
 public class ReportSignalHook extends MethodHook {
     public ReportSignalHook(ClassLoader classLoader) {
-        super(classLoader);
+        super(classLoader, "处理 Millet 信号上报");
     }
 
     @Override

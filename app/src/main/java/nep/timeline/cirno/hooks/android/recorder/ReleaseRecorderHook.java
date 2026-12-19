@@ -14,7 +14,7 @@ import nep.timeline.cirno.utils.SystemChecker;
 
 public class ReleaseRecorderHook extends MethodHook {
     public ReleaseRecorderHook(ClassLoader classLoader) {
-        super(classLoader);
+        super(classLoader, "跟踪录音释放");
     }
 
     @Override

@@ -18,7 +18,7 @@ public class NotificationHook extends MethodHook {
     private static final String TARGET_METHOD = "enqueueNotificationInternal";
 
     public NotificationHook(ClassLoader classLoader) {
-        super(classLoader);
+        super(classLoader, "跟踪通知发布");
     }
 
     private CakeHooker.Callback targetCallback() {

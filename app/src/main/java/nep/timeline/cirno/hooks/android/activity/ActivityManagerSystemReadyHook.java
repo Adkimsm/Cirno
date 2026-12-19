@@ -19,7 +19,7 @@ import nep.timeline.cirno.utils.SystemChecker;
 
 public class ActivityManagerSystemReadyHook extends MethodHook {
     public ActivityManagerSystemReadyHook(ClassLoader classLoader) {
-        super(classLoader);
+        super(classLoader, "初始化系统就绪后的冻结环境");
     }
 
     @Override

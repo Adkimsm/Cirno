@@ -8,7 +8,7 @@ import nep.timeline.cirno.framework.HookTarget;
 
 /** Correlates the platform's accepted quiet-profile action with its asynchronous unlock send. */
 public final class QuietProfileContinuationHook extends ComponentGateHook {
-    public QuietProfileContinuationHook(ClassLoader loader) { super(loader); }
+    public QuietProfileContinuationHook(ClassLoader loader) { super(loader, "跟踪静默模式解锁续接"); }
 
     @Override protected HookTarget[] getTargets() {
         if (Build.VERSION.SDK_INT < 31) return new HookTarget[0];

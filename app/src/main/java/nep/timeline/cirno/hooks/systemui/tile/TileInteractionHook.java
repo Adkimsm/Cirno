@@ -84,7 +84,7 @@ public final class TileInteractionHook extends MethodHook {
         }
     }
 
-    public TileInteractionHook(ClassLoader loader) { super(loader); }
+    public TileInteractionHook(ClassLoader loader) { super(loader, "跟踪快捷设置图块点击来源"); }
 
     @Override protected HookTarget[] getTargets() {
         int sdk = Build.VERSION.SDK_INT;

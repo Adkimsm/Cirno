@@ -23,7 +23,7 @@ public class InputMethodManagerService extends MethodHook {
     private static final long OLD_IME_FREEZE_DELAY_MS = 3000L;
 
     public InputMethodManagerService(ClassLoader classLoader) {
-        super(classLoader);
+        super(classLoader, "跟踪输入法切换");
     }
 
     @Override

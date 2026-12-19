@@ -28,7 +28,7 @@ public class NetBoosterdCtrlHook extends MethodHook {
     private volatile Class<?> ctrlInterface;
 
     public NetBoosterdCtrlHook(ClassLoader classLoader) {
-        super(classLoader);
+        super(classLoader, "捕获 Vivo netboosterd 控制器");
     }
 
     @Override

@@ -16,7 +16,7 @@ import nep.timeline.cirno.virtuals.AudioPlaybackConfigurationReflect;
 
 public class PlayerBanHook extends MethodHook {
     public PlayerBanHook(ClassLoader classLoader) {
-        super(classLoader);
+        super(classLoader, "跟踪音频播放限制");
     }
 
     @Override

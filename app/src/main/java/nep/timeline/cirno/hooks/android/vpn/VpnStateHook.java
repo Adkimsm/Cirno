@@ -15,7 +15,7 @@ import nep.timeline.cirno.utils.PKGUtils;
 
 public class VpnStateHook extends MethodHook {
     public VpnStateHook(ClassLoader classLoader) {
-        super(classLoader);
+        super(classLoader, "处理 VPN 状态变化解冻");
     }
 
     @Override

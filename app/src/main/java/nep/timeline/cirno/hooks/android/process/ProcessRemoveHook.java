@@ -12,7 +12,7 @@ import nep.timeline.cirno.utils.SystemChecker;
 
 public class ProcessRemoveHook extends MethodHook {
     public ProcessRemoveHook(ClassLoader classLoader) {
-        super(classLoader);
+        super(classLoader, "跟踪进程移除");
     }
 
     @Override

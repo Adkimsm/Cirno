@@ -17,7 +17,7 @@ abstract class ComponentGateHook extends MethodHook {
     private final long epoch = BackgroundStartRuntime.currentEpoch();
     private volatile boolean installed;
 
-    ComponentGateHook(ClassLoader loader) { super(loader); }
+    ComponentGateHook(ClassLoader loader, String successName) { super(loader, successName); }
 
     @Override protected final boolean isReady() {
         return installed && BackgroundStartRuntime.currentEpoch() == epoch

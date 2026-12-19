@@ -7,7 +7,7 @@ import nep.timeline.cirno.reflect.CakeHooker;
 
 public class registerRemovedByAppHook extends MethodHook {
     public registerRemovedByAppHook(ClassLoader classLoader) {
-        super(classLoader);
+        super(classLoader, "跟踪应用移除通知");
     }
 
     @Override

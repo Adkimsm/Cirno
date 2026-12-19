@@ -12,7 +12,7 @@ public class MilletMonitorHook extends MethodHook {
     private static final int MILLET_MONITOR_ALL = 0x7;
 
     public MilletMonitorHook(ClassLoader classLoader) {
-        super(classLoader);
+        super(classLoader, "注册 Millet 全部监控事件");
     }
 
     @Override

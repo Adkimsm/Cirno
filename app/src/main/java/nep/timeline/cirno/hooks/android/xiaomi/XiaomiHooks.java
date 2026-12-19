@@ -1,12 +1,15 @@
 package nep.timeline.cirno.hooks.android.xiaomi;
 
 import nep.timeline.cirno.framework.MethodHook;
+import nep.timeline.cirno.log.Log;
+import nep.timeline.cirno.rekernel.ReKernelFailureWarnings;
 
 public class XiaomiHooks {
     private static XiaomiHooks instance;
     private final MethodHook binderTransHook;
     private final MethodHook reportNetHook;
     private final MethodHook reportSignalHook;
+    private boolean availableAnnounced;
 
     public XiaomiHooks(ClassLoader classLoader) {
         instance = this;
@@ -19,6 +22,11 @@ public class XiaomiHooks {
         binderTransHook.install();
         reportNetHook.install();
         reportSignalHook.install();
+        if (!availableAnnounced && isAvailable()) {
+            availableAnnounced = true;
+            ReKernelFailureWarnings.onBackendAvailable();
+            Log.i("成功Hook Millet");
+        }
     }
 
     public static boolean isAvailable() {

@@ -10,7 +10,7 @@ import nep.timeline.cirno.utils.SystemChecker;
 
 public class NetworkManagerHook extends MethodHook {
     public NetworkManagerHook(ClassLoader classLoader) {
-        super(classLoader);
+        super(classLoader, "捕获网络管理服务");
     }
 
     @Override

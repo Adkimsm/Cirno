@@ -17,7 +17,7 @@ public class HookExecutableCoverageTest {
     }
 
     static class Hook extends MethodHook {
-        Hook() { super(HookExecutableCoverageTest.class.getClassLoader()); }
+        Hook() { super(HookExecutableCoverageTest.class.getClassLoader(), "测试 Hook"); }
         @Override protected HookTarget[] getTargets() { return new HookTarget[0]; }
     }
 

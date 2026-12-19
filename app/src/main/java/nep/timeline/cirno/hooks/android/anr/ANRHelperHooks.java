@@ -16,7 +16,7 @@ public class ANRHelperHooks extends MethodHook {
     private static final String ANR_RECORD = "com.android.server.am.AnrHelper$AnrRecord";
 
     public ANRHelperHooks(ClassLoader classLoader) {
-        super(classLoader);
+        super(classLoader, "拦截 ANR 处理");
     }
 
     @Override

@@ -48,7 +48,15 @@ public class Log {
     }
 
     public static void i(String msg) {
-        execute("信息", msg);
+        execute(isDebugLevel() ? "调试" : "信息", msg);
+    }
+
+    public static void hookSuccess(String feature, String technical) {
+        if (isDebugLevel()) {
+            execute("调试", technical);
+        } else {
+            execute("信息", feature);
+        }
     }
 
     public static void w(String msg) {
@@ -100,9 +108,12 @@ public class Log {
     }
 
     private static boolean shouldLog(String level) {
+        if ("警告".equals(level) || "错误".equals(level)) {
+            return true;
+        }
         String logLevel = getLogLevel();
         if (GlobalSettings.LOG_LEVEL_DEBUG.equals(logLevel)) {
-            return "信息".equals(level) || "调试".equals(level);
+            return "调试".equals(level);
         }
         if (GlobalSettings.LOG_LEVEL_INFO.equals(logLevel)) {
             return "信息".equals(level);
@@ -110,12 +121,15 @@ public class Log {
         return false;
     }
 
+    private static boolean isDebugLevel() {
+        return GlobalSettings.LOG_LEVEL_DEBUG.equals(getLogLevel());
+    }
+
     public static void execute(String level, String msg) {
-        // 级别过滤前置：被丢弃的 debug/info 日志不再在调用线程（往往是 system_server 热路径）
+        // 级别过滤前置：被丢弃的日志不再在调用线程（往往是 system_server 热路径）
         // 做时间格式化与字符串拼接，也不再唤醒 Log 线程
         boolean isError = "错误".equals(level);
-        boolean isWarning = "警告".equals(level);
-        if (!isError && !isWarning && !shouldLog(level)) {
+        if (!shouldLog(level)) {
             return;
         }
 

@@ -17,7 +17,7 @@ import nep.timeline.cirno.utils.SystemChecker;
 
 public class RecorderEventHook extends MethodHook {
     public RecorderEventHook(ClassLoader classLoader) {
-        super(classLoader);
+        super(classLoader, "跟踪录音事件");
     }
 
     @Override

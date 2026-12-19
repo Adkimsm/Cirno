@@ -14,7 +14,7 @@ public class GreezeManagerServiceHook extends MethodHook {
     private static final String TARGET_CLASS = "com.miui.server.greeze.GreezeManagerService";
 
     public GreezeManagerServiceHook(ClassLoader classLoader) {
-        super(classLoader);
+        super(classLoader, "监听 Greeze 服务初始化");
     }
 
     private CakeHooker.Callback targetCallback() {

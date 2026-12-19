@@ -18,7 +18,7 @@ public class ReportNetHook extends MethodHook {
     private static final long TEMP_UNFREEZE_INTERVAL_MS = 3000L;
 
     public ReportNetHook(ClassLoader classLoader) {
-        super(classLoader);
+        super(classLoader, "处理 Millet 网络上报");
     }
 
     @Override
