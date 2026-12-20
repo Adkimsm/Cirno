@@ -3,6 +3,7 @@ import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 import org.gradle.kotlin.dsl.configure
 
 plugins {
@@ -60,7 +61,9 @@ val generatedAssetsDir = layout.buildDirectory.dir("generated/hookFingerprint/as
 configure<ApplicationExtension> {
     namespace = "nep.timeline.cirno"
     compileSdk = 37
-    val buildTime = SimpleDateFormat("MMddHHmm", Locale.getDefault()).format(Date())
+    val buildTime = SimpleDateFormat("yyyyMMddHHmm", Locale.US).apply {
+        timeZone = TimeZone.getTimeZone("UTC")
+    }.format(Date())
 
     defaultConfig {
         minSdk = 31
