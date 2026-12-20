@@ -5,6 +5,7 @@ import android.media.AudioPlaybackConfiguration;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.List;
+import java.util.concurrent.ConcurrentHashMap;
 
 import nep.timeline.cirno.reflect.CakeReflection;
 
@@ -94,7 +95,7 @@ public class AudioPlaybackConfigurationReflect {
     public static RouteState readRouteState(Object config) {
         if (config == null)
             return RouteState.UNKNOWN;
-        Accessor accessor = ACCESSOR.get(config.getClass());
+        Accessor accessor = ACCESSOR.computeIfAbsent(config.getClass(), Accessor::new);
         RouteState fieldState = readFieldState(config, accessor);
         if (fieldState == null) {
             RouteState legacy = readLegacyRoute(config, accessor);
@@ -158,12 +159,7 @@ public class AudioPlaybackConfigurationReflect {
         return readable ? RouteState.EMPTY : null;
     }
 
-    private static final ClassValue<Accessor> ACCESSOR = new ClassValue<>() {
-        @Override
-        protected Accessor computeValue(Class<?> type) {
-            return new Accessor(type);
-        }
-    };
+    private static final ConcurrentHashMap<Class<?>, Accessor> ACCESSOR = new ConcurrentHashMap<>();
 
     private static final class Accessor {
         private final Field deviceIdsField;
