@@ -86,6 +86,7 @@ public class ReKernel {
     public static synchronized void startKernel(ClassLoader classLoader, Runnable onConnected, Runnable onFailed) {
         if (isAlreadyRunning()) {
             Log.i("ReKernel Kernel已在运行, 跳过重复启动");
+            ReKernelFailureWarnings.onBackendAvailable();
             if (onConnected != null) {
                 onConnected.run();
             }
@@ -117,7 +118,10 @@ public class ReKernel {
 
         if (result == -1) {
             String error = org.sakion.rekernel.ReKernel.lastError;
-            Log.w("ReKernel Kernel连接失败" + (error != null ? ": " + error : ""));
+            String warning = "ReKernel Kernel连接失败" + (error != null ? ": " + error : "");
+            if (!ReKernelFailureWarnings.recordFailure(warning)) {
+                Log.w(warning);
+            }
             if (onFailed != null) onFailed.run();
             return;
         }
@@ -125,7 +129,8 @@ public class ReKernel {
         currentCategory = result == 0
                 ? org.sakion.rekernel.ReKernel.Callback.Category.Generic
                 : org.sakion.rekernel.ReKernel.Callback.Category.Legacy;
-        Log.i("ReKernel已连接, protocol=" + (result == 0 ? "Generic" : "Legacy#" + result));
+        ReKernelFailureWarnings.onBackendAvailable();
+        Log.i(result == 0 ? "成功连接到 ReKernel" : "成功连接到 ReKernel Legacy");
         if (result > 0)
             lastNetlinkUnit = result;
         addAvailableReKernel(REKERNEL_KERNEL);
@@ -143,6 +148,7 @@ public class ReKernel {
     public static synchronized void startEbpf(ClassLoader classLoader, Runnable onConnected, Runnable onFailed) {
         if (isAlreadyRunning()) {
             Log.i("ReKernel eBPF已在运行, 跳过重复启动");
+            ReKernelFailureWarnings.onBackendAvailable();
             if (onConnected != null) {
                 onConnected.run();
             }
@@ -153,14 +159,17 @@ public class ReKernel {
 
         if (!connected) {
             String error = org.sakion.rekernel.ReKernel.lastError;
-            Log.w("ReKernel eBPF连接失败" + (error != null ? ": " + error : ""));
+            String warning = "ReKernel eBPF连接失败" + (error != null ? ": " + error : "");
+            if (!ReKernelFailureWarnings.recordFailure(warning)) {
+                Log.w(warning);
+            }
             if (onFailed != null) onFailed.run();
             return;
         }
 
         currentCategory = org.sakion.rekernel.ReKernel.Callback.Category.eBPF;
-        String version = org.sakion.rekernel.ReKernel.eBPFgetVersion();
-        Log.i("ReKernel已连接, protocol=eBPF" + (version != null ? ", version=" + version : ""));
+        ReKernelFailureWarnings.onBackendAvailable();
+        Log.i("成功连接到 ReKernel eBPF");
         addAvailableReKernel(REKERNEL_EBPF);
         nep.timeline.cirno.services.StatusBinderHub.setSignal(
                 nep.timeline.cirno.services.StatusBinderHub.SIGNAL_HOOK_TYPE, "Re-Kernel eBPF");

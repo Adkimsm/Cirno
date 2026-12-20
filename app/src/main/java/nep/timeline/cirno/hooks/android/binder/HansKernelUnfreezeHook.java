@@ -8,6 +8,8 @@ import nep.timeline.cirno.reflect.CakeHooker;
 import nep.timeline.cirno.framework.HookTarget;
 import nep.timeline.cirno.framework.MethodHook;
 import nep.timeline.cirno.hooks.android.freeze.FreezeBackend;
+import nep.timeline.cirno.log.Log;
+import nep.timeline.cirno.rekernel.ReKernelFailureWarnings;
 import nep.timeline.cirno.services.AppService;
 import nep.timeline.cirno.services.FreezerService;
 import nep.timeline.cirno.services.MonitorBinderHub;
@@ -22,7 +24,13 @@ public class HansKernelUnfreezeHook extends MethodHook {
     private static final long TEMP_UNFREEZE_INTERVAL_MS = 3000L;
 
     public HansKernelUnfreezeHook(ClassLoader classLoader) {
-        super(classLoader);
+        super(classLoader, "跟踪 Hans 内核解冻事件");
+    }
+
+    @Override
+    protected void onHooked() {
+        ReKernelFailureWarnings.onBackendAvailable();
+        Log.i("成功Hook Hans");
     }
 
     @Override

@@ -10,7 +10,7 @@ public class ProcessListOomAdjHook extends MethodHook {
     private static final String TARGET_METHOD = "setOomAdj";
 
     public ProcessListOomAdjHook(ClassLoader classLoader) {
-        super(classLoader);
+        super(classLoader, "跟踪进程优先级调整");
     }
 
     @Override

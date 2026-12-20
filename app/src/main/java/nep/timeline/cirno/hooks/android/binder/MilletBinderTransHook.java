@@ -13,7 +13,7 @@ public class MilletBinderTransHook extends MethodHook {
     private static final long TEMP_UNFREEZE_INTERVAL_MS = 3000L;
 
     public MilletBinderTransHook(ClassLoader classLoader) {
-        super(classLoader);
+        super(classLoader, "跟踪 Millet Binder 事务");
     }
 
     @Override

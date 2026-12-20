@@ -48,7 +48,7 @@ public final class ServiceStartGateHook extends ComponentGateHook {
     private boolean reorderedAssociation, inlinedRestarter;
     private boolean threadedPiService, hasExtraRetrieveFlag;
 
-    public ServiceStartGateHook(ClassLoader loader) { super(loader); }
+    public ServiceStartGateHook(ClassLoader loader) { super(loader, "拦截服务启动"); }
 
     @Override protected HookTarget[] getTargets() {
         if (sdk < 31) return new HookTarget[0];

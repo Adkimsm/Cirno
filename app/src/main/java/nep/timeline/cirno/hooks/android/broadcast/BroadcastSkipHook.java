@@ -25,7 +25,7 @@ public class BroadcastSkipHook extends MethodHook {
     private static final long FAIR_MEMORY_UNFREEZE_INTERVAL_MS = 3000L;
 
     public BroadcastSkipHook(ClassLoader classLoader) {
-        super(classLoader);
+        super(classLoader, "拦截广播投递");
     }
 
     @Override

@@ -22,7 +22,7 @@ import nep.timeline.cirno.services.LocationRegistrationAdapter;
 public final class ProviderRegistrationHook extends MethodHook {
     private static final ThreadLocal<java.util.ArrayDeque<Object>> REPLACING =
             ThreadLocal.withInitial(java.util.ArrayDeque::new);
-    public ProviderRegistrationHook(ClassLoader loader) { super(loader); }
+    public ProviderRegistrationHook(ClassLoader loader) { super(loader, "跟踪定位服务注册变更"); }
 
     @Override protected HookTarget[] getTargets() throws Throwable {
         int sdk = Build.VERSION.SDK_INT;

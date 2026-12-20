@@ -6,7 +6,7 @@ import nep.timeline.cirno.reflect.CakeHooker;
 import nep.timeline.cirno.services.BatteryOptimizationService;
 
 public class DeviceIdleStartHook extends MethodHook {
-    public DeviceIdleStartHook(ClassLoader classLoader) { super(classLoader); }
+    public DeviceIdleStartHook(ClassLoader classLoader) { super(classLoader, "捕获电池优化控制器"); }
 
     @Override
     protected HookTarget[] getTargets() {

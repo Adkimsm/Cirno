@@ -3,6 +3,8 @@ package nep.timeline.cirno.hooks.android.vivo;
 import android.os.Build;
 
 import nep.timeline.cirno.framework.MethodHook;
+import nep.timeline.cirno.log.Log;
+import nep.timeline.cirno.rekernel.ReKernelFailureWarnings;
 import nep.timeline.cirno.services.VivoFreezeNetCtrlWrapper;
 
 import java.util.ArrayList;
@@ -13,12 +15,16 @@ public class VivoHooks {
     private final MethodHook freezeDenyHook;
     private final MethodHook supervisorHook;
     private final MethodHook networkHook;
+    private static volatile VivoHooks instance;
     private static boolean available = false;
+    private volatile boolean availableAnnounced;
+    private long asyncRound = -1;
     // Android 12-14 的安装状态会延迟完成，需按需查询而不是缓存一次结果
     private static volatile MethodHook lowVersionSupervisorHook;
     private static volatile MethodHook lowVersionNetworkHook;
 
     public VivoHooks(ClassLoader classLoader) {
+        instance = this;
         lowVersionSupervisorHook = null;
         lowVersionNetworkHook = null;
 
@@ -49,6 +55,28 @@ public class VivoHooks {
             hook.install();
         }
         available = supervisorHook.isHooked() || networkHook.isHooked();
+        announceAvailableIfNeeded();
+        if (!availableAnnounced && lowVersionNetworkHook != null && networkHook.isHooked()) {
+            asyncRound = ReKernelFailureWarnings.awaitAsync(ReKernelFailureWarnings.ASYNC_VIVO);
+        }
+    }
+
+    private synchronized void announceAvailableIfNeeded() {
+        if (availableAnnounced || !isAvailable()) return;
+        availableAnnounced = true;
+        if (asyncRound >= 0) {
+            ReKernelFailureWarnings.onBackendAvailable(asyncRound);
+        } else {
+            ReKernelFailureWarnings.onBackendAvailable();
+        }
+        Log.i("成功Hook Vivo");
+    }
+
+    static void onAvailabilityChanged() {
+        VivoHooks hooks = instance;
+        if (hooks != null) {
+            hooks.announceAvailableIfNeeded();
+        }
     }
 
     /**
@@ -60,6 +88,7 @@ public class VivoHooks {
             if (hook != freezeDenyHook)
                 hook.unhook();
         }
+        ReKernelFailureWarnings.connectionAbandoned(ReKernelFailureWarnings.ASYNC_VIVO, asyncRound);
     }
 
     public static boolean isAvailable() {

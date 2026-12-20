@@ -9,7 +9,7 @@ import nep.timeline.cirno.threads.Handlers;
 
 public class CameraBinderDiedHook extends MethodHook {
     public CameraBinderDiedHook(ClassLoader classLoader) {
-        super(classLoader);
+        super(classLoader, "清理相机服务异常退出后的状态");
     }
 
     @Override

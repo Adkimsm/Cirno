@@ -15,7 +15,7 @@ public class FreezeNetCtrlHook extends MethodHook {
     private static final String NETBOOSTERD = "android.netboosterd.INetBoosterd";
 
     public FreezeNetCtrlHook(ClassLoader classLoader) {
-        super(classLoader);
+        super(classLoader, "捕获 Vivo 网络冻结控制器");
     }
 
     @Override

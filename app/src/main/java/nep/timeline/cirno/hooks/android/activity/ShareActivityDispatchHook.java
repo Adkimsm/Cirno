@@ -19,7 +19,7 @@ import nep.timeline.cirno.reflect.CakeReflection;
 public final class ShareActivityDispatchHook extends ComponentGateHook {
     private static final ThreadLocal<Dispatch> CURRENT = new ThreadLocal<>();
 
-    public ShareActivityDispatchHook(ClassLoader loader) { super(loader); }
+    public ShareActivityDispatchHook(ClassLoader loader) { super(loader, "跟踪分享目标启动"); }
 
     public static Object[] senderArgs(int sdk) {
         var args = new ArrayList<Object>(List.of("android.app.IApplicationThread", String.class, Intent.class,

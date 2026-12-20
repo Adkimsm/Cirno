@@ -18,7 +18,7 @@ import nep.timeline.cirno.utils.SystemChecker;
 public class CredentialRequestSessionFinishHook extends MethodHook {
 
     public CredentialRequestSessionFinishHook(ClassLoader classLoader) {
-        super(classLoader);
+        super(classLoader, "清理结束的凭据请求会话");
     }
 
     @Override

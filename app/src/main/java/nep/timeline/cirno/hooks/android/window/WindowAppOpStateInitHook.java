@@ -15,7 +15,7 @@ public class WindowAppOpStateInitHook extends MethodHook {
     private static final int TYPE_APPLICATION_OVERLAY = 2038;
 
     public WindowAppOpStateInitHook(ClassLoader classLoader) {
-        super(classLoader);
+        super(classLoader, "初始化悬浮窗应用权限状态");
     }
 
     @Override

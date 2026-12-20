@@ -8,7 +8,7 @@ import nep.timeline.cirno.reflect.CakeHooker;
 
 public class NotificationCancellationHook extends MethodHook {
     public NotificationCancellationHook(ClassLoader classLoader) {
-        super(classLoader);
+        super(classLoader, "跟踪通知取消");
     }
 
     @Override

@@ -15,7 +15,7 @@ import nep.timeline.cirno.utils.PKGUtils;
 public class WindowViewVisibilityHook extends MethodHook {
     private static final int TYPE_APPLICATION_OVERLAY = 2038;
     public WindowViewVisibilityHook(ClassLoader classLoader) {
-        super(classLoader);
+        super(classLoader, "跟踪悬浮窗可见性");
     }
 
     @Override

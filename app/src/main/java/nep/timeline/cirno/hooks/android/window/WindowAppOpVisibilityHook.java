@@ -15,7 +15,7 @@ public class WindowAppOpVisibilityHook extends MethodHook {
     private static final int TYPE_APPLICATION_OVERLAY = 2038;
 
     public WindowAppOpVisibilityHook(ClassLoader classLoader) {
-        super(classLoader);
+        super(classLoader, "同步悬浮窗应用权限可见性");
     }
 
     @Override

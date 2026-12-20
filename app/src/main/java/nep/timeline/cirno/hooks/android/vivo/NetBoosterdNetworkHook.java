@@ -35,7 +35,7 @@ public class NetBoosterdNetworkHook extends MethodHook {
     private volatile boolean skipSupported;
 
     public NetBoosterdNetworkHook(ClassLoader classLoader) {
-        super(classLoader);
+        super(classLoader, "捕获 Vivo 网络事件入口");
     }
 
     @Override
@@ -121,8 +121,10 @@ public class NetBoosterdNetworkHook extends MethodHook {
                 if (!skipSupported)
                     Log.w("vivo net: " + NET_EVENT_METHOD + " 返回类型不是 void，将不拦截原生解冻");
 
-                if (registerHook(NETWORK_LISTENER_KEY, method, getEventCallback()) != null)
-                    Log.i(NET_EVENT_METHOD + " -> 成功Hook完毕!");
+                if (registerHook(NETWORK_LISTENER_KEY, method, getEventCallback()) != null) {
+                    Log.hookSuccess("监听 Vivo 网络事件", NET_EVENT_METHOD + " -> 成功Hook完毕!");
+                    VivoHooks.onAvailabilityChanged();
+                }
             } catch (Throwable throwable) {
                 if (!isIgnoreError())
                     Log.e(NET_EVENT_METHOD + " hook 失败", throwable);

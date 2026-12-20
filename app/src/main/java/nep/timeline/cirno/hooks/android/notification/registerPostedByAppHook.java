@@ -7,7 +7,7 @@ import nep.timeline.cirno.reflect.CakeHooker;
 
 public class registerPostedByAppHook extends MethodHook {
     public registerPostedByAppHook(ClassLoader classLoader) {
-        super(classLoader);
+        super(classLoader, "跟踪应用发布通知");
     }
 
     @Override

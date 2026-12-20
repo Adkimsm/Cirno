@@ -15,7 +15,7 @@ import nep.timeline.cirno.utils.SystemChecker;
 
 public class AutofillSessionRemoveHook extends MethodHook {
     public AutofillSessionRemoveHook(ClassLoader classLoader) {
-        super(classLoader);
+        super(classLoader, "清理结束的自动填充会话");
     }
 
     @Override

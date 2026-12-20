@@ -19,7 +19,7 @@ import nep.timeline.cirno.virtuals.AudioPlaybackConfigurationReflect;
 
 public class AudioStateHook extends MethodHook {
     public AudioStateHook(ClassLoader classLoader) {
-        super(classLoader);
+        super(classLoader, "跟踪音频播放状态");
     }
 
     @Override
