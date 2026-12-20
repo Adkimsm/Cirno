@@ -4,6 +4,7 @@ import nep.timeline.cirno.GlobalVars;
 import nep.timeline.cirno.configs.settings.GlobalSettings;
 import nep.timeline.cirno.framework.MethodHook;
 import nep.timeline.cirno.hooks.android.binder.HansKernelUnfreezeHook;
+import nep.timeline.cirno.hooks.android.honor.HonorFreezeDenyHook;
 import nep.timeline.cirno.hooks.android.xiaomi.GreezeManagerServiceHook;
 import nep.timeline.cirno.hooks.android.xiaomi.MilletMonitorHook;
 import nep.timeline.cirno.hooks.android.xiaomi.XiaomiHooks;
@@ -18,6 +19,7 @@ public class FreezeHookManager {
     private final XiaomiHooks xiaomiHooks;
     private final MethodHook hansHook;
     private final VivoHooks vivoHooks;
+    private final MethodHook honorFreezeDenyHook;
 
     public FreezeHookManager(ClassLoader classLoader) {
         greezeHook = new GreezeManagerServiceHook(classLoader);
@@ -25,6 +27,7 @@ public class FreezeHookManager {
         xiaomiHooks = new XiaomiHooks(classLoader);
         hansHook = new HansKernelUnfreezeHook(classLoader);
         vivoHooks = new VivoHooks(classLoader);
+        honorFreezeDenyHook = new HonorFreezeDenyHook(classLoader);
     }
 
     public void start(ClassLoader classLoader) {
@@ -33,6 +36,7 @@ public class FreezeHookManager {
         xiaomiHooks.install();
         hansHook.install();
         vivoHooks.install();
+        honorFreezeDenyHook.install();
 
         StatusBinderHub.setSignal("available_millet", XiaomiHooks.isAvailable() ? "1" : "0");
         StatusBinderHub.setSignal("available_hans", hansHook.isHooked() ? "1" : "0");

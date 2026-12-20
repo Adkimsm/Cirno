@@ -28,4 +28,8 @@ public class SystemChecker {
         return CakeReflection.findClassIfExists("cn.nubia.server.appmgmt.ApplicationControllerUtils", classLoader) != null;
     }
 
+    public static boolean isHonor(ClassLoader classLoader) {
+        return CakeReflection.findClassIfExists("com.android.server.am.HnFreezerController", classLoader) != null;
+    }
+
 }
