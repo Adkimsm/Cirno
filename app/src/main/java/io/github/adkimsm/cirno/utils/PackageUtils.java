@@ -25,8 +25,10 @@ import java.lang.reflect.Method;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import io.github.adkimsm.cirno.GlobalVars;
 import io.github.adkimsm.cirno.binder.BinderService;
 import io.github.adkimsm.cirno.configs.checkers.AppConfigs;
+import io.github.adkimsm.cirno.configs.settings.GlobalSettings;
 import io.github.adkimsm.cirno.entity.AppItem;
 import io.github.adkimsm.cirno.log.Log;
 import io.github.adkimsm.cirno.provide.ApplicationBinder;
@@ -153,14 +155,14 @@ public class PackageUtils {
                 item.backgroundOomAdj = AppConfigs.getBackgroundOomAdj(pkg, item.userId);
             item.processConfig = !AppConfigs.getExcludedProcesses(pkg, item.userId).isEmpty()
                     || !AppConfigs.getKilledProcesses(pkg, item.userId).isEmpty();
-            BatteryOptimizationBinderFacade batteryBinder = BatteryOptimizationBinder.getInstance();
+            boolean takeoverEnabled = GlobalVars.globalSettings != null
+                    && GlobalSettings.BATTERY_OPT_MODE_APP.equals(GlobalVars.globalSettings.batteryOptimizationMode);
+            BatteryOptimizationBinderFacade batteryBinder = takeoverEnabled ? BatteryOptimizationBinder.getInstance() : null;
             int batteryOptimizationState = batteryBinder == null
                     ? BatteryOptimizationBinderFacade.BATTERY_OPTIMIZATION_UNKNOWN
                     : batteryBinder.getBatteryOptimizationState(pkg, item.userId);
-            // AppItem 目前只有 boolean 状态；UNKNOWN 时宁可不显示标签，也不能用
-            // 应用配置或旧 boolean 接口伪造系统实际白名单状态。
             item.idle = batteryOptimizationState
-                    == BatteryOptimizationBinderFacade.BATTERY_OPTIMIZATION_ENABLED;
+                    == BatteryOptimizationBinderFacade.BATTERY_OPTIMIZATION_DISABLED;
             list.add(item);
         }
 

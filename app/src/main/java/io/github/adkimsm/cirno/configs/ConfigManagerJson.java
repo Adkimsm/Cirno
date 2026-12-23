@@ -159,6 +159,19 @@ public class ConfigManagerJson {
         }
     }
 
+    /** Read the saved global settings without reloading live hook side configuration. */
+    public GlobalSettings readSavedGlobalSettings() {
+        File file = new File(GlobalVars.CONFIG_DIR, globalSettingsName);
+        String data = RWUtils.readConfig(file.getAbsolutePath());
+        if (data == null) return null;
+        try {
+            return GlobalSettings.ensureInitialized(gson.fromJson(data, GlobalSettings.class));
+        } catch (JsonSyntaxException | JsonIOException e) {
+            Log.w("Failed to read saved global settings", e);
+            return null;
+        }
+    }
+
     /** Read the saved application settings without reloading live hook side configuration. */
     public ApplicationSettings readSavedApplicationSettings() {
         File file = new File(GlobalVars.CONFIG_DIR, applicationSettingsName);

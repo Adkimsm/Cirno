@@ -276,7 +276,7 @@ private fun MaterialAppBadge(app: AppItem) {
         AppConfigs.isValidBackgroundOomAdj(app.backgroundOomAdj) -> stringResource(R.string.background_oom_level_badge, app.backgroundOomAdj)
         app.backgroundLevel == 1 -> stringResource(R.string.direct_app)
         app.backgroundLevel == 2 -> stringResource(R.string.foreground_service)
-        app.idle -> stringResource(R.string.battery_opt)
+        app.idle -> stringResource(R.string.battery_opt_exempt)
         else -> null
     }
 

@@ -190,6 +190,7 @@ public final class CirnoBinderService {
             enforceUiCaller();
             long identity = Binder.clearCallingIdentity();
             try {
+                BatteryOptimizationService.refreshTakeoverModeFromDisk();
                 return BatteryOptimizationService.setBatteryOptimizationEnabled(packageName, userId, enabled);
             } catch (Exception e) {
                 Log.w("CirnoBinderService setBatteryOptimizationEnabled failed", e);
@@ -204,6 +205,7 @@ public final class CirnoBinderService {
             enforceUiCaller();
             long identity = Binder.clearCallingIdentity();
             try {
+                BatteryOptimizationService.refreshTakeoverModeFromDisk();
                 return BatteryOptimizationService.sync();
             } catch (Exception e) {
                 Log.w("CirnoBinderService syncBatteryOptimizationWhitelist failed", e);
@@ -218,6 +220,7 @@ public final class CirnoBinderService {
             enforceUiCaller();
             long identity = Binder.clearCallingIdentity();
             try {
+                BatteryOptimizationService.refreshTakeoverModeFromDisk();
                 BatteryOptimizationService.clearPendingSync();
             } finally {
                 Binder.restoreCallingIdentity(identity);

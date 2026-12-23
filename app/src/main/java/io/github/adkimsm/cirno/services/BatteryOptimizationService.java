@@ -24,6 +24,7 @@ import io.github.adkimsm.cirno.threads.Handlers;
 /** Owns only the permanent user allowlist; temporary and system entries are untouched. */
 public final class BatteryOptimizationService {
     private static final Object LOCK = new Object();
+    private static final long SYNC_WAIT_TIMEOUT_MS = 3000L;
     private static volatile boolean syncing;
     private static volatile boolean syncPending;
     private static volatile long syncGeneration;
@@ -38,6 +39,36 @@ public final class BatteryOptimizationService {
 
     public static Object getController() {
         return controller;
+    }
+
+    public static Set<String> saveManagedPackages() {
+        synchronized (LOCK) {
+            return new HashSet<>(managedPackages);
+        }
+    }
+
+    public static void restoreManagedPackages(Object saved) {
+        if (!(saved instanceof Set<?> set)) return;
+        synchronized (LOCK) {
+            managedPackages.clear();
+            for (Object item : set) {
+                if (item instanceof String pkg && !pkg.isEmpty()) {
+                    managedPackages.add(pkg);
+                }
+            }
+        }
+    }
+
+    /** Sync batteryOptimizationMode from disk so Binder calls do not observe stale mode during FileObserver debounce. */
+    public static void refreshTakeoverModeFromDisk() {
+        GlobalSettings saved = ConfigManager.manager.readSavedGlobalSettings();
+        if (saved == null) return;
+        GlobalSettings current = GlobalVars.globalSettings;
+        if (current == null) {
+            GlobalVars.globalSettings = saved;
+        } else {
+            current.batteryOptimizationMode = saved.batteryOptimizationMode;
+        }
     }
 
     public static void setController(Object value) {
@@ -136,9 +167,30 @@ public final class BatteryOptimizationService {
         return states;
     }
 
+    static boolean waitForSyncIdleLocked(long timeoutMs) {
+        long deadlineNanos = System.nanoTime() + Math.max(0L, timeoutMs) * 1_000_000L;
+        while (syncing) {
+            long remainingNanos = deadlineNanos - System.nanoTime();
+            if (remainingNanos <= 0L) return false;
+            long waitMs = Math.max(1L, (remainingNanos + 999_999L) / 1_000_000L);
+            try {
+                LOCK.wait(waitMs);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return !syncing;
+            }
+        }
+        return true;
+    }
+
     public static boolean setBatteryOptimizationEnabled(String packageName, int userId, boolean enabled) {
         synchronized (LOCK) {
-            if (!isTakeoverEnabled() || syncing || controller == null
+            if (!waitForSyncIdleLocked(SYNC_WAIT_TIMEOUT_MS)) {
+                Log.w("Battery optimization update skipped: sync busy package="
+                        + packageName + " userId=" + userId);
+                return false;
+            }
+            if (!isTakeoverEnabled() || controller == null
                     || packageName == null || packageName.isEmpty() || userId < 0) {
                 return false;
             }
@@ -160,11 +212,14 @@ public final class BatteryOptimizationService {
             }
             Target target = getTargets(configured, packageName, BatteryOptimizationService::isSystemApp).get(packageName);
             if (target == Target.UNKNOWN) return false;
+            boolean allowlisted = target == Target.ALLOWLIST;
+            boolean explicitRemove = target == Target.OPTIMIZE;
             syncing = true;
             try {
-                return updateWhitelist(value, packageName, target == Target.ALLOWLIST) != Update.FAILED;
+                return updateWhitelist(value, packageName, allowlisted, explicitRemove) != Update.FAILED;
             } finally {
                 syncing = false;
+                LOCK.notifyAll();
             }
         }
     }
@@ -231,13 +286,19 @@ public final class BatteryOptimizationService {
                     return true;
                 }
                 String packageName = entry.getKey();
-                if (entry.getValue() == Target.ALLOWLIST && !current.contains(packageName)) {
-                    Update update = updateWhitelist(value, packageName, true);
-                    if (update == Update.FAILED) {
-                        rollback = true;
-                        return false;
+                if (entry.getValue() == Target.ALLOWLIST) {
+                    if (!current.contains(packageName)) {
+                        Update update = updateWhitelist(value, packageName, true, false);
+                        if (update == Update.FAILED) {
+                            rollback = true;
+                            return false;
+                        }
+                        if (update == Update.CHANGED) addedBySync.add(packageName);
+                    } else {
+                        synchronized (LOCK) {
+                            managedPackages.add(packageName);
+                        }
                     }
-                    if (update == Update.CHANGED) addedBySync.add(packageName);
                 }
             }
             for (String packageName : current) {
@@ -246,9 +307,12 @@ public final class BatteryOptimizationService {
                     rollback = true;
                     return true;
                 }
-                if (!targets.containsKey(packageName) && managedBefore.contains(packageName)
+                Target target = targets.get(packageName);
+                if (target == Target.ALLOWLIST || target == Target.UNKNOWN) continue;
+                boolean explicitRemove = target == Target.OPTIMIZE;
+                if ((explicitRemove || managedBefore.contains(packageName))
                         && Boolean.FALSE.equals(isSystemAppAcrossUsers(packageName))) {
-                    Update update = updateWhitelist(value, packageName, false);
+                    Update update = updateWhitelist(value, packageName, false, explicitRemove);
                     if (update == Update.FAILED) {
                         rollback = true;
                         return false;
@@ -278,6 +342,7 @@ public final class BatteryOptimizationService {
             boolean rerun;
             synchronized (LOCK) {
                 syncing = false;
+                LOCK.notifyAll();
                 rerun = syncPending && isTakeoverEnabled()
                         && (generation != syncGeneration || (!rollback && !cancelled));
                 syncPending = false;
@@ -307,15 +372,17 @@ public final class BatteryOptimizationService {
         return settings == null ? null : ApplicationSettings.ensureInitialized(settings).batteryOptimizationApps;
     }
 
-    enum Target { ALLOWLIST, UNKNOWN }
+    enum Target { ALLOWLIST, OPTIMIZE, UNKNOWN }
 
     // DeviceIdleController applies one allowlist entry per package across all users.
+    // Precedence across users: ALLOWLIST > UNKNOWN (lookup failure on exemption) > OPTIMIZE.
     static Map<String, Target> getTargets(Map<String, Boolean> configured, String onlyPackage,
                                           BiFunction<String, Integer, Boolean> isSystemApp) {
         Map<String, Target> targets = new HashMap<>();
         for (Map.Entry<String, Boolean> entry : configured.entrySet()) {
-            if (!Boolean.FALSE.equals(entry.getValue()) || entry.getKey() == null) continue;
+            Boolean enabled = entry.getValue();
             String key = entry.getKey();
+            if (enabled == null || key == null) continue;
             int separator = key.lastIndexOf('#');
             String packageName = separator < 0 ? key : key.substring(0, separator);
             if (packageName.isEmpty() || (onlyPackage != null && !onlyPackage.equals(packageName))
@@ -328,10 +395,14 @@ public final class BatteryOptimizationService {
                 userId = -1;
             }
             Boolean systemApp = userId < 0 ? null : isSystemApp.apply(packageName, userId);
-            if (systemApp == null) {
-                targets.put(packageName, Target.UNKNOWN);
-            } else if (!systemApp) {
-                targets.put(packageName, Target.ALLOWLIST);
+            if (Boolean.FALSE.equals(enabled)) {
+                if (systemApp == null) {
+                    targets.put(packageName, Target.UNKNOWN);
+                } else if (!systemApp) {
+                    targets.put(packageName, Target.ALLOWLIST);
+                }
+            } else if (Boolean.FALSE.equals(systemApp) && !targets.containsKey(packageName)) {
+                targets.put(packageName, Target.OPTIMIZE);
             }
         }
         return targets;
@@ -366,15 +437,16 @@ public final class BatteryOptimizationService {
                 || (info.flags & (ApplicationInfo.FLAG_SYSTEM | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0;
     }
 
-    private enum Update { CHANGED, UNCHANGED, FAILED }
+    enum Update { CHANGED, UNCHANGED, FAILED }
 
-    private static Update updateWhitelist(Object value, String packageName, boolean allowlisted) {
+    static Update updateWhitelist(Object value, String packageName, boolean allowlisted, boolean explicitRemove) {
         synchronized (LOCK) {
             if (!isTakeoverEnabled() || controller != value) return Update.FAILED;
             Set<String> before = getUserWhitelist(value);
             if (before == null) return Update.FAILED;
             boolean wasAllowlisted = before.contains(packageName);
-            if (wasAllowlisted == allowlisted || (!allowlisted && !managedPackages.contains(packageName))) {
+            if (wasAllowlisted == allowlisted
+                    || (!allowlisted && !explicitRemove && !managedPackages.contains(packageName))) {
                 return Update.UNCHANGED;
             }
             try {

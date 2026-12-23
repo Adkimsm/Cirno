@@ -142,7 +142,7 @@ object AppListRepository {
             )
         } else null
         apps.forEachIndexed { index, app ->
-            app.idle = states?.getOrNull(index) == BatteryOptimizationBinderFacade.BATTERY_OPTIMIZATION_ENABLED
+            app.idle = states?.getOrNull(index) == BatteryOptimizationBinderFacade.BATTERY_OPTIMIZATION_DISABLED
         }
         val sorted = apps.sortedWith(compareBy<AppItem> { priority(it) }
             .thenBy { it.appName.lowercase(Locale.ROOT) })
@@ -178,7 +178,8 @@ object AppListRepository {
     private fun priority(app: AppItem): Int = when {
         app.white -> 0
         app.backgroundPlay || app.locationCheck != 0 || app.networkCheck || app.networkSpeedEnabled
-            || app.processConfig || app.blockAutostart || AppConfigs.isValidBackgroundOomAdj(app.backgroundOomAdj) -> 1
+            || app.processConfig || app.blockAutostart || app.idle
+            || AppConfigs.isValidBackgroundOomAdj(app.backgroundOomAdj) -> 1
         app.black -> 2
         else -> 3
     }

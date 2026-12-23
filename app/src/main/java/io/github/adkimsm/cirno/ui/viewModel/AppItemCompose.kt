@@ -30,10 +30,10 @@ fun AppItemCompose(
     app: AppItem,
 ) {
     val icon = rememberAppListIcon(app)
-    val configured = app.black || app.white || app.backgroundPlay || app.locationCheck != 0
+    val hasPrimaryBadge = app.black || app.white || app.backgroundPlay || app.locationCheck != 0
         || app.networkCheck || app.networkSpeedEnabled || app.processConfig || app.blockAutostart
-        || app.idle
         || AppConfigs.isValidBackgroundOomAdj(app.backgroundOomAdj)
+    val configured = hasPrimaryBadge || app.idle
     var subtitle: String? = null
     var subtitleColor = Color(60, 179, 113)
     if (configured) {
@@ -41,8 +41,8 @@ fun AppItemCompose(
             subtitle = stringResource(R.string.direct_app)
         else if (app.backgroundLevel == 2)
             subtitle = stringResource(R.string.foreground_service)
-        else if (app.idle)
-            subtitle = stringResource(R.string.battery_opt)
+        else if (app.idle && hasPrimaryBadge)
+            subtitle = stringResource(R.string.battery_opt_exempt)
     }
 
     CustomBasicComponent(
@@ -72,6 +72,7 @@ fun AppItemCompose(
                         app.processConfig -> stringResource(R.string.process)
                         app.blockAutostart -> stringResource(R.string.block_autostart)
                         AppConfigs.isValidBackgroundOomAdj(app.backgroundOomAdj) -> stringResource(R.string.background_oom_level_badge, app.backgroundOomAdj)
+                        app.idle -> stringResource(R.string.battery_opt_exempt)
                         else -> stringResource(R.string.other_config)
                     },
                     backgroundColor = when {

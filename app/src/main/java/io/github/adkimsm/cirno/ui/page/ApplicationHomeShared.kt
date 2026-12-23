@@ -30,6 +30,18 @@ import io.github.adkimsm.cirno.ui.utils.HookStatusRepository
 import io.github.adkimsm.cirno.ui.utils.PackageEventMonitor
 import io.github.adkimsm.cirno.ui.utils.RootConfigSaveScope
 import io.github.adkimsm.cirno.utils.PKGUtils
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
+
+private val batteryOptimizationChangeIds = ConcurrentHashMap<String, AtomicLong>()
+
+private fun batteryOptimizationKey(packageName: String, userId: Int): String = "$packageName#$userId"
+
+private fun nextBatteryOptimizationChangeId(key: String): Long =
+    batteryOptimizationChangeIds.computeIfAbsent(key) { AtomicLong(0L) }.incrementAndGet()
+
+private fun currentBatteryOptimizationChangeId(key: String): Long =
+    batteryOptimizationChangeIds[key]?.get() ?: 0L
 
 /**
  * 两套 UI（MiuiX / Material）应用配置页共享的状态与业务逻辑。
@@ -67,7 +79,6 @@ class AppConfigStateHolder(
     val batteryOptimizationDiffers: Boolean
         get() = effectiveBatteryOptimization?.let { it != batteryOptimizationEnabled } == true
     var batteryOptimizationUpdating by mutableStateOf(false)
-    private var batteryOptimizationChangeId = 0L
     val batteryOptimizationTakeoverEnabled: Boolean
         get() = GlobalSettings.BATTERY_OPT_MODE_APP == GlobalVars.globalSettings?.batteryOptimizationMode
     var backgroundPlay by mutableStateOf(AppConfigs.isBackgroundPlayAllowed(packageName, userId))
@@ -217,7 +228,8 @@ class AppConfigStateHolder(
     fun onBatteryOptimizationChanged(enabled: Boolean, errorText: String) {
         if (isSystemApp != false || !batteryOptimizationTakeoverEnabled
             || batteryOptimizationUnknown || batteryOptimizationUpdating) return
-        val changeId = ++batteryOptimizationChangeId
+        val key = batteryOptimizationKey(packageName, userId)
+        val changeId = nextBatteryOptimizationChangeId(key)
         val previous = AppConfigs.getBatteryOptimizationPreference(packageName, userId)
         batteryOptimizationUpdating = true
         batteryOptimizationEnabled = enabled
@@ -225,7 +237,10 @@ class AppConfigStateHolder(
         RootConfigSaveScope.saveApplicationSettingsAndThen(
             errorText,
             onSuccess = {
-                if (changeId != batteryOptimizationChangeId) return@saveApplicationSettingsAndThen
+                if (changeId != currentBatteryOptimizationChangeId(key)) {
+                    batteryOptimizationUpdating = false
+                    return@saveApplicationSettingsAndThen
+                }
                 if (!batteryOptimizationTakeoverEnabled) {
                     batteryOptimizationUpdating = false
                     return@saveApplicationSettingsAndThen
@@ -239,8 +254,8 @@ class AppConfigStateHolder(
                     }
                     val effective = readEffectiveBatteryOptimization()
                     withContext(Dispatchers.Main) {
-                        if (changeId != batteryOptimizationChangeId) return@withContext
                         batteryOptimizationUpdating = false
+                        if (changeId != currentBatteryOptimizationChangeId(key)) return@withContext
                         if (!batteryOptimizationTakeoverEnabled) return@withContext
                         effectiveBatteryOptimization = effective
                         if (!success) {
@@ -254,10 +269,10 @@ class AppConfigStateHolder(
                 }
             },
             onFailed = { error ->
-                if (changeId != batteryOptimizationChangeId) return@saveApplicationSettingsAndThen
+                batteryOptimizationUpdating = false
+                if (changeId != currentBatteryOptimizationChangeId(key)) return@saveApplicationSettingsAndThen
                 batteryOptimizationEnabled = previous ?: true
                 AppConfigs.setBatteryOptimizationEnabled(packageName, userId, previous)
-                batteryOptimizationUpdating = false
                 showToast(error)
             },
         )

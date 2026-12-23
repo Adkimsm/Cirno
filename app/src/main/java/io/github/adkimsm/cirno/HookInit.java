@@ -127,6 +127,7 @@ public class HookInit extends XposedModule {
         state.put("systemUIHooksStarted", systemUIHooksStarted);
         state.put("activityManagerService", ActivityManagerService.getInstance());
         state.put("batteryOptimizationController", BatteryOptimizationService.getController());
+        state.put("batteryOptimizationManagedPackages", BatteryOptimizationService.saveManagedPackages());
         state.put("cachedAppOptimizer", CachedAppOptimizer.getInstance());
         state.put("greezeManagerService", GreezeManagerServiceWrapper.getInstance());
         state.put("networkManagementClassLoader", NetworkManagementService.getHostClassLoader());
@@ -262,6 +263,7 @@ public class HookInit extends XposedModule {
     private void restoreSystemServerState(Map<?, ?> state) {
         ActivityManagerService.restoreInstance(state.get("activityManagerService"));
         BatteryOptimizationService.setController(state.get("batteryOptimizationController"));
+        BatteryOptimizationService.restoreManagedPackages(state.get("batteryOptimizationManagedPackages"));
         CachedAppOptimizer.restoreInstance(state.get("cachedAppOptimizer"));
         GreezeManagerServiceWrapper.restoreInstance(state.get("greezeManagerService"));
         ForceAppStandbyListener.restoreInstance(state.get("forceAppStandbyListener"));

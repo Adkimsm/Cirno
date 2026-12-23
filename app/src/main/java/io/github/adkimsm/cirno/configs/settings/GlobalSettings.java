@@ -37,7 +37,7 @@ public class GlobalSettings {
             settings.batteryOptimizationMode = BATTERY_OPT_MODE_DISABLED;
         } else if (!BATTERY_OPT_MODE_APP.equals(settings.batteryOptimizationMode)
                 && !BATTERY_OPT_MODE_DISABLED.equals(settings.batteryOptimizationMode)) {
-            settings.batteryOptimizationMode = BATTERY_OPT_MODE_APP;
+            settings.batteryOptimizationMode = BATTERY_OPT_MODE_DISABLED;
         }
         if (!FREEZER_MODE_FROZEN.equals(settings.freezerMode) && !FREEZER_MODE_UID.equals(settings.freezerMode)) {
             settings.freezerMode = FREEZER_MODE_UID;
