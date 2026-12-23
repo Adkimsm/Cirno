@@ -135,7 +135,7 @@ public final class BatteryOptimizationService {
             return BatteryOptimizationState.UNKNOWN;
         }
         try {
-            Set<String> whitelist = getUserWhitelist(value);
+            Set<String> whitelist = getEffectiveWhitelist(value);
             if (whitelist == null) return BatteryOptimizationState.UNKNOWN;
             return whitelist.contains(packageName)
                     ? BatteryOptimizationState.DISABLED : BatteryOptimizationState.ENABLED;
@@ -156,7 +156,7 @@ public final class BatteryOptimizationService {
         java.util.Arrays.fill(states, -1);
         Object value = controller;
         if (value == null) return states;
-        Set<String> whitelist = getUserWhitelist(value);
+        Set<String> whitelist = getEffectiveWhitelist(value);
         if (whitelist == null) return states;
         for (int i = 0; i < states.length; i++) {
             String pkg = packageNames.get(i);
@@ -539,18 +539,47 @@ public final class BatteryOptimizationService {
                 + ": DeviceIdleController whitelist broadcast intent not ready (before PHASE_SYSTEM_SERVICES_READY)");
     }
 
+    private static Set<String> getEffectiveWhitelist(Object value) {
+        synchronized (value) {
+            Set<String> userWhitelist = readWhitelistMapKeysLocked(value, "mPowerSaveWhitelistUserApps", true);
+            if (userWhitelist == null) return null;
+            Set<String> systemWhitelist = readWhitelistMapKeysLocked(value, "mPowerSaveWhitelistApps", false);
+            if (systemWhitelist != null) {
+                userWhitelist.addAll(systemWhitelist);
+            }
+            return userWhitelist;
+        }
+    }
+
     private static Set<String> getUserWhitelist(Object value) {
+        synchronized (value) {
+            return readWhitelistMapKeysLocked(value, "mPowerSaveWhitelistUserApps", true);
+        }
+    }
+
+    private static Set<String> readWhitelistMapKeysLocked(Object value, String fieldName, boolean required) {
         try {
-            Object field = CakeReflection.getObjectField(value, "mPowerSaveWhitelistUserApps");
+            if (!required && CakeReflection.findFieldIfExists(value.getClass(), fieldName) == null) {
+                return null;
+            }
+            Object field = CakeReflection.getObjectField(value, fieldName);
+            if (field == null) {
+                if (required) Log.w("Failed to read battery optimization whitelist field=" + fieldName + ": null");
+                return null;
+            }
             Object keys = CakeReflection.callMethod(field, "keySet");
             Set<String> result = new HashSet<>();
             if (keys instanceof Set<?>) {
                 for (Object key : (Set<?>) keys) if (key instanceof String) result.add((String) key);
                 return result;
             }
-            Log.w("Failed to read battery optimization user whitelist: keySet unavailable");
+            if (required) {
+                Log.w("Failed to read battery optimization whitelist field=" + fieldName + ": keySet unavailable");
+            }
         } catch (Throwable e) {
-            Log.w("Failed to read battery optimization user whitelist", e);
+            if (required) {
+                Log.w("Failed to read battery optimization whitelist field=" + fieldName, e);
+            }
         }
         return null;
     }

@@ -155,7 +155,7 @@ public class PackageUtils {
                 item.backgroundOomAdj = AppConfigs.getBackgroundOomAdj(pkg, item.userId);
             item.processConfig = !AppConfigs.getExcludedProcesses(pkg, item.userId).isEmpty()
                     || !AppConfigs.getKilledProcesses(pkg, item.userId).isEmpty();
-            boolean takeoverEnabled = GlobalVars.globalSettings != null
+            boolean takeoverEnabled = !system && GlobalVars.globalSettings != null
                     && GlobalSettings.BATTERY_OPT_MODE_APP.equals(GlobalVars.globalSettings.batteryOptimizationMode);
             BatteryOptimizationBinderFacade batteryBinder = takeoverEnabled ? BatteryOptimizationBinder.getInstance() : null;
             int batteryOptimizationState = batteryBinder == null

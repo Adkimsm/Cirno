@@ -136,13 +136,16 @@ object AppListRepository {
             }
         }
         val metadataMs = SystemClock.elapsedRealtime() - started - inventoryMs
-        val states = if (GlobalSettings.BATTERY_OPT_MODE_APP == GlobalVars.globalSettings?.batteryOptimizationMode) {
-            BatteryOptimizationBinder.getInstance()?.getBatteryOptimizationStates(
-                apps.map { it.packageName }, apps.map { it.userId }.toIntArray(),
+        val userApps = if (GlobalSettings.BATTERY_OPT_MODE_APP == GlobalVars.globalSettings?.batteryOptimizationMode) {
+            apps.filter { !it.systemApp }
+        } else emptyList()
+        if (userApps.isNotEmpty()) {
+            val states = BatteryOptimizationBinder.getInstance()?.getBatteryOptimizationStates(
+                userApps.map { it.packageName }, userApps.map { it.userId }.toIntArray(),
             )
-        } else null
-        apps.forEachIndexed { index, app ->
-            app.idle = states?.getOrNull(index) == BatteryOptimizationBinderFacade.BATTERY_OPTIMIZATION_DISABLED
+            userApps.forEachIndexed { index, app ->
+                app.idle = states?.getOrNull(index) == BatteryOptimizationBinderFacade.BATTERY_OPTIMIZATION_DISABLED
+            }
         }
         val sorted = apps.sortedWith(compareBy<AppItem> { priority(it) }
             .thenBy { it.appName.lowercase(Locale.ROOT) })

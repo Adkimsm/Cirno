@@ -162,6 +162,20 @@ public class BatteryOptimizationServiceTest {
     }
 
     @Test
+    public void systemWhitelistAppIsReportedAsDisabled() throws Exception {
+        SystemWhitelistController controller = new SystemWhitelistController();
+        controller.mPowerSaveWhitelistApps.put("com.miui.face", 1000);
+        controller.mPowerSaveWhitelistUserApps.put("app.user.allowlisted", 10001);
+        setController(controller);
+
+        assertEquals(BatteryOptimizationService.BatteryOptimizationState.DISABLED,
+                BatteryOptimizationService.getBatteryOptimizationState("com.miui.face", 0));
+        assertArrayEquals(new int[]{0, 0, 1}, BatteryOptimizationService.getBatteryOptimizationStates(
+                List.of("com.miui.face", "app.user.allowlisted", "app.user.optimized"),
+                new int[]{0, 0, 0}));
+    }
+
+    @Test
     public void globalSettingsUnknownModeFallsBackToDisabled() {
         GlobalSettings nullMode = new GlobalSettings();
         nullMode.batteryOptimizationMode = null;
@@ -193,7 +207,7 @@ public class BatteryOptimizationServiceTest {
         return field.get(null);
     }
 
-    public static final class Controller {
+    public static class Controller {
         public final CountingWhitelist mPowerSaveWhitelistUserApps = new CountingWhitelist();
 
         public void addPowerSaveWhitelistAppsInternal(List<String> packages) {
@@ -205,6 +219,10 @@ public class BatteryOptimizationServiceTest {
         public void removePowerSaveWhitelistAppInternal(String packageName) {
             mPowerSaveWhitelistUserApps.remove(packageName);
         }
+    }
+
+    public static final class SystemWhitelistController extends Controller {
+        public final CountingWhitelist mPowerSaveWhitelistApps = new CountingWhitelist();
     }
 
     public static final class CountingWhitelist extends HashMap<String, Integer> {
