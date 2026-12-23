@@ -1,12 +1,13 @@
 package io.github.adkimsm.cirno.ui.navigation3
 
-import androidx.navigation3.runtime.NavKey
 import kotlinx.serialization.Serializable
+import top.yukonga.miuix.kmp.nav.core.NavKey
 
 /**
- * Type-safe navigation keys for Navigation3.
- * Each destination is a NavKey (data object/data class) and can be saved/restored in the back stack.
+ * Type-safe navigation keys for miuix-nav.
+ * Each destination is a NavKey (data object/data class).
  */
+@Serializable
 sealed interface Route : NavKey {
     @Serializable
     data object Main : Route

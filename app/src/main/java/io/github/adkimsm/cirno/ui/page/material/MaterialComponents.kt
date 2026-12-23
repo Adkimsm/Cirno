@@ -460,7 +460,7 @@ private fun rememberEndAlignedMenuPositionProvider(): DropdownMenuPopupPositionP
     remember { EndAlignedMenuPositionProvider() }
 
 private class EndAlignedMenuPositionProvider : DropdownMenuPopupPositionProvider {
-    override val transformOriginState = mutableStateOf(TransformOrigin.Center)
+    override val transformOrigin: TransformOrigin = TransformOrigin.Center
 
     override fun calculatePosition(
         anchorBounds: IntRect,

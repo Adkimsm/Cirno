@@ -60,7 +60,11 @@ val generatedAssetsDir = layout.buildDirectory.dir("generated/hookFingerprint/as
 
 configure<ApplicationExtension> {
     namespace = "io.github.adkimsm.cirno"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 2
+        }
+    }
     val buildTime = SimpleDateFormat("yyyyMMddHHmm", Locale.US).apply {
         timeZone = TimeZone.getTimeZone("UTC")
     }.format(Date())
@@ -117,24 +121,21 @@ dependencies {
     compileOnly(libs.lombok)
     annotationProcessor(libs.lombok)
     implementation(libs.commons.lang3)
-    implementation(libs.chrisbanes.haze)
-    implementation("androidx.navigation3:navigation3-runtime:1.1.4")
-    implementation("androidx.navigation3:navigation3-runtime-android:1.1.4")
-    implementation("androidx.navigationevent:navigationevent-compose:1.1.2")
-    implementation("io.github.kyant0:backdrop:1.0.6")
+    implementation("androidx.navigationevent:navigationevent-compose:1.2.0")
+    implementation("io.github.kyant0:backdrop:2.0.2")
     implementation("com.google.accompanist:accompanist-drawablepainter:0.37.3")
     implementation("androidx.compose.material:material-icons-extended:1.7.8")
-    implementation("androidx.compose.material3:material3:1.5.0-alpha20")
-    implementation("androidx.compose.material3:material3-window-size-class:1.5.0-alpha20")
+    implementation("androidx.compose.material3:material3:1.5.0")
+    implementation("androidx.compose.material3:material3-window-size-class:1.5.0")
     implementation("com.kongzue.dialogx:DialogX:0.0.49")
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(libs.materialkolor)
-    implementation("top.yukonga.miuix.kmp:miuix-ui:0.9.3")
-    implementation("top.yukonga.miuix.kmp:miuix-icons:0.9.3")
-    implementation("top.yukonga.miuix.kmp:miuix-preference:0.9.3")
+    implementation("top.yukonga.miuix.kmp:miuix-ui:0.9.4")
+    implementation("top.yukonga.miuix.kmp:miuix-icons:0.9.4")
+    implementation("top.yukonga.miuix.kmp:miuix-preference:0.9.4")
     implementation("top.yukonga.miuix.kmp:miuix-blur:0.9.0")
-    implementation("top.yukonga.miuix.kmp:miuix-navigation3-ui:0.9.3")
+    implementation("top.yukonga.miuix.kmp:miuix-nav:0.9.4")
     testImplementation(libs.junit)
     testImplementation(libs.api)
 

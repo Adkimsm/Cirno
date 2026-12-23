@@ -40,7 +40,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -61,11 +60,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.navigation3.runtime.NavKey
-import androidx.navigation3.runtime.entryProvider
-import androidx.navigation3.runtime.rememberDecoratedNavEntries
-import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
-import androidx.navigation3.ui.NavDisplay
 import com.kyant.backdrop.backdrops.layerBackdrop
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -124,6 +118,8 @@ import top.yukonga.miuix.kmp.icon.extended.File
 import top.yukonga.miuix.kmp.icon.extended.HorizontalSplit
 import top.yukonga.miuix.kmp.icon.extended.Settings
 import top.yukonga.miuix.kmp.icon.extended.Tasks
+import top.yukonga.miuix.kmp.nav.core.NavDisplay
+import top.yukonga.miuix.kmp.nav.core.navBackStackOf
 import top.yukonga.miuix.kmp.squircle.squircleClip
 import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
 import top.yukonga.miuix.kmp.blur.isRenderEffectSupported
@@ -186,7 +182,7 @@ fun AppContent(
         mainPagerState.syncPage()
     }
 
-    val backStack = remember { mutableStateListOf<NavKey>().apply { add(Route.Main) } }
+    val backStack = remember { navBackStackOf(Route.Main) }
     val navigator = remember { Navigator(backStack) }
 
     val navigationItems = remember {
@@ -221,35 +217,28 @@ fun AppContent(
         LocalIsWideScreen provides isWideScreen,
         LocalImageBackdrop provides imageBackdrop,
     ) {
-        val entryProvider = rememberSharedNavigationEntries(
-            backStack = backStack,
-            mainContent = {
-                Home(
-                    padding = padding,
-                    navigationItems = navigationItems,
-                    mainPagerState = mainPagerState,
-                    showRootDialog = showRootDialog
-                )
-            },
-            aboutContent = { AboutPage(padding = padding) },
-            logContent = { LogPage(padding = padding) },
-        )
-
-        val entries = rememberDecoratedNavEntries(
-            backStack = backStack,
-            entryDecorators = listOf(rememberSaveableStateHolderNavEntryDecorator()),
-            entryProvider = entryProvider,
-        )
-
         val transitionEffects = rememberSharedTransitionEffects(appState)
 
         Box(modifier = Modifier.fillMaxSize()) {
             MiuixBackground(imageBackdrop = imageBackdrop) {
                 NavDisplay(
-                    entries = entries,
+                    backStack = backStack,
                     onBack = { navigator.pop() },
-                    transitionEffects = transitionEffects,
-                )
+                    effects = transitionEffects,
+                ) {
+                    sharedNavigationEntries(
+                        mainContent = {
+                            Home(
+                                padding = padding,
+                                navigationItems = navigationItems,
+                                mainPagerState = mainPagerState,
+                                showRootDialog = showRootDialog,
+                            )
+                        },
+                        aboutContent = { AboutPage(padding = padding) },
+                        logContent = { LogPage(padding = padding) },
+                    )
+                }
             }
         }
     }

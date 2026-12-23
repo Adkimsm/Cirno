@@ -4,7 +4,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.navigation3.ui.NavDisplayTransitionEffects
+import top.yukonga.miuix.kmp.nav.core.NavDisplayEffects
+import top.yukonga.miuix.kmp.nav.core.rememberNavSystemCornerRadius
 import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
@@ -34,18 +35,19 @@ fun rememberMainPagerBackEnabled(selectedPage: Int, navigator: Navigator): Boole
 }
 
 @Composable
-fun rememberSharedTransitionEffects(appState: AppState): NavDisplayTransitionEffects {
+fun rememberSharedTransitionEffects(appState: AppState): NavDisplayEffects {
+    val cornerClipRadius = rememberNavSystemCornerRadius()
     return remember(
         appState.enableCornerClip,
+        cornerClipRadius,
         appState.enableDim,
         appState.blockInputDuringTransition,
-        appState.popDirectionFollowsSwipeEdge,
     ) {
-        NavDisplayTransitionEffects(
+        NavDisplayEffects(
             enableCornerClip = appState.enableCornerClip,
+            cornerClipRadius = cornerClipRadius,
             dimAmount = if (appState.enableDim) 0.5f else 0f,
             blockInputDuringTransition = appState.blockInputDuringTransition,
-            popDirectionFollowsSwipeEdge = appState.popDirectionFollowsSwipeEdge,
         )
     }
 }

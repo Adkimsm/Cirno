@@ -37,7 +37,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -46,11 +45,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
-import androidx.navigation3.runtime.NavKey
-import androidx.navigation3.runtime.entryProvider
-import androidx.navigation3.runtime.rememberDecoratedNavEntries
-import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
-import androidx.navigation3.ui.NavDisplay
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.job
@@ -70,6 +64,8 @@ import io.github.adkimsm.cirno.ui.page.material.MaterialMonitorPage
 import io.github.adkimsm.cirno.ui.page.material.MaterialSettingsPage
 import io.github.adkimsm.cirno.ui.utils.AppContext
 import io.github.adkimsm.cirno.ui.utils.shouldShowSplitPane
+import top.yukonga.miuix.kmp.nav.core.NavDisplay
+import top.yukonga.miuix.kmp.nav.core.navBackStackOf
 
 private data class MaterialNavItem(
     val label: String,
@@ -89,7 +85,7 @@ fun MaterialAppContent(
         mainPagerState.syncPage()
     }
 
-    val backStack = remember { mutableStateListOf<NavKey>().apply { add(Route.Main) } }
+    val backStack = remember { navBackStackOf(Route.Main) }
     val navigator = remember { Navigator(backStack) }
     val isWideScreen = shouldShowSplitPane()
     val navigationItems = remember(active) {
@@ -118,36 +114,29 @@ fun MaterialAppContent(
         LocalMainPagerState provides rememberMainPagerState(pagerState),
         LocalIsWideScreen provides isWideScreen,
     ) {
-        val entryProvider = rememberSharedNavigationEntries(
-            backStack = backStack,
-            mainContent = {
-                MaterialHome(
-                    padding = padding,
-                    navigationItems = navigationItems,
-                    mainPagerState = mainPagerState,
-                    settingsPageIndex = settingsPageIndex,
-                )
-            },
-            aboutContent = { MaterialAboutPage(padding = padding) },
-            logContent = { MaterialLogPage(padding = padding) },
-        )
-
-        val entries = rememberDecoratedNavEntries(
-            backStack = backStack,
-            entryDecorators = listOf(rememberSaveableStateHolderNavEntryDecorator()),
-            entryProvider = entryProvider,
-        )
-
         val appState = LocalAppState.current
         val transitionEffects = rememberSharedTransitionEffects(appState)
 
         Box(modifier = Modifier.fillMaxSize()) {
             Surface(color = MaterialTheme.colorScheme.surface) {
                 NavDisplay(
-                    entries = entries,
+                    backStack = backStack,
                     onBack = { navigator.pop() },
-                    transitionEffects = transitionEffects,
-                )
+                    effects = transitionEffects,
+                ) {
+                    sharedNavigationEntries(
+                        mainContent = {
+                            MaterialHome(
+                                padding = padding,
+                                navigationItems = navigationItems,
+                                mainPagerState = mainPagerState,
+                                settingsPageIndex = settingsPageIndex,
+                            )
+                        },
+                        aboutContent = { MaterialAboutPage(padding = padding) },
+                        logContent = { MaterialLogPage(padding = padding) },
+                    )
+                }
             }
         }
     }
