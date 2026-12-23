@@ -5,7 +5,7 @@ plugins {
 }
 
 configure<ApplicationExtension> {
-    namespace = "nep.timeline.cirno.probe"
+    namespace = "io.github.adkimsm.cirno.probe"
     compileSdk = 37
     defaultConfig {
         minSdk = 31
@@ -17,11 +17,11 @@ configure<ApplicationExtension> {
     productFlavors {
         create("caller") {
             dimension = "role"
-            applicationId = "nep.timeline.cirno.probe.caller"
+            applicationId = "io.github.adkimsm.cirno.probe.caller"
         }
         create("target") {
             dimension = "role"
-            applicationId = "nep.timeline.cirno.probe.target"
+            applicationId = "io.github.adkimsm.cirno.probe.target"
         }
     }
     compileOptions {

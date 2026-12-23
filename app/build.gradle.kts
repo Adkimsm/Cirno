@@ -19,8 +19,8 @@ plugins {
 // 与 assets/hook_fingerprint.txt（onHotReloading 从新 APK 读取"新代码指纹"）。
 // 范围含 .java/.kt 源码与 .aidl（binder 契约改动也需热重载），排除 ui/ 子目录。
 fun computeHookFingerprint(): String {
-    val hookRoot = layout.projectDirectory.dir("src/main/java/nep/timeline/cirno")
-    val aidlRoot = layout.projectDirectory.dir("src/main/aidl/nep/timeline/cirno")
+    val hookRoot = layout.projectDirectory.dir("src/main/java/io/github/adkimsm/cirno")
+    val aidlRoot = layout.projectDirectory.dir("src/main/aidl/io/github/adkimsm/cirno")
     val libreRoot = rootProject.layout.projectDirectory.dir("librekernel/src")
     val files = mutableListOf<Pair<String, java.io.File>>()
 
@@ -59,7 +59,7 @@ val hookFingerprint = computeHookFingerprint()
 val generatedAssetsDir = layout.buildDirectory.dir("generated/hookFingerprint/assets")
 
 configure<ApplicationExtension> {
-    namespace = "nep.timeline.cirno"
+    namespace = "io.github.adkimsm.cirno"
     compileSdk = 37
     val buildTime = SimpleDateFormat("yyyyMMddHHmm", Locale.US).apply {
         timeZone = TimeZone.getTimeZone("UTC")
