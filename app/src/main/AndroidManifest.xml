@@ -17,7 +17,7 @@
 
         <provider
             android:name="androidx.core.content.FileProvider"
-            android:authorities="nep.timeline.cirno.fileprovider"
+            android:authorities="io.github.adkimsm.cirno.fileprovider"
             android:exported="false"
             android:grantUriPermissions="true">
             <meta-data
@@ -41,7 +41,7 @@
 
         <provider
             android:name=".binder.CirnoBinderProvider"
-            android:authorities="nep.timeline.cirno.binder"
+            android:authorities="io.github.adkimsm.cirno.binder"
             android:exported="true" />
     </application>
 </manifest>
