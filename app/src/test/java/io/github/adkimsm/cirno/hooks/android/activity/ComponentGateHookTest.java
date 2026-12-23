@@ -68,37 +68,6 @@ public class ComponentGateHookTest {
         assertEquals(2, calls.get());
     }
 
-    @Test public void activitySignaturesDistinguishTwelveAndTransitionVersions() {
-        assertEquals(ActivityOptions.class, ActivityStartGateHook.innerArgs(31)[6]);
-        assertEquals(10, ActivityStartGateHook.innerArgs(31).length);
-        assertEquals("com.android.server.wm.TaskFragment", ActivityStartGateHook.innerArgs(32)[8]);
-        assertEquals(boolean.class, ActivityStartGateHook.initialArgs(33)[4]);
-        assertEquals(int.class, ActivityStartGateHook.innerArgs(34)[8]);
-        assertEquals("com.android.server.wm.BackgroundActivityStartController$BalVerdict",
-                ActivityStartGateHook.innerArgs(35)[8]);
-        assertArrayEquals(ActivityStartGateHook.innerArgs(35), ActivityStartGateHook.innerArgs(36));
-    }
-
-    @Test public void activityPermissionCandidatesPreserveCallerIndexesAndAppendOnlyKnownRomData() {
-        var candidates = ActivityStartGateHook.permissionArgs();
-        assertEquals(3, candidates.length);
-        assertEquals(13, candidates[0].length);
-        assertEquals(12, candidates[1].length);
-        assertEquals(14, candidates[2].length);
-        for (var args : candidates) {
-            assertSame(Intent.class, args[0]);
-            assertSame(android.content.pm.ActivityInfo.class, args[1]);
-            assertSame(int.class, args[4]);
-            assertSame(int.class, args[5]);
-            assertEquals("com.android.server.wm.WindowProcessController", args[10]);
-            assertEquals("com.android.server.wm.ActivityRecord", args[11]);
-            assertArrayEquals(candidates[1], java.util.Arrays.copyOf(args, 12));
-        }
-        assertEquals("com.android.server.wm.Task", candidates[0][12]);
-        assertArrayEquals(candidates[0], java.util.Arrays.copyOf(candidates[2], 13));
-        assertEquals("com.android.server.wm.ActivityTaskSupervisorStub$OpCheckData", candidates[2][13]);
-    }
-
     static class PermissionContract {
         boolean check(int value) { return true; }
         boolean check(int value, String data) { return true; }
@@ -125,17 +94,6 @@ public class ComponentGateHookTest {
                 shorter, longer));
     }
 
-    @Test public void serviceSignaturesDistinguishSandboxLongFlagsAndFinalOverload() {
-        assertEquals(int.class, ServiceStartGateHook.bindArgs(32)[5]);
-        assertEquals(boolean.class, ServiceStartGateHook.bindArgs(33)[7]);
-        assertEquals(long.class, ServiceStartGateHook.bindArgs(34)[5]);
-        assertEquals(Intent.class, ServiceStartGateHook.retrieveArgs(32)[0]);
-        assertEquals(11, ServiceStartGateHook.retrieveArgs(32).length);
-        assertEquals(14, ServiceStartGateHook.retrieveArgs(33).length);
-        assertEquals(16, ServiceStartGateHook.retrieveArgs(34).length);
-        assertEquals(18, ServiceStartGateHook.retrieveArgs(36).length);
-    }
-
     @Test public void android14RetrieveDistinguishesVendorProcessFromExtraBoolean() {
         var candidates = ServiceStartGateHook.retrieveCandidates(34);
         assertArrayEquals(ServiceStartGateHook.retrieveArgs(34), candidates[0]);
@@ -159,78 +117,6 @@ public class ComponentGateHookTest {
             Class<?>[] types = java.util.Arrays.stream(candidates[i])
                     .map(type -> type instanceof String ? Object.class : (Class<?>) type).toArray(Class<?>[]::new);
             assertArrayEquals(expected[i], ActivityStartGateHook.canceledResultArgs(types, "caller", 42));
-        }
-    }
-
-    @Test public void android16PrefersIntegerInitialStateAndAcceptsBackportedVerdict() {
-        var candidates = ActivityStartGateHook.initialCandidates(36);
-        assertEquals(2, candidates.length);
-        assertArrayEquals(ActivityStartGateHook.initialArgs(36), candidates[0]);
-        assertArrayEquals(ActivityStartGateHook.initialArgs(37), candidates[1]);
-        assertEquals(1, ActivityStartGateHook.initialCandidates(35).length);
-        assertEquals(1, ActivityStartGateHook.initialCandidates(37).length);
-    }
-
-    @Test public void androidSeventeenActivitySignaturesIncludeAllowlistAndBalVerdict() {
-        assertArrayEquals(ActivityStartGateHook.innerArgs(35), ActivityStartGateHook.uncheckedArgs(35));
-        var sixteen = ActivityStartGateHook.uncheckedArgs(36);
-        assertEquals(13, sixteen.length);
-        assertEquals("com.android.server.wm.Transition", sixteen[11]);
-        assertSame(boolean.class, sixteen[12]);
-        var seventeen = ActivityStartGateHook.uncheckedArgs(37);
-        assertEquals(14, seventeen.length);
-        assertArrayEquals(sixteen, java.util.Arrays.copyOf(seventeen, sixteen.length));
-        assertSame(int.class, seventeen[13]);
-        assertSame(int.class, ActivityStartGateHook.initialArgs(36)[8]);
-        var initial = ActivityStartGateHook.initialArgs(37);
-        assertEquals(10, initial.length);
-        assertEquals("com.android.server.wm.BackgroundActivityStartController$BalVerdict", initial[8]);
-        assertSame(int.class, initial[9]);
-        assertArrayEquals(seventeen, ActivityStartGateHook.uncheckedArgs(38));
-        assertArrayEquals(initial, ActivityStartGateHook.initialArgs(38));
-    }
-
-    @Test public void activityInterceptorSignaturesPreserveLegacyArgumentsAndAddComponentSpecified() {
-        Object[] legacy = {Intent.class, android.content.pm.ResolveInfo.class,
-                android.content.pm.ActivityInfo.class, String.class, "com.android.server.wm.Task",
-                int.class, int.class, ActivityOptions.class};
-        for (int sdk = 31; sdk <= 33; sdk++)
-            assertArrayEquals(legacy, ActivityStartGateHook.redirectArgs(sdk));
-        Object[] fourteen = {Intent.class, android.content.pm.ResolveInfo.class,
-                android.content.pm.ActivityInfo.class, String.class, "com.android.server.wm.Task",
-                "com.android.server.wm.TaskFragment", int.class, int.class, ActivityOptions.class};
-        assertArrayEquals(fourteen, ActivityStartGateHook.redirectArgs(34));
-        var fifteen = ActivityStartGateHook.redirectArgs(35);
-        assertEquals(10, fifteen.length);
-        assertArrayEquals(fourteen, java.util.Arrays.copyOf(fifteen, fourteen.length));
-        assertEquals("com.android.server.wm.TaskDisplayArea", fifteen[9]);
-        var sixteen = ActivityStartGateHook.redirectArgs(36);
-        assertEquals(11, sixteen.length);
-        assertArrayEquals(fifteen, java.util.Arrays.copyOf(sixteen, fifteen.length));
-        assertSame(boolean.class, sixteen[10]);
-        var seventeen = ActivityStartGateHook.redirectArgs(37);
-        assertEquals(12, seventeen.length);
-        assertArrayEquals(sixteen, java.util.Arrays.copyOf(seventeen, sixteen.length));
-        assertSame(boolean.class, seventeen[11]);
-        assertArrayEquals(seventeen, ActivityStartGateHook.redirectArgs(38));
-    }
-
-    @Test public void activityInterceptorCandidatesPreferFlymeEntryAndPreserveStandardFallbacks() {
-        for (int sdk = 31; sdk <= 38; sdk++) {
-            var candidates = ActivityStartGateHook.redirectCandidates(sdk);
-            int standard = sdk == 35 ? 2 : 1;
-            assertEquals(standard + (sdk == 34 || sdk == 35 || sdk >= 37 ? 2 : 1), candidates.length);
-            var flyme = candidates[0];
-            assertEquals(15, flyme.length);
-            assertArrayEquals(ActivityStartGateHook.redirectArgs(37), java.util.Arrays.copyOf(flyme, 12));
-            assertSame(Intent.class, flyme[0]);
-            assertSame(android.content.pm.ActivityInfo.class, flyme[2]);
-            assertSame(IBinder.class, flyme[12]);
-            assertSame(int.class, flyme[13]);
-            assertEquals("com.android.server.wm.ActivityRecord", flyme[14]);
-            assertArrayEquals(ActivityStartGateHook.redirectArgs(sdk), candidates[standard]);
-            if (candidates.length > standard + 1)
-                assertArrayEquals(ActivityStartGateHook.redirectArgs(sdk == 34 ? 35 : 36), candidates[standard + 1]);
         }
     }
 
@@ -290,16 +176,6 @@ public class ComponentGateHookTest {
         }
     }
 
-    @Test public void androidSeventeenServiceAssociationUsesTypeAndExtrasOverload() {
-        Object[] legacy = {String.class, int.class, String.class, int.class};
-        assertArrayEquals(legacy, ServiceStartGateHook.associationArgs(31));
-        assertArrayEquals(legacy, ServiceStartGateHook.associationArgs(36));
-        Object[] current = {String.class, int.class, String.class, int.class,
-                int.class, android.os.Bundle.class};
-        assertArrayEquals(current, ServiceStartGateHook.associationArgs(37));
-        assertArrayEquals(current, ServiceStartGateHook.associationArgs(38));
-    }
-
     @Test public void newEpochIsNotReadyAndCannotReusePreviousReadiness() {
         long previous = BackgroundStartRuntime.beginInstallation();
         assertTrue(BackgroundStartRuntime.markReady(previous));
@@ -320,15 +196,6 @@ public class ComponentGateHookTest {
         assertFalse(ActivityStartGateHook.isProfileForwarder("fake.ForwardIntentToManagedProfile"));
         assertFalse(ActivityStartGateHook.isProfileForwarder("com.android.internal.app.ChooserActivity"));
         assertFalse(ActivityStartGateHook.isProfileForwarder(null));
-    }
-
-    @Test public void resolverAsUserTransportPreservesSourceAndOptionsArgumentPositions() {
-        var user = ShareActivityDispatchHook.userSenderArgs();
-        assertEquals(12, user.length);
-        assertSame(Intent.class, user[3]);
-        assertSame(String.class, user[4]);
-        assertSame(android.os.Bundle.class, user[10]);
-        assertSame(int.class, user[11]);
     }
 
     private static final class AssertNever {

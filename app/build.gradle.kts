@@ -70,8 +70,6 @@ configure<ApplicationExtension> {
         targetSdk = 37
         versionCode = 8
         versionName = "${versionCode}-${buildTime}"
-
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     val freezerType = "Cirno"
@@ -139,10 +137,6 @@ dependencies {
     implementation("top.yukonga.miuix.kmp:miuix-navigation3-ui:0.9.3")
     testImplementation(libs.junit)
     testImplementation(libs.api)
-
-    androidTestImplementation(libs.androidx.junit)
-    androidTestImplementation(libs.androidx.espresso.core)
-    androidTestImplementation(libs.api)
 
     val libsuVersion = "6.0.0"
     implementation("com.github.topjohnwu.libsu:core:$libsuVersion")
