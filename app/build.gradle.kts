@@ -72,7 +72,7 @@ configure<ApplicationExtension> {
     defaultConfig {
         minSdk = 31
         targetSdk = 37
-        versionCode = 8
+        versionCode = 9
         versionName = "${versionCode}-${buildTime}"
     }
 
