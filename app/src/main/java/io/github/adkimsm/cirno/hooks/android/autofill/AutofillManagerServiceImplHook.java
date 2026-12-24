@@ -3,6 +3,7 @@ package io.github.adkimsm.cirno.hooks.android.autofill;
 import android.content.pm.ServiceInfo;
 import android.os.Build;
 
+import io.github.adkimsm.cirno.configs.checkers.AppConfigs;
 import io.github.adkimsm.cirno.entity.AppRecord;
 import io.github.adkimsm.cirno.framework.HookTarget;
 import io.github.adkimsm.cirno.framework.MethodHook;
@@ -13,6 +14,7 @@ import io.github.adkimsm.cirno.services.AppService;
 import io.github.adkimsm.cirno.services.FreezerService;
 import io.github.adkimsm.cirno.threads.FreezerHandler;
 import io.github.adkimsm.cirno.utils.AutofillData;
+import io.github.adkimsm.cirno.utils.PKGUtils;
 import io.github.adkimsm.cirno.utils.ReflectUtils;
 
 public class AutofillManagerServiceImplHook extends MethodHook {
@@ -127,12 +129,24 @@ public class AutofillManagerServiceImplHook extends MethodHook {
 
                     AppRecord appRecord = AppService.get(serviceInfo.packageName, userId);
                     if (appRecord == null) {
-                        Log.w("Autofill provider 未找到 AppRecord pkg=" + serviceInfo.packageName + " userId=" + userId);
+                        Log.d("Autofill provider 未找到 AppRecord pkg=" + serviceInfo.packageName + " userId=" + userId);
+                        return;
+                    }
+
+                    if (shouldSkipSystemProvider(appRecord)) {
+                        AppRecord oldApp = AutofillData.currentAutofillApp;
+                        if (oldApp != null && !oldApp.equals(appRecord)) {
+                            AutofillData.currentAutofillApp = null;
+                            if (!AutofillData.hasActiveSession(oldApp)) {
+                                Log.d("Autofill provider 回收旧豁免 app=" + oldApp.getPackageNameWithUser());
+                                FreezerHandler.sendFreezeMessage(oldApp);
+                            }
+                        }
                         return;
                     }
 
                     boolean newSession = AutofillData.putSession(userId, sessionId, appRecord);
-                    Log.i("Autofill session " + (newSession ? "开始" : "更新") + " sessionId=" + sessionId
+                    Log.d("Autofill session " + (newSession ? "开始" : "更新") + " sessionId=" + sessionId
                             + " app=" + appRecord.getPackageNameWithUser() + " activeSessions=" + AutofillData.getSessionCount());
 
                     if (appRecord.equals(AutofillData.currentAutofillApp)) {
@@ -154,6 +168,12 @@ public class AutofillManagerServiceImplHook extends MethodHook {
                 }
             }
         };
+    }
+
+    static boolean shouldSkipSystemProvider(AppRecord appRecord) {
+        return !appRecord.isFrozen()
+                && PKGUtils.isSystemApp(appRecord.getApplicationInfo())
+                && !AppConfigs.isBlackApp(appRecord.getPackageName(), appRecord.getUserId());
     }
 
     private static String formatApp(AppRecord appRecord) {

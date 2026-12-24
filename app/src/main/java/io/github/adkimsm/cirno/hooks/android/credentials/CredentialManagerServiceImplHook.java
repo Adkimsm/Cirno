@@ -2,6 +2,7 @@ package io.github.adkimsm.cirno.hooks.android.credentials;
 
 import android.content.pm.ServiceInfo;
 
+import io.github.adkimsm.cirno.configs.checkers.AppConfigs;
 import io.github.adkimsm.cirno.entity.AppRecord;
 import io.github.adkimsm.cirno.framework.HookTarget;
 import io.github.adkimsm.cirno.framework.MethodHook;
@@ -11,6 +12,7 @@ import io.github.adkimsm.cirno.reflect.CakeReflection;
 import io.github.adkimsm.cirno.services.AppService;
 import io.github.adkimsm.cirno.services.FreezerService;
 import io.github.adkimsm.cirno.utils.CredentialData;
+import io.github.adkimsm.cirno.utils.PKGUtils;
 import io.github.adkimsm.cirno.utils.ReflectUtils;
 
 public class CredentialManagerServiceImplHook extends MethodHook {
@@ -66,12 +68,16 @@ public class CredentialManagerServiceImplHook extends MethodHook {
                     int userId = CakeReflection.getIntField(callback.getThisObject(), "mUserId");
                     AppRecord appRecord = AppService.get(serviceInfo.packageName, userId);
                     if (appRecord == null) {
-                        Log.w("Credential provider 未找到 AppRecord pkg=" + serviceInfo.packageName + " userId=" + userId);
+                        Log.d("Credential provider 未找到 AppRecord pkg=" + serviceInfo.packageName + " userId=" + userId);
+                        return;
+                    }
+
+                    if (shouldSkipSystemProvider(appRecord)) {
                         return;
                     }
 
                     boolean newSession = CredentialData.putSession(userId, providerSession, appRecord);
-                    Log.i("Credential provider session " + (newSession ? "开始" : "更新")
+                    Log.d("Credential provider session " + (newSession ? "开始" : "更新")
                             + " app=" + appRecord.getPackageNameWithUser()
                             + " activeSessions=" + CredentialData.getSessionCount());
 
@@ -83,6 +89,12 @@ public class CredentialManagerServiceImplHook extends MethodHook {
             }
         })
         };
+    }
+
+    static boolean shouldSkipSystemProvider(AppRecord appRecord) {
+        return !appRecord.isFrozen()
+                && PKGUtils.isSystemApp(appRecord.getApplicationInfo())
+                && !AppConfigs.isBlackApp(appRecord.getPackageName(), appRecord.getUserId());
     }
 
 }

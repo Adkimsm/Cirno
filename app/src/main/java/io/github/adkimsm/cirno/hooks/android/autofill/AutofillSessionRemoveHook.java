@@ -50,7 +50,7 @@ public class AutofillSessionRemoveHook extends MethodHook {
                         return;
                     }
 
-                    Log.i("Autofill session 结束 sessionId=" + sessionId
+                    Log.d("Autofill session 结束 sessionId=" + sessionId
                             + " app=" + appRecord.getPackageNameWithUser() + " activeSessions=" + AutofillData.getSessionCount());
 
                     if (AutofillData.hasActiveSession(appRecord)) {
