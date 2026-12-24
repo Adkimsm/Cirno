@@ -4,7 +4,6 @@ import android.os.Build;
 
 import java.lang.reflect.Executable;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -251,13 +250,15 @@ public abstract class MethodHook {
             try {
                 executable.setAccessible(true);
                 out.add(CakeHooker.hook(executable, callback));
-                Log.i(target.label() + " "
-                        + Arrays.toString(executable.getParameterTypes())
-                        + " -> 成功Hook完毕!");
+                Log.i(formatHookedMessage(target.label(), executable.getParameterCount()));
             } catch (Throwable throwable) {
                 reportError(getClass().getSimpleName() + " hook 失败: " + executable, throwable);
             }
         }
+    }
+
+    static String formatHookedMessage(String label, int parameterCount) {
+        return label + " (" + parameterCount + "参) -> 成功Hook完毕!";
     }
 
     private void releaseHandles(List<XposedInterface.HookHandle> releases) {

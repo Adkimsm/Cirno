@@ -36,14 +36,14 @@ public final class ServiceExecutionHook extends MethodHook {
             if (spec.name().equals("requestServiceBindingLocked")) {
                 // unbindFinished can synchronously trigger rebind. Failure of that new
                 // dispatch is internal cleanup, not the original client's acknowledgement.
-                targets.add(HookTarget.resolve(method.toString(), ignored -> List.of(method),
+                targets.add(HookTarget.resolve(method.getDeclaringClass().getName() + "#" + method.getName(), ignored -> List.of(method),
                         executable -> (CakeHooker.ReplacementCallback) chain -> withCaller(caller, null, chain::proceed)));
             }
         }
         for (var spec : ServiceExecutionAdapter.specifications(sdk, adapter.hasDeferredTimeout())) {
             Method method = ServiceExecutionAdapter.resolve(classLoader, spec, sdk);
             if (!XposedInstance.deoptimize(method)) throw new IllegalStateException("deopt: " + spec);
-            targets.add(HookTarget.resolve(method.toString(), ignored -> List.of(method),
+            targets.add(HookTarget.resolve(method.getDeclaringClass().getName() + "#" + method.getName(), ignored -> List.of(method),
                     executable -> (CakeHooker.ReplacementCallback) chain -> intercept(spec, chain)));
         }
         evidence = new ServiceExecutionEvidence(adapter);

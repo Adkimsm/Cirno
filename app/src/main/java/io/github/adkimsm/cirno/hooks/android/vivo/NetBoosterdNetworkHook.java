@@ -122,7 +122,7 @@ public class NetBoosterdNetworkHook extends MethodHook {
                     Log.w("vivo net: " + NET_EVENT_METHOD + " 返回类型不是 void，将不拦截原生解冻");
 
                 if (registerHook(NETWORK_LISTENER_KEY, method, getEventCallback()) != null)
-                    Log.i(NET_EVENT_METHOD + " -> 成功Hook完毕!");
+                    Log.i(NET_EVENT_METHOD + " (" + method.getParameterCount() + "参) -> 成功Hook完毕!");
             } catch (Throwable throwable) {
                 if (!isIgnoreError())
                     Log.e(NET_EVENT_METHOD + " hook 失败", throwable);

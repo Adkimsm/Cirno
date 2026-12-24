@@ -86,7 +86,8 @@ public final class RecordingMonitorHook extends MethodHook {
             methods.add(audioTrackRecorder);
         }
         requiredHandleCount = methods.size();
-        return methods.stream().map(method -> HookTarget.resolve(method.toString(),
+        return methods.stream().map(method -> HookTarget.resolve(
+                method.getDeclaringClass().getName() + "#" + method.getName(),
                 loader -> List.of(method), executable -> switch (method.getName()) {
                     case "trackRecorder" -> track(method == audioTrackRecorder);
                     case "updateSnapshot" -> update();

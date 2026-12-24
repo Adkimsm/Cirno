@@ -39,7 +39,8 @@ public final class ProviderRegistrationHook extends MethodHook {
         for (Method method : methods)
             if (!XposedInstance.deoptimize(method))
                 throw new IllegalStateException("SDK " + sdk + " location deopt failed: " + method);
-        return methods.stream().map(method -> HookTarget.resolve(method.toString(),
+        return methods.stream().map(method -> HookTarget.resolve(
+                method.getDeclaringClass().getName() + "#" + method.getName(),
                 loader -> List.of(method), executable -> {
                     if (method.getName().equals("onRegistrationReplaced"))
                         return replacement(sdk);

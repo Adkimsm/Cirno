@@ -71,10 +71,9 @@ public class FreezerService {
             long remainingProtectionMs = BackgroundStartProtection.remainingMs(appRecord.getPackageName(),
                     appRecord.getUserId(), appRecord, appRecord.getAppState(), epoch);
             if (remainingProtectionMs > 0) {
-                logFreezeSkip(appRecord, "BACKGROUND_START_PROTECTION",
+                logFreezeSkip(appRecord,
                         "延后冻结 " + appRecord.getPackageNameWithUser()
-                                + " (后台启动保护, 剩余" + remainingProtectionMs + "ms)",
-                        true);
+                                + " (后台启动保护, 剩余" + remainingProtectionMs + "ms)");
                 FreezerHandler.sendTemporaryFreezeMessage(appRecord, remainingProtectionMs, "后台启动保护到期");
                 return;
             }
@@ -82,10 +81,9 @@ public class FreezerService {
             long serviceRemaining = ServiceExecutionEvidence.remaining(appRecord);
             if (serviceRemaining > 0) {
                 appRecord.setServiceFreezeDeferred(true);
-                logFreezeSkip(appRecord, "SERVICE_EXECUTION",
+                logFreezeSkip(appRecord,
                         "延后冻结 " + appRecord.getPackageNameWithUser()
-                                + " (服务执行保护, 剩余" + serviceRemaining + "ms)",
-                        true);
+                                + " (服务执行保护, 剩余" + serviceRemaining + "ms)");
                 FreezerHandler.sendTemporaryFreezeMessage(appRecord, serviceRemaining, "服务执行保护到期");
                 return;
             }
@@ -94,42 +92,36 @@ public class FreezerService {
             FreezeExemption exemption = FreezeExemptionChecker.check(appRecord);
             if (exemption != null) {
                 if (exemption == FreezeExemption.NETWORK_SPEED) {
-                    logFreezeSkip(appRecord, exemption.name(),
+                    logFreezeSkip(appRecord,
                             "延后冻结 " + appRecord.getPackageNameWithUser()
-                                    + " (网速传输中, " + TRANSIENT_EXEMPTION_RECHECK_MS + "ms后复检)",
-                            true);
+                                    + " (网速传输中, " + TRANSIENT_EXEMPTION_RECHECK_MS + "ms后复检)");
                     FreezerHandler.sendTemporaryFreezeMessage(appRecord, TRANSIENT_EXEMPTION_RECHECK_MS, "网速复检");
                 } else if (exemption == FreezeExemption.AUDIO) {
-                    logFreezeSkip(appRecord, exemption.name(),
-                            "跳过冻结 " + appRecord.getPackageNameWithUser() + " (播放音频中)",
-                            true);
+                    logFreezeSkip(appRecord,
+                            "跳过冻结 " + appRecord.getPackageNameWithUser() + " (播放音频中)");
                     // Trusted playback is refreshed by player/session events and on-demand
                     // P1.4 deferral; candidate/UNKNOWN states retain their bounded recheck chain.
                 } else if (exemption == FreezeExemption.RECORDING) {
                     long remaining = RecordingEvidence.remainingMs(appRecord);
-                    logFreezeSkip(appRecord, exemption.name(),
+                    logFreezeSkip(appRecord,
                             "延后冻结 " + appRecord.getPackageNameWithUser()
-                                    + " (录音中, " + remaining + "ms后复检)",
-                            true);
+                                    + " (录音中, " + remaining + "ms后复检)");
                     FreezerHandler.sendTemporaryFreezeMessage(appRecord, remaining, "录音复检");
                 } else if (exemption == FreezeExemption.LOCATION) {
                     if (appRecord.getLocationEvidenceSnapshot().expiresAt() != Long.MAX_VALUE) {
                         long remaining = LocationEvidence.remainingMs(appRecord);
-                        logFreezeSkip(appRecord, exemption.name(),
+                        logFreezeSkip(appRecord,
                                 "延后冻结 " + appRecord.getPackageNameWithUser()
-                                        + " (定位中, " + remaining + "ms后复检)",
-                                true);
+                                        + " (定位中, " + remaining + "ms后复检)");
                         FreezerHandler.sendLocationFreezeMessage(appRecord, remaining, "定位复检");
                     } else {
-                        logFreezeSkip(appRecord, exemption.name(),
-                                "跳过冻结 " + appRecord.getPackageNameWithUser() + " (定位中)",
-                                true);
+                        logFreezeSkip(appRecord,
+                                "跳过冻结 " + appRecord.getPackageNameWithUser() + " (定位中)");
                     }
                 } else {
-                    logFreezeSkip(appRecord, exemption.name(),
+                    logFreezeSkip(appRecord,
                             "跳过冻结 " + appRecord.getPackageNameWithUser()
-                                    + " (" + exemptionLabel(exemption) + ")",
-                            isDynamicInfoExemption(exemption));
+                                    + " (" + exemptionLabel(exemption) + ")");
                 }
                 return;
             }
@@ -150,10 +142,9 @@ public class FreezerService {
                             appRecord.getAppState().setAudioStopPending(false);
                         } else {
                             long remaining = Math.max(0L, audioDeadline - nowUptime);
-                            logFreezeSkip(appRecord, "AUDIO_STOP_GRACE",
+                            logFreezeSkip(appRecord,
                                     "延后冻结 " + appRecord.getPackageNameWithUser()
-                                            + " (音频停播宽限, 剩余" + remaining + "ms)",
-                                    true);
+                                            + " (音频停播宽限, 剩余" + remaining + "ms)");
                             FreezerHandler.ensureAudioStopSuccessor(appRecord,
                                     appRecord.getAppState(), audioDeadline, "音频停播");
                             return;
@@ -163,9 +154,8 @@ public class FreezerService {
             }
 
             if (AudioPlaybackEvidence.requestFreezeDefer(appRecord, expectedState)) {
-                logFreezeSkip(appRecord, "AUDIO_DEFER",
-                        "延后冻结 " + appRecord.getPackageNameWithUser() + " (音频状态复核中)",
-                        false);
+                logFreezeSkip(appRecord,
+                        "延后冻结 " + appRecord.getPackageNameWithUser() + " (音频状态复核中)");
                 return;
             }
 
@@ -185,10 +175,9 @@ public class FreezerService {
                         appRecord.getAppState(), epoch);
                 if (protectionRemaining > 0) {
                     appRecord.setFrozen(hasFrozenProcess(appRecord));
-                    logFreezeSkip(appRecord, "BACKGROUND_START_PROTECTION",
+                    logFreezeSkip(appRecord,
                             "延后冻结 " + appRecord.getPackageNameWithUser()
-                                    + " (后台启动保护, 剩余" + protectionRemaining + "ms)",
-                            true);
+                                    + " (后台启动保护, 剩余" + protectionRemaining + "ms)");
                     FreezerHandler.sendTemporaryFreezeMessage(appRecord, protectionRemaining, "后台启动保护到期");
                     return;
                 }
@@ -197,10 +186,9 @@ public class FreezerService {
                 if (serviceRemaining > 0) {
                     appRecord.setFrozen(hasFrozenProcess(appRecord));
                     appRecord.setServiceFreezeDeferred(true);
-                    logFreezeSkip(appRecord, "SERVICE_EXECUTION",
+                    logFreezeSkip(appRecord,
                             "延后冻结 " + appRecord.getPackageNameWithUser()
-                                    + " (服务执行保护, 剩余" + serviceRemaining + "ms)",
-                            true);
+                                    + " (服务执行保护, 剩余" + serviceRemaining + "ms)");
                     FreezerHandler.sendTemporaryFreezeMessage(appRecord, serviceRemaining, "服务执行保护到期");
                     return;
                 }
@@ -237,12 +225,9 @@ public class FreezerService {
 
             if (!hasFrozenProcess) {
                 appRecord.setFrozen(false);
-                if (killedCount > 0) {
-                    appRecord.clearLastFreezeSkipReason();
-                    if (shouldLogApp(appRecord)) {
-                        Log.i("杀死进程 " + appRecord.getPackageNameWithUser()
-                                + " (" + freezeReason + ", " + killedCount + "个进程)");
-                    }
+                if (killedCount > 0 && shouldLogApp(appRecord)) {
+                    Log.d("杀死进程 " + appRecord.getPackageNameWithUser()
+                            + " (" + freezeReason + ", " + killedCount + "个进程)");
                 }
                 return;
             }
@@ -260,20 +245,17 @@ public class FreezerService {
             }
 
             appRecord.setFrozen(true);
-            if (newlyFrozenCount > 0 || killedCount > 0) {
-                appRecord.clearLastFreezeSkipReason();
-                if (shouldLogApp(appRecord)) {
-                    if (newlyFrozenCount > 0 && killedCount > 0) {
-                        Log.i("冻结 " + appRecord.getPackageNameWithUser()
-                                + " (" + freezeReason + ", 冻结" + newlyFrozenCount
-                                + "个进程, 杀死" + killedCount + "个进程)");
-                    } else if (newlyFrozenCount > 0) {
-                        Log.i("冻结 " + appRecord.getPackageNameWithUser()
-                                + " (" + freezeReason + ", " + newlyFrozenCount + "个进程)");
-                    } else {
-                        Log.i("杀死进程 " + appRecord.getPackageNameWithUser()
-                                + " (" + freezeReason + ", " + killedCount + "个进程)");
-                    }
+            if ((newlyFrozenCount > 0 || killedCount > 0) && shouldLogApp(appRecord)) {
+                if (newlyFrozenCount > 0 && killedCount > 0) {
+                    Log.d("冻结 " + appRecord.getPackageNameWithUser()
+                            + " (" + freezeReason + ", 冻结" + newlyFrozenCount
+                            + "个进程, 杀死" + killedCount + "个进程)");
+                } else if (newlyFrozenCount > 0) {
+                    Log.d("冻结 " + appRecord.getPackageNameWithUser()
+                            + " (" + freezeReason + ", " + newlyFrozenCount + "个进程)");
+                } else {
+                    Log.d("杀死进程 " + appRecord.getPackageNameWithUser()
+                            + " (" + freezeReason + ", " + killedCount + "个进程)");
                 }
             }
             AudioPlaybackDiagnostics.count(AudioPlaybackDiagnostics.Counter.ACTUAL_FREEZE);
@@ -321,7 +303,6 @@ public class FreezerService {
 
     private static int thawProcessesInternal(AppRecord appRecord) {
         synchronized (appRecord) {
-            appRecord.clearLastFreezeSkipReason();
             appRecord.setServiceFreezeDeferred(false);
             if (!appRecord.isFrozen())
                 return 0;
@@ -436,25 +417,10 @@ public class FreezerService {
         }
     }
 
-    private static void logFreezeSkip(AppRecord appRecord, String reasonKey, String message, boolean infoOnFirst) {
-        if (!shouldLogApp(appRecord))
-            return;
-        boolean firstOccurrence = appRecord.markFreezeSkipReason(reasonKey);
-        if (infoOnFirst && firstOccurrence) {
-            Log.i(message);
-        } else {
+    private static void logFreezeSkip(AppRecord appRecord, String message) {
+        if (shouldLogApp(appRecord)) {
             Log.d(message);
         }
-    }
-
-    static boolean isDynamicInfoExemption(FreezeExemption exemption) {
-        if (exemption == null)
-            return false;
-        return switch (exemption) {
-            case WAITING_PUSH_RESPONSE, AUDIO, LOCATION, RECORDING, CAMERA, OVERLAY, VPN,
-                    NETWORK_SPEED, ONGOING_NOTIFICATION, AUTOFILL, CREDENTIAL -> true;
-            default -> false;
-        };
     }
 
     static String exemptionLabel(FreezeExemption exemption) {
