@@ -8,7 +8,7 @@ import io.github.adkimsm.cirno.entity.AppRecord;
 import io.github.adkimsm.cirno.framework.HookTarget;
 import io.github.adkimsm.cirno.framework.MethodHook;
 import io.github.adkimsm.cirno.hooks.android.freeze.FreezeBackend;
-import io.github.adkimsm.cirno.log.Log;
+import io.github.adkimsm.cirno.log.Diagnostics;
 import io.github.adkimsm.cirno.reflect.CakeHooker;
 import io.github.adkimsm.cirno.reflect.CakeReflection;
 import io.github.adkimsm.cirno.services.ActivityManagerService;
@@ -88,7 +88,7 @@ public class FrozenImAppNetworkHook extends MethodHook {
             if (!AppConfigs.isNetworkMessageAllowed(appRecord.getPackageName(), appRecord.getUserId()))
                 continue;
             allowed = true;
-            FreezerService.temporaryUnfreezeIfNeed(appRecord, "Vivo Network", TEMP_UNFREEZE_INTERVAL_MS);
+            FreezerService.temporaryUnfreezeIfNeed(appRecord, "Vivo 网络", TEMP_UNFREEZE_INTERVAL_MS);
         }
 
         if (!allowed)
@@ -111,7 +111,7 @@ public class FrozenImAppNetworkHook extends MethodHook {
         try {
             uid = readInt(tcpInfo, "getUid", "uid");
         } catch (Throwable throwable) {
-            Log.d("vivo net: 读取 TcpInfo.uid 失败 " + throwable);
+            Diagnostics.warn("vivo net: 读取 TcpInfo.uid 失败", throwable);
             return;
         }
 
@@ -122,7 +122,7 @@ public class FrozenImAppNetworkHook extends MethodHook {
             if (!AppConfigs.isNetworkMessageAllowed(appRecord.getPackageName(), appRecord.getUserId()))
                 continue;
             allowed = true;
-            FreezerService.temporaryUnfreezeIfNeed(appRecord, "Vivo Network", TEMP_UNFREEZE_INTERVAL_MS);
+            FreezerService.temporaryUnfreezeIfNeed(appRecord, "Vivo 网络", TEMP_UNFREEZE_INTERVAL_MS);
         }
 
         if (allowed)
@@ -157,7 +157,7 @@ public class FrozenImAppNetworkHook extends MethodHook {
 
             CakeReflection.callMethod(injector, "notifyVoipPhoneCallScene", uid, pid, WECHAT);
         } catch (Throwable throwable) {
-            Log.d("vivo net: 补调 notifyVoipPhoneCallScene 失败 " + throwable);
+            Diagnostics.warn("vivo net: 补调 notifyVoipPhoneCallScene 失败", throwable);
         }
     }
 
@@ -176,7 +176,7 @@ public class FrozenImAppNetworkHook extends MethodHook {
                     return true;
             }
         } catch (Throwable throwable) {
-            Log.d("vivo net: 查询 uid 包名失败 " + throwable);
+            Diagnostics.warn("vivo net: 查询 uid 包名失败", throwable);
         }
         return false;
     }

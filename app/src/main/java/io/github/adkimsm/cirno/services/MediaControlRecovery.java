@@ -129,7 +129,7 @@ public final class MediaControlRecovery {
                             if (request.epoch == BackgroundStartRuntime.currentEpoch()
                                     && record.getAppState() == request.state
                                     && AppService.peek(record.getPackageName(), record.getUserId()) == record)
-                                FreezerService.freezer(record);
+                                FreezerService.freezer(record, "媒体恢复失败补冻");
                         }
                     } catch (Throwable failure) {
                         Diagnostics.warn("媒体恢复失败后的补冻失败",

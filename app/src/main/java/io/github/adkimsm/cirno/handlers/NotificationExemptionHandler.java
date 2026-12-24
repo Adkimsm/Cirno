@@ -155,10 +155,10 @@ public final class NotificationExemptionHandler {
         if (exempt) {
             // thaw() also clears timers. Only do that for an app Cirno actually froze.
             if (record.isFrozen()) {
-                FreezerService.thaw(record);
+                FreezerService.thaw(record, "常驻通知");
             }
         } else {
-            FreezerHandler.sendFreezeMessage(record);
+            FreezerHandler.sendFreezeMessage(record, "常驻通知结束");
         }
     }
 }

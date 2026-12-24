@@ -12,7 +12,6 @@ import io.github.adkimsm.cirno.reflect.CakeHooker;
 import io.github.adkimsm.cirno.entity.AppRecord;
 import io.github.adkimsm.cirno.framework.HookTarget;
 import io.github.adkimsm.cirno.framework.MethodHook;
-import io.github.adkimsm.cirno.log.Log;
 import io.github.adkimsm.cirno.services.FreezerService;
 import io.github.adkimsm.cirno.services.BackgroundStartProtection;
 import io.github.adkimsm.cirno.services.OomAdjService;
@@ -71,13 +70,11 @@ public class ActivityStatsHook extends MethodHook {
                     return;
 
                 if (appRecord.getAppState().isVisible()) {
-                    Log.d(appRecord.getPackageNameWithUser() + " 进入前台");
                     FreezerHandler.cancelNotificationWait(appRecord.getAppState());
-                    FreezerService.thaw(appRecord);
+                    FreezerService.thaw(appRecord, "进入前台");
                 } else {
-                    Log.d(appRecord.getPackageNameWithUser() + " 进入后台");
                     OomAdjService.applyForAppAsync(appRecord);
-                    FreezerHandler.sendFreezeMessage(appRecord);
+                    FreezerHandler.sendFreezeMessage(appRecord, "进入后台");
                 }
             }
         })

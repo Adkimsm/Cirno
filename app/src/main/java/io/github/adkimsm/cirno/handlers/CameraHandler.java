@@ -3,7 +3,6 @@ package io.github.adkimsm.cirno.handlers;
 import java.util.Set;
 
 import io.github.adkimsm.cirno.entity.AppRecord;
-import io.github.adkimsm.cirno.log.Log;
 import io.github.adkimsm.cirno.services.AppService;
 import io.github.adkimsm.cirno.services.FreezerService;
 import io.github.adkimsm.cirno.threads.FreezerHandler;
@@ -43,16 +42,14 @@ public class CameraHandler {
 
         if (state == CAMERA_STATE_ACTIVE) {
             if (appRecord.getAppState().addCameraId(cameraId)) {
-                Log.d("应用 " + appRecord.getPackageNameWithUser() + " 开始使用摄像头");
-                FreezerService.thaw(appRecord);
+                FreezerService.thaw(appRecord, "使用摄像头");
             }
             return;
         }
 
         if ((state == CAMERA_STATE_IDLE || state == CAMERA_STATE_CLOSED)
                 && appRecord.getAppState().removeCameraId(cameraId)) {
-            Log.d("应用 " + appRecord.getPackageNameWithUser() + " 停止使用摄像头");
-            FreezerHandler.sendFreezeMessageIgnoreMessages(appRecord);
+            FreezerHandler.sendFreezeMessageIgnoreMessages(appRecord, "停止使用摄像头");
         }
     }
 
@@ -63,7 +60,7 @@ public class CameraHandler {
             }
 
             if (appRecord.getAppState().clearCameraIds()) {
-                FreezerHandler.sendFreezeMessageIgnoreMessages(appRecord);
+                FreezerHandler.sendFreezeMessageIgnoreMessages(appRecord, "停止使用摄像头");
             }
         }
     }

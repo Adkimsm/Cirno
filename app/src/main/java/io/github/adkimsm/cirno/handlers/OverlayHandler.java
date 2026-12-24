@@ -38,8 +38,7 @@ public class OverlayHandler {
         boolean changed = appRecord.getAppState().addWindowToken(
                 token, currentAppVisible, appOpVisible);
         if (changed) {
-            Log.d("应用 " + appRecord.getPackageNameWithUser() + " 显示悬浮窗");
-            FreezerService.thaw(appRecord);
+            FreezerService.thaw(appRecord, "显示悬浮窗");
         }
 
         // 设置 Binder 死亡监听，防止内存泄漏
@@ -90,11 +89,9 @@ public class OverlayHandler {
         }
 
         if (visible) {
-            Log.d("应用 " + appRecord.getPackageNameWithUser() + " 显示悬浮窗");
-            FreezerService.thaw(appRecord);
+            FreezerService.thaw(appRecord, "显示悬浮窗");
         } else {
-            Log.d("应用 " + appRecord.getPackageNameWithUser() + " 悬浮窗不可见");
-            FreezerHandler.sendFreezeMessageIgnoreMessages(appRecord);
+            FreezerHandler.sendFreezeMessageIgnoreMessages(appRecord, "悬浮窗不可见");
         }
     }
 
@@ -111,8 +108,7 @@ public class OverlayHandler {
         }
 
         if (appRecord.getAppState().removeWindowToken(token)) {
-            Log.d("应用 " + appRecord.getPackageNameWithUser() + " 关闭悬浮窗");
-            FreezerHandler.sendFreezeMessageIgnoreMessages(appRecord);
+            FreezerHandler.sendFreezeMessageIgnoreMessages(appRecord, "关闭悬浮窗");
         }
     }
 }

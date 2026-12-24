@@ -53,7 +53,7 @@ public class MilletBinderTransHook extends MethodHook {
 
                 int dstUid = (int) callback.getArgs()[0];
 
-                FreezerService.temporaryUnfreezeIfNeed(dstUid, "Binder", TEMP_UNFREEZE_INTERVAL_MS);
+                FreezerService.temporaryUnfreezeIfNeed(dstUid, "Millet Binder", TEMP_UNFREEZE_INTERVAL_MS);
             }
         };
     }

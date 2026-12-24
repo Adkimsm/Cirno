@@ -100,13 +100,7 @@ public class AutofillManagerServiceImplHook extends MethodHook {
 
                     int userId = CakeReflection.getIntField(callback.getThisObject(), "mUserId");
                     int sessionId = (int) (sessionResult & 0xffffffffL);
-                    Log.d("Autofill startSession 命中 sessionId=" + sessionId
-                            + " result=" + sessionResult
-                            + " userId=" + userId
-                            + " args=" + callback.getArgs().length);
-
                     if (sessionId == 0 || sessionId == FAILED_SESSION_ID) {
-                        Log.d("Autofill startSession 忽略，无效 sessionId=" + sessionId + " userId=" + userId);
                         return;
                     }
 
@@ -129,7 +123,6 @@ public class AutofillManagerServiceImplHook extends MethodHook {
 
                     AppRecord appRecord = AppService.get(serviceInfo.packageName, userId);
                     if (appRecord == null) {
-                        Log.d("Autofill provider 未找到 AppRecord pkg=" + serviceInfo.packageName + " userId=" + userId);
                         return;
                     }
 
@@ -138,30 +131,23 @@ public class AutofillManagerServiceImplHook extends MethodHook {
                         if (oldApp != null && !oldApp.equals(appRecord)) {
                             AutofillData.currentAutofillApp = null;
                             if (!AutofillData.hasActiveSession(oldApp)) {
-                                Log.d("Autofill provider 回收旧豁免 app=" + oldApp.getPackageNameWithUser());
-                                FreezerHandler.sendFreezeMessage(oldApp);
+                                FreezerHandler.sendFreezeMessage(oldApp, "自动填充结束");
                             }
                         }
                         return;
                     }
 
-                    boolean newSession = AutofillData.putSession(userId, sessionId, appRecord);
-                    Log.d("Autofill session " + (newSession ? "开始" : "更新") + " sessionId=" + sessionId
-                            + " app=" + appRecord.getPackageNameWithUser() + " activeSessions=" + AutofillData.getSessionCount());
+                    AutofillData.putSession(userId, sessionId, appRecord);
 
                     if (appRecord.equals(AutofillData.currentAutofillApp)) {
-                        Log.d("Autofill provider 未变化 app=" + appRecord.getPackageNameWithUser());
                         return;
                     }
 
                     AppRecord oldApp = AutofillData.currentAutofillApp;
                     AutofillData.currentAutofillApp = appRecord;
-                    Log.d("Autofill provider 切换 old=" + formatApp(oldApp) + " new=" + appRecord.getPackageNameWithUser());
-                    Log.d("Autofill provider 解冻 app=" + appRecord.getPackageNameWithUser());
-                    FreezerService.thaw(appRecord);
+                    FreezerService.thaw(appRecord, "自动填充");
                     if (oldApp != null && !AutofillData.hasActiveSession(oldApp)) {
-                        Log.d("Autofill provider 回收旧豁免 app=" + oldApp.getPackageNameWithUser());
-                        FreezerHandler.sendFreezeMessage(oldApp);
+                        FreezerHandler.sendFreezeMessage(oldApp, "自动填充结束");
                     }
                 } catch (Throwable e) {
                     Log.e("AutofillManagerServiceImpl 处理失败", e);
@@ -174,9 +160,5 @@ public class AutofillManagerServiceImplHook extends MethodHook {
         return !appRecord.isFrozen()
                 && PKGUtils.isSystemApp(appRecord.getApplicationInfo())
                 && !AppConfigs.isBlackApp(appRecord.getPackageName(), appRecord.getUserId());
-    }
-
-    private static String formatApp(AppRecord appRecord) {
-        return appRecord == null ? "null" : appRecord.getPackageNameWithUser();
     }
 }

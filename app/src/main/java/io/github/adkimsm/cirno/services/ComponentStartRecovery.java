@@ -13,6 +13,7 @@ import java.util.Map;
 import io.github.adkimsm.cirno.entity.AppRecord;
 import io.github.adkimsm.cirno.entity.AppState;
 import io.github.adkimsm.cirno.log.Diagnostics;
+import io.github.adkimsm.cirno.log.Log;
 import io.github.adkimsm.cirno.threads.FreezerHandler;
 import io.github.adkimsm.cirno.virtuals.ProcessRecord;
 
@@ -20,6 +21,7 @@ import io.github.adkimsm.cirno.virtuals.ProcessRecord;
 public final class ComponentStartRecovery {
     private static final Map<Owner, List<Request>> PENDING = new HashMap<>();
     private static boolean running;
+    private static long lastWarning;
     private record Owner(String packageName, int user, BackgroundStartProtection.Kind kind) {}
     private record Process(ProcessRecord record, int pid) {}
     private record Request(AppRecord record, AppState state, List<Process> processes,
@@ -63,8 +65,12 @@ public final class ComponentStartRecovery {
         Owner owner = new Owner(info.packageName, user, kind);
         synchronized (PENDING) {
             var runtime = BackgroundStartRuntime.currentState();
-            if (!running || runtime == BackgroundStartRuntime.State.STOPPING || runtime == BackgroundStartRuntime.State.STOPPED
-                    || (!PENDING.containsKey(owner) && PENDING.size() >= 256)) return null;
+            if (!running || runtime == BackgroundStartRuntime.State.STOPPING || runtime == BackgroundStartRuntime.State.STOPPED)
+                return null;
+            if (!PENDING.containsKey(owner) && PENDING.size() >= 256) {
+                warnLocked("组件启动恢复队列已满");
+                return null;
+            }
             var lease = BackgroundStartProtection.acquireUntil(info.packageName, user, uid, record, state,
                     BackgroundStartRuntime.currentEpoch(), kind, deadline);
             if (lease == null) return null;
@@ -85,6 +91,7 @@ public final class ComponentStartRecovery {
                 if (!posted) {
                     PENDING.remove(owner, batch);
                     BackgroundStartProtection.cancel(lease);
+                    warnLocked("组件启动恢复投递失败");
                 }
             }
             return posted ? lease : null;
@@ -96,7 +103,7 @@ public final class ComponentStartRecovery {
         // Cancellation schedules normal policy; it never performs I/O on the platform thread.
         FreezerHandler.handler.post(() -> {
             AppRecord record = lease.currentRecord();
-            if (record != null) FreezerHandler.sendFreezeMessageIgnoreMessages(record);
+            if (record != null) FreezerHandler.sendFreezeMessageIgnoreMessages(record, "组件保护取消");
         });
     }
 
@@ -124,7 +131,7 @@ public final class ComponentStartRecovery {
                 }
                 if (record.getProcessRecords().stream().anyMatch(process -> !process.isDeathProcess() && process.isFrozen())) {
                     record.setFrozen(true);
-                    FreezerService.thaw(record);
+                    FreezerService.thaw(record, "组件启动(" + owner.kind() + ")");
                 }
                 if (record.isFrozen()) BackgroundStartProtection.cancel(request.lease());
             } catch (Throwable error) {
@@ -135,8 +142,16 @@ public final class ComponentStartRecovery {
                 if (request.lease().isSameEpoch() && AppService.peek(owner.packageName(), owner.user()) == record
                         && record.getAppState() == request.state())
                     FreezerHandler.sendTemporaryFreezeMessage(record,
-                            Math.max(0, request.lease().expiresAt() - SystemClock.elapsedRealtime()));
+                            Math.max(0, request.lease().expiresAt() - SystemClock.elapsedRealtime()),
+                            "组件保护到期(" + owner.kind() + ")");
             }
         }
+    }
+
+    private static void warnLocked(String message) {
+        long now = SystemClock.elapsedRealtime();
+        if (now - lastWarning < 5_000L) return;
+        lastWarning = now;
+        Log.w(message);
     }
 }

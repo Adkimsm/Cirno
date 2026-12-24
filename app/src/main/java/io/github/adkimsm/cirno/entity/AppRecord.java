@@ -3,6 +3,7 @@ package io.github.adkimsm.cirno.entity;
 import android.content.pm.ApplicationInfo;
 
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import io.github.adkimsm.cirno.CommonConstants;
@@ -22,6 +23,7 @@ public class AppRecord {
     private volatile boolean frozen;
     // A freeze attempt reached its deadline but was held by service execution evidence.
     private volatile boolean serviceFreezeDeferred;
+    private String lastFreezeSkipReason;
     private volatile AudioEvidenceSnapshot audioEvidenceSnapshot = AudioEvidenceSnapshot.inactive();
     private volatile LocationEvidenceSnapshot locationEvidenceSnapshot = LocationEvidenceSnapshot.inactive();
     private volatile RecordingEvidenceSnapshot recordingEvidenceSnapshot = RecordingEvidenceSnapshot.inactive();
@@ -74,6 +76,17 @@ public class AppRecord {
     public boolean isServiceFreezeDeferred() { return serviceFreezeDeferred; }
     public void setServiceFreezeDeferred(boolean deferred) { serviceFreezeDeferred = deferred; }
 
+    public boolean markFreezeSkipReason(String reasonKey) {
+        if (Objects.equals(lastFreezeSkipReason, reasonKey))
+            return false;
+        lastFreezeSkipReason = reasonKey;
+        return true;
+    }
+
+    public void clearLastFreezeSkipReason() {
+        lastFreezeSkipReason = null;
+    }
+
     public AudioEvidenceSnapshot getAudioEvidenceSnapshot() {
         return audioEvidenceSnapshot;
     }
@@ -112,6 +125,7 @@ public class AppRecord {
     public void reset() {
         this.frozen = false;
         this.serviceFreezeDeferred = false;
+        this.lastFreezeSkipReason = null;
         this.audioEvidenceSnapshot = AudioEvidenceSnapshot.inactive();
         this.locationEvidenceSnapshot = LocationEvidenceSnapshot.inactive();
         this.recordingEvidenceSnapshot = RecordingEvidenceSnapshot.inactive();

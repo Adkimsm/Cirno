@@ -276,7 +276,7 @@ public class ReKernel {
                     if (appRecord == null)
                         continue;
                     FreezerService.temporaryUnfreezeIfNeed(appRecord,
-                            "内核Binder(" + (oneway ? "ASYNC" : "SYNC") + "), 类型: " + typeName,
+                            "ReKernel Binder/" + (oneway ? "ASYNC" : "SYNC") + "/" + typeName,
                             TEMP_UNFREEZE_INTERVAL_MS);
                 }
             } catch (Exception e) {
@@ -324,7 +324,7 @@ public class ReKernel {
                         continue;
 
                     FreezerService.temporaryUnfreezeIfNeed(appRecord,
-                            "内核Network(" + protoName + ")",
+                            "ReKernel 网络/" + protoName,
                             TEMP_UNFREEZE_INTERVAL_MS);
                 }
             } catch (Exception e) {

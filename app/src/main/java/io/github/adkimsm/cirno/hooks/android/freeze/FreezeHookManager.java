@@ -9,6 +9,7 @@ import io.github.adkimsm.cirno.hooks.android.xiaomi.GreezeManagerServiceHook;
 import io.github.adkimsm.cirno.hooks.android.xiaomi.MilletMonitorHook;
 import io.github.adkimsm.cirno.hooks.android.xiaomi.XiaomiHooks;
 import io.github.adkimsm.cirno.hooks.android.vivo.VivoHooks;
+import io.github.adkimsm.cirno.log.Log;
 import io.github.adkimsm.cirno.rekernel.ReKernel;
 import io.github.adkimsm.cirno.services.NkBinderService;
 import io.github.adkimsm.cirno.services.StatusBinderHub;
@@ -58,16 +59,25 @@ public class FreezeHookManager {
             case GlobalSettings.HOOK_TYPE_MILLET -> {
                 if (XiaomiHooks.isAvailable()) {
                     StatusBinderHub.setSignal(StatusBinderHub.SIGNAL_HOOK_TYPE, "Millet");
+                    Log.i("唤醒后端已启用: Millet");
+                } else {
+                    Log.w("唤醒后端 Millet 不可用");
                 }
             }
             case GlobalSettings.HOOK_TYPE_HANS -> {
                 if (hansHook.isHooked()) {
                     StatusBinderHub.setSignal(StatusBinderHub.SIGNAL_HOOK_TYPE, "Hans");
+                    Log.i("唤醒后端已启用: Hans");
+                } else {
+                    Log.w("唤醒后端 Hans 不可用");
                 }
             }
             case GlobalSettings.HOOK_TYPE_VIVO -> {
                 if (VivoHooks.isAvailable()) {
                     StatusBinderHub.setSignal(StatusBinderHub.SIGNAL_HOOK_TYPE, "Vivo");
+                    Log.i("唤醒后端已启用: Vivo");
+                } else {
+                    Log.w("唤醒后端 Vivo 不可用");
                 }
             }
             case GlobalSettings.HOOK_TYPE_REKERNEL -> {
@@ -89,12 +99,17 @@ public class FreezeHookManager {
                 ReKernel.startKernel(classLoader, onReKernelConnected, () -> ReKernel.startEbpf(classLoader, onReKernelConnected, () -> {
                     if (XiaomiHooks.isAvailable()) {
                         StatusBinderHub.setSignal(StatusBinderHub.SIGNAL_HOOK_TYPE, "Millet");
+                        Log.i("唤醒后端已启用: Millet");
                     } else if (hansHook.isHooked()) {
                         StatusBinderHub.setSignal(StatusBinderHub.SIGNAL_HOOK_TYPE, "Hans");
+                        Log.i("唤醒后端已启用: Hans");
                     } else if (VivoHooks.isAvailable()) {
                         StatusBinderHub.setSignal(StatusBinderHub.SIGNAL_HOOK_TYPE, "Vivo");
+                        Log.i("唤醒后端已启用: Vivo");
                     } else if (NkBinderService.isAvailable()) {
                         NkBinderService.start(classLoader);
+                    } else {
+                        Log.w("未检测到可用的内核或厂商唤醒后端");
                     }
                 }));
             }

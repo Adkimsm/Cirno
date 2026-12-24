@@ -592,16 +592,16 @@ public final class RecordingEvidence {
                     }
                     if (live && isExempt(record)
                             && !AppConfigs.isBlackApp(record.getPackageName(), record.getUserId())) {
-                        FreezerService.thaw(record);
-                        FreezerHandler.sendTemporaryFreezeMessage(record, remainingMs(record));
+                        FreezerService.thaw(record, "录音使用");
+                        FreezerHandler.sendTemporaryFreezeMessage(record, remainingMs(record), "录音复检");
                     } else {
-                        FreezerHandler.sendFreezeMessage(record);
+                        FreezerHandler.sendFreezeMessage(record, "录音结束");
                     }
                 }
             } catch (Throwable error) {
                 Diagnostics.warn("录音异步恢复失败", record.getPackageName() + " user=" + record.getUserId(), error);
                 if (record.getRecordingEvidenceSnapshot() == snapshot)
-                    FreezerHandler.sendFreezeMessage(record);
+                    FreezerHandler.sendFreezeMessage(record, "录音恢复失败复检");
             }
         }
     }

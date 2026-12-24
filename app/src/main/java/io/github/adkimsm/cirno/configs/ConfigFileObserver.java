@@ -37,7 +37,7 @@ public class ConfigFileObserver extends FileObserver {
             // 不能用 path == null 提前返回（否则目录被删除重建后热更新永久失效）
             case FileObserver.DELETE_SELF:
             case FileObserver.MOVE_SELF: {
-                Log.d("配置监听：配置目录被删除/移动 EVENT " + event);
+                Log.w("配置监听：配置目录被删除/移动 EVENT " + event);
                 handler.removeCallbacksAndMessages(null);
                 handler.postDelayed(() -> {
                     reInit();
@@ -71,10 +71,11 @@ public class ConfigFileObserver extends FileObserver {
                         return;
 
                     // 两种冻结模式写入的是不同 cgroup 路径，先用旧模式解冻，再用新模式重冻。
+                    String switchReason = "切换冻结模式(" + oldMode + "->" + newMode + ")";
                     GlobalVars.globalSettings.freezerMode = oldMode;
-                    FreezerService.thawRecords(frozenRecords);
+                    FreezerService.thawRecords(frozenRecords, switchReason);
                     GlobalVars.globalSettings.freezerMode = newMode;
-                    FreezerService.freezeRecords(frozenRecords);
+                    FreezerService.freezeRecords(frozenRecords, switchReason);
                 });
             }
             BatteryOptimizationService.requestSync(0);

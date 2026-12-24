@@ -82,7 +82,6 @@ public class NetworkStateMonitor {
 
     private static void temporaryUnfreezeNetworkApps(String reason) {
         long interval = FreezerHandler.getFreezeDelayMs();
-        int count = 0;
 
         for (AppRecord appRecord : AppService.getAllRecordsSnapshot()) {
             if (appRecord == null || !appRecord.isFrozen())
@@ -91,10 +90,6 @@ public class NetworkStateMonitor {
                 continue;
 
             FreezerService.temporaryUnfreezeIfNeed(appRecord, reason, interval);
-            count++;
         }
-
-        if (count > 0)
-            Log.d(reason + "，临时解冻 " + count + " 个网络解冻应用");
     }
 }

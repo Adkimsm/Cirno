@@ -182,15 +182,10 @@ public class BroadcastSkipHook extends MethodHook {
                     return;
                 }
 
-                Log.d("FairMemory 广播临时解冻: action=" + action
-                        + " pkg=" + processRecord.getPackageName()
-                        + " process=" + processRecord.getProcessName()
-                        + " userId=" + processRecord.getUserId());
-
                 FreezerService.temporaryUnfreezeIfNeed(
                         processRecord.getPackageName(),
                         processRecord.getUserId(),
-                        "FairMemory " + action,
+                        "FairMemory广播(" + action + ")",
                         FAIR_MEMORY_UNFREEZE_INTERVAL_MS
                 );
             } catch (Throwable throwable) {

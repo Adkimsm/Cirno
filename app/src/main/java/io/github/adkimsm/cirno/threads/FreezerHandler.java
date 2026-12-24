@@ -26,37 +26,61 @@ public class FreezerHandler {
     }
 
     public static void sendFreezeMessage(AppRecord appRecord) {
-        sendFreezeMessageIfAbsent(appRecord, getFreezeDelayMs(), false);
+        sendFreezeMessage(appRecord, null);
+    }
+
+    public static void sendFreezeMessage(AppRecord appRecord, String reason) {
+        sendFreezeMessageIfAbsent(appRecord, getFreezeDelayMs(), false, reason);
     }
 
     public static void sendTemporaryFreezeMessageIfAbsent(AppRecord appRecord, long delayMs) {
-        sendFreezeMessageIfAbsent(appRecord, delayMs, true);
+        sendTemporaryFreezeMessageIfAbsent(appRecord, delayMs, null);
     }
 
-    private static void sendFreezeMessageIfAbsent(AppRecord appRecord, long delayMs, boolean temporary) {
+    public static void sendTemporaryFreezeMessageIfAbsent(AppRecord appRecord, long delayMs, String reason) {
+        sendFreezeMessageIfAbsent(appRecord, delayMs, true, reason);
+    }
+
+    private static void sendFreezeMessageIfAbsent(AppRecord appRecord, long delayMs, boolean temporary, String reason) {
         AppState state = appRecord.getAppState();
         synchronized (state) {
             if (handler.hasMessages(FREEZE, appRecord) || handler.hasMessages(LOCATION_FREEZE, appRecord))
                 return;
             long when = SystemClock.uptimeMillis() + Math.max(0L, delayMs);
-            postFreezeLocked(appRecord, state, FREEZE, when, temporary);
+            postFreezeLocked(appRecord, state, FREEZE, when, temporary, reason);
         }
     }
 
     public static void sendFreezeMessageIgnoreMessages(AppRecord appRecord) {
-        sendFreezeMessageDelayed(appRecord, getFreezeDelayMs(), false, FREEZE);
+        sendFreezeMessageIgnoreMessages(appRecord, null);
+    }
+
+    public static void sendFreezeMessageIgnoreMessages(AppRecord appRecord, String reason) {
+        sendFreezeMessageDelayed(appRecord, getFreezeDelayMs(), false, FREEZE, reason);
     }
 
     public static void sendTemporaryFreezeMessage(AppRecord appRecord, long delayMs) {
-        sendFreezeMessageDelayed(appRecord, delayMs, true, FREEZE);
+        sendTemporaryFreezeMessage(appRecord, delayMs, null);
+    }
+
+    public static void sendTemporaryFreezeMessage(AppRecord appRecord, long delayMs, String reason) {
+        sendFreezeMessageDelayed(appRecord, delayMs, true, FREEZE, reason);
     }
 
     public static void sendLocationFreezeMessage(AppRecord appRecord, long delayMs) {
-        sendFreezeMessageDelayed(appRecord, delayMs, true, LOCATION_FREEZE);
+        sendLocationFreezeMessage(appRecord, delayMs, "定位复检");
+    }
+
+    public static void sendLocationFreezeMessage(AppRecord appRecord, long delayMs, String reason) {
+        sendFreezeMessageDelayed(appRecord, delayMs, true, LOCATION_FREEZE, reason);
     }
 
     /** A removed registration or revoked exemption can shorten only its own pending retry. */
     public static void sendLocationEndedFreezeMessage(AppRecord appRecord) {
+        sendLocationEndedFreezeMessage(appRecord, "定位结束");
+    }
+
+    public static void sendLocationEndedFreezeMessage(AppRecord appRecord, String reason) {
         AppState state = appRecord.getAppState();
         synchronized (state) {
             if (handler.hasMessages(FREEZE, appRecord)) return;
@@ -64,17 +88,21 @@ public class FreezerHandler {
             long delay = Math.max(0L, getFreezeDelayMs());
             if (handler.hasMessages(LOCATION_FREEZE, appRecord) && !state.hasLaterTemporaryFreeze(now, delay))
                 return;
-            postFreezeLocked(appRecord, state, FREEZE, now + delay, false);
+            postFreezeLocked(appRecord, state, FREEZE, now + delay, false, reason);
         }
     }
 
     /** Keep the original background delay unless a freeze attempt already waited for a service. */
     public static void sendServiceExecutionEndedFreezeMessage(AppRecord appRecord) {
+        sendServiceExecutionEndedFreezeMessage(appRecord, "服务执行结束");
+    }
+
+    public static void sendServiceExecutionEndedFreezeMessage(AppRecord appRecord, String reason) {
         if (appRecord.isServiceFreezeDeferred()) {
             appRecord.setServiceFreezeDeferred(false);
-            sendTemporaryFreezeMessage(appRecord, 0);
+            sendTemporaryFreezeMessage(appRecord, 0, reason);
         } else {
-            sendFreezeMessage(appRecord);
+            sendFreezeMessage(appRecord, reason);
         }
     }
 
@@ -101,7 +129,7 @@ public class FreezerHandler {
                 io.github.adkimsm.cirno.services.AudioPlaybackDiagnostics.count(
                         io.github.adkimsm.cirno.services.AudioPlaybackDiagnostics.Counter.THAW_EXECUTED);
                 try {
-                    FreezerService.thaw(appRecord);
+                    FreezerService.thaw(appRecord, "音频播放");
                     io.github.adkimsm.cirno.services.AudioPlaybackEvidence.markThawCompleted(
                             appRecord, expectedState, evidenceRevision, generation);
                 } catch (Throwable error) {
@@ -164,6 +192,11 @@ public class FreezerHandler {
      */
     public static boolean ensureAudioStopSuccessor(AppRecord appRecord, AppState state,
             long deadlineUptime) {
+        return ensureAudioStopSuccessor(appRecord, state, deadlineUptime, "音频停播");
+    }
+
+    public static boolean ensureAudioStopSuccessor(AppRecord appRecord, AppState state,
+            long deadlineUptime, String reason) {
         synchronized (state) {
             if (appRecord.getAppState() != state || !state.hasAudioStop()
                     || deadlineUptime <= 0)
@@ -176,7 +209,7 @@ public class FreezerHandler {
                 return true;
             Message message = Message.obtain(handler, () -> {
                 try {
-                    FreezerService.freezer(appRecord, state);
+                    FreezerService.freezer(appRecord, state, reason);
                 } catch (Throwable error) {
                     Log.e("Freezer", error);
                 }
@@ -192,6 +225,11 @@ public class FreezerHandler {
 
     public static void sendAudioFreezeTask(AppRecord appRecord, AppState expectedState,
             long evidenceRevision) {
+        sendAudioFreezeTask(appRecord, expectedState, evidenceRevision, "音频豁免结束");
+    }
+
+    public static void sendAudioFreezeTask(AppRecord appRecord, AppState expectedState,
+            long evidenceRevision, String reason) {
         if (appRecord == null || expectedState == null)
             return;
         boolean posted = handler.post(() -> {
@@ -200,12 +238,12 @@ public class FreezerHandler {
                 return;
             if (io.github.adkimsm.cirno.services.AudioPlaybackEvidence.isCurrentInactive(
                     appRecord, expectedState, evidenceRevision)) {
-                FreezerService.freezer(appRecord, expectedState);
+                FreezerService.freezer(appRecord, expectedState, reason);
             } else if (io.github.adkimsm.cirno.services.AudioPlaybackEvidence.isCurrentInactiveStale(
                     appRecord, expectedState, evidenceRevision)) {
                 // The final inactive state is still current for this exact instance; only the
                 // 750ms freshness gate rejected a late queue. Re-evaluate all protections once.
-                FreezerService.freezer(appRecord, expectedState);
+                FreezerService.freezer(appRecord, expectedState, reason);
             }
         });
         if (!posted) {
@@ -219,7 +257,7 @@ public class FreezerHandler {
         synchronized (state) {
             if (record.getAppState() != state || state.isVisible()) return;
             Runnable timeout = new Runnable() {
-                @Override public void run() { finishNotificationWait(record, state, this); }
+                @Override public void run() { finishNotificationWait(record, state, this, "推送等待超时"); }
             };
             Runnable old = state.replaceNotificationTimeout(timeout);
             if (old != null) Handlers.notification.removeCallbacks(old);
@@ -235,19 +273,19 @@ public class FreezerHandler {
     public static void notificationReceived(AppRecord record) {
         AppState state = record.getAppState();
         Runnable timeout = state.getNotificationTimeout();
-        if (timeout != null) finishNotificationWait(record, state, timeout);
+        if (timeout != null) finishNotificationWait(record, state, timeout, "推送响应结束");
     }
 
-    private static void finishNotificationWait(AppRecord record, AppState state, Runnable timeout) {
+    private static void finishNotificationWait(AppRecord record, AppState state, Runnable timeout, String reason) {
         synchronized (state) {
             if (record.getAppState() != state || state.getNotificationTimeout() != timeout) return;
             cancelNotificationWait(state);
             if (!state.isVisible() && !state.hasLaterTemporaryFreeze(SystemClock.uptimeMillis(), getFreezeDelayMs()))
-                sendFreezeMessageIgnoreMessages(record);
+                sendFreezeMessageIgnoreMessages(record, reason);
         }
     }
 
-    private static void sendFreezeMessageDelayed(AppRecord appRecord, long delayMs, boolean temporary, int what) {
+    private static void sendFreezeMessageDelayed(AppRecord appRecord, long delayMs, boolean temporary, int what, String reason) {
         AppState state = appRecord.getAppState();
         synchronized (state) {
             if (appRecord.getAppState() != state) return;
@@ -261,16 +299,16 @@ public class FreezerHandler {
                     return;
                 }
             }
-            postFreezeLocked(appRecord, state, what, now + Math.max(0L, delayMs), temporary);
+            postFreezeLocked(appRecord, state, what, now + Math.max(0L, delayMs), temporary, reason);
         }
     }
 
-    private static void postFreezeLocked(AppRecord appRecord, AppState state, int what, long when, boolean temporary) {
+    private static void postFreezeLocked(AppRecord appRecord, AppState state, int what, long when, boolean temporary, String reason) {
         if (appRecord.getAppState() != state) return;
         handler.removeCallbacksAndMessages(appRecord);
         Message message = Message.obtain(handler, () -> {
             try {
-                FreezerService.freezer(appRecord, state);
+                FreezerService.freezer(appRecord, state, reason);
             } catch (Throwable error) {
                 Log.e("Freezer", error);
             }
@@ -279,9 +317,11 @@ public class FreezerHandler {
         message.obj = appRecord;
         boolean posted = handler.sendMessageAtTime(message, when);
         state.setTemporaryFreezeUntil(posted && temporary ? when : 0);
-        if (!posted)
+        if (!posted) {
             io.github.adkimsm.cirno.services.AudioPlaybackDiagnostics.count(
                     io.github.adkimsm.cirno.services.AudioPlaybackDiagnostics.Counter.POST_REJECTED);
+            Log.w("冻结任务投递失败: " + appRecord.getPackageNameWithUser());
+        }
     }
 
     /**

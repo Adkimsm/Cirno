@@ -14,6 +14,7 @@ import io.github.adkimsm.cirno.services.AppService;
 import io.github.adkimsm.cirno.entity.AppRecord;
 import io.github.adkimsm.cirno.entity.AppState;
 import io.github.adkimsm.cirno.log.Diagnostics;
+import io.github.adkimsm.cirno.log.Log;
 import io.github.adkimsm.cirno.services.BackgroundStartProtection;
 import io.github.adkimsm.cirno.services.FreezerService;
 import io.github.adkimsm.cirno.services.ProcessService;
@@ -59,6 +60,8 @@ final class InteractionRecovery {
                 if (recovery.target().userId() == user && recovery.target().packageName().equals(pkg)) recovery.cancel();
         }
     }
+
+    private static long lastPostWarning;
 
     private InteractionRecovery() {}
 
@@ -122,10 +125,11 @@ final class InteractionRecovery {
                             }
                             if (record.getProcessRecords().stream().anyMatch(process -> !process.isDeathProcess() && process.isFrozen())) {
                                 record.setFrozen(true);
-                                try { FreezerService.thaw(record); }
+                                try { FreezerService.thaw(record, "用户交互(" + kind + ")"); }
                                 finally {
                                     FreezerHandler.sendTemporaryFreezeMessage(record,
-                                            recovery.lease().expiresAt() - SystemClock.elapsedRealtime());
+                                            recovery.lease().expiresAt() - SystemClock.elapsedRealtime(),
+                                            "交互保护到期(" + kind + ")");
                                 }
                             }
                             if (record.getProcessRecords().stream().anyMatch(
@@ -140,6 +144,7 @@ final class InteractionRecovery {
             });
             if (!posted) {
                 cancel.run();
+                warnPostRejected(kind);
                 return new Result(InteractionProtocol.NOT_READY);
             }
             remaining = deadline - SystemClock.elapsedRealtime();
@@ -158,5 +163,12 @@ final class InteractionRecovery {
         }
         cancel.run();
         return new Result(InteractionProtocol.TIMEOUT);
+    }
+
+    private static synchronized void warnPostRejected(BackgroundStartProtection.Kind kind) {
+        long now = SystemClock.elapsedRealtime();
+        if (now - lastPostWarning < 5_000L) return;
+        lastPostWarning = now;
+        Log.w("交互恢复投递失败 kind=" + kind);
     }
 }

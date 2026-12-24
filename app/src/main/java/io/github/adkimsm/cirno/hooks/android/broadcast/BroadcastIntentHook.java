@@ -112,7 +112,7 @@ public class BroadcastIntentHook extends MethodHook {
 
                 FreezerService.temporaryUnfreezeIfNeed(
                         appRecord,
-                        "MESSAGE PUSH",
+                        FreezerService.REASON_MESSAGE_PUSH,
                         1000L * GlobalVars.globalSettings.wakeFreezeDelay
                 );
             } catch (Throwable throwable) {

@@ -116,10 +116,10 @@ public class InputMethodManagerService extends MethodHook {
                     }
 
                     if (appRecord != null) {
-                        FreezerService.thaw(appRecord);
+                        FreezerService.thaw(appRecord, "当前输入法");
                     }
                     if (oldApp != null && !InputMethodData.isCurrentInputMethod(oldApp)) {
-                        FreezerHandler.sendTemporaryFreezeMessage(oldApp, OLD_IME_FREEZE_DELAY_MS);
+                        FreezerHandler.sendTemporaryFreezeMessage(oldApp, OLD_IME_FREEZE_DELAY_MS, "输入法切出");
                     }
                 } catch (Throwable e) {
                     Log.e("InputMethodManagerService 处理失败", e);

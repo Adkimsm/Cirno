@@ -203,7 +203,7 @@ public class NetBoosterdNetworkHook extends MethodHook {
             if (!AppConfigs.isNetworkMessageAllowed(appRecord.getPackageName(), appRecord.getUserId()))
                 continue;
             allowed = true;
-            FreezerService.temporaryUnfreezeIfNeed(appRecord, "Vivo Network", TEMP_UNFREEZE_INTERVAL_MS);
+            FreezerService.temporaryUnfreezeIfNeed(appRecord, "Vivo 网络", TEMP_UNFREEZE_INTERVAL_MS);
         }
 
         if (!allowed)

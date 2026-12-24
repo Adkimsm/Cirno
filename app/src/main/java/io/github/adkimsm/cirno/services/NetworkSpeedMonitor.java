@@ -102,7 +102,7 @@ public final class NetworkSpeedMonitor {
         synchronized (state) {
             if (current != this || record.getAppState() != state) return;
             if (state.setNetworkActive(active) && !active && !record.isFrozen()
-                    && !record.getProcessRecords().isEmpty()) FreezerHandler.sendFreezeMessage(record);
+                    && !record.getProcessRecords().isEmpty()) FreezerHandler.sendFreezeMessage(record, "网速恢复空闲");
         }
     }
 

@@ -59,6 +59,7 @@ public final class AudioPlaybackEvidence {
     private static long restoreSerial;
     private static long lifecycleGeneration = -1;
     private static long nextCapacityWarning;
+    private static long nextTimeoutWarning;
 
     private static final Object EVENT_LOCK = new Object();
     private static final AudioSessionSubscriptions SESSION_SUBSCRIPTIONS =
@@ -87,6 +88,7 @@ public final class AudioPlaybackEvidence {
             PENDING.clear();
             restoreSerial++;
             nextCapacityWarning = 0;
+            nextTimeoutWarning = 0;
             queryPosted = false;
             queryInFlight = false;
             querySerial++;
@@ -329,7 +331,7 @@ public final class AudioPlaybackEvidence {
                 record.getAppState().replaceAudioSnapshot(Collections.emptySet(), false);
                 schedulePackageSessionCleanup(record.getUserId(), record.getPackageName());
                 if (tracked || hadAudio)
-                    FreezerHandler.sendFreezeMessageIgnoreMessages(record);
+                    FreezerHandler.sendFreezeMessageIgnoreMessages(record, "音频豁免关闭");
             }
         }
         // Rebind sessions that were already open when background playback was enabled.
@@ -1180,7 +1182,7 @@ public final class AudioPlaybackEvidence {
     private static void retryFreezeEvaluation(AppRecord record, AppState expectedState) {
         FreezerHandler.handler.post(() -> {
             if (record.getAppState() == expectedState)
-                FreezerService.freezer(record, expectedState);
+                FreezerService.freezer(record, expectedState, "音频状态复核结束");
         });
     }
 
@@ -1209,7 +1211,7 @@ public final class AudioPlaybackEvidence {
             boolean expired = evidence.applyUnknown(now, 0, evidence.unknownAnchor(now));
             publishSnapshot(record, evidence);
             if (expired)
-                FreezerHandler.sendAudioFreezeTask(record, evidence.appState, evidence.revision);
+                FreezerHandler.sendAudioFreezeTask(record, evidence.appState, evidence.revision, "音频豁免结束");
             else
                 evidence.scheduleRecheck(Handlers.audio::postDelayed,
                         () -> active && EVIDENCE.get(record) == evidence
@@ -1386,7 +1388,7 @@ public final class AudioPlaybackEvidence {
                 retryFreezeEvaluation(record, evidence.appState);
             } else if (expiredUnknown) {
                 if (!deferExpiryHandled)
-                    FreezerHandler.sendAudioFreezeTask(record, evidence.appState, queryRevision);
+                    FreezerHandler.sendAudioFreezeTask(record, evidence.appState, queryRevision, "音频豁免结束");
             } else if (shouldThaw) {
                 FreezerHandler.sendAudioThawTask(record, evidence.appState, queryRevision);
             } else if (stopped && allowed) {
@@ -1400,7 +1402,7 @@ public final class AudioPlaybackEvidence {
                         candidateExpired ? 0 : (stopDue ? 0 : FreezerHandler.getFreezeDelayMs()),
                         () -> active && EVIDENCE.get(record) == evidence
                                 && record.getAppState() == evidence.appState,
-                        () -> audioAllowed(record), () -> FreezerService.freezer(record))));
+                        () -> audioAllowed(record), () -> FreezerService.freezer(record, "音频停播"))));
             }
         }
         synchronized (LOCK) {
@@ -1425,6 +1427,10 @@ public final class AudioPlaybackEvidence {
             queryTimeoutRunnable = null;
             AudioPlaybackDiagnostics.count(AudioPlaybackDiagnostics.Counter.QUERY_TIMEOUT);
             long now = SystemClock.elapsedRealtime();
+            if (now >= nextTimeoutWarning) {
+                nextTimeoutWarning = now + 5_000L;
+                Log.w("音频播放快照查询超时，本次目标数=" + targets.size());
+            }
             for (AppRecord record : targets) {
                 Evidence evidence = EVIDENCE.get(record);
                 if (evidence == null || evidence.revision != queryRevisions.getOrDefault(record, -1L)
@@ -1460,7 +1466,7 @@ public final class AudioPlaybackEvidence {
         }
         for (int i = 0; i < freezeTasks.size(); i++) {
             AppRecord record = freezeTasks.get(i);
-            FreezerHandler.sendAudioFreezeTask(record, record.getAppState(), freezeRevisions.get(i));
+            FreezerHandler.sendAudioFreezeTask(record, record.getAppState(), freezeRevisions.get(i), "音频豁免结束");
         }
     }
 

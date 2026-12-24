@@ -69,7 +69,7 @@ public class InputMethodData {
                 if (refreshFromSettings()) {
                     AppRecord appRecord = getCurrentInputMethodApp();
                     if (appRecord != null) {
-                        FreezerService.thaw(appRecord);
+                        FreezerService.thaw(appRecord, "当前输入法");
                     }
                     return;
                 }

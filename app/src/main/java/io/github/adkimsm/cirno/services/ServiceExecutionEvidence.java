@@ -492,7 +492,7 @@ public final class ServiceExecutionEvidence {
                     var execution = request.execution();
                     if (execution == null) {
                         if (snapshot(owner) == request.snapshot()) {
-                            FreezerHandler.sendServiceExecutionEndedFreezeMessage(owner);
+                            FreezerHandler.sendServiceExecutionEndedFreezeMessage(owner, "服务执行结束");
                         }
                         continue;
                     }
@@ -506,7 +506,7 @@ public final class ServiceExecutionEvidence {
                     }
                     try {
                         if (owner.isFrozen()) {
-                            FreezerService.thaw(owner);
+                            FreezerService.thaw(owner, "服务执行保护");
                             ProcessRecord target = process(execution.row());
                             if (target != null && target.isFrozen()) {
                                 synchronized (lock) { if (acceptsEvents()) warn("服务宿主仍冻结，未完成恢复"); }
@@ -517,7 +517,8 @@ public final class ServiceExecutionEvidence {
                             long remaining = remaining(owner);
                             if (remaining > 0)
                                 FreezerHandler.sendTemporaryFreezeMessageIfAbsent(owner,
-                                    Math.min(remaining, Math.max(1, FreezerHandler.getFreezeDelayMs())));
+                                    Math.min(remaining, Math.max(1, FreezerHandler.getFreezeDelayMs())),
+                                    "服务执行保护到期");
                         }
                     }
                 }
@@ -539,6 +540,6 @@ public final class ServiceExecutionEvidence {
         long now = SystemClock.elapsedRealtime();
         if (now - lastWarning < 5_000) return;
         lastWarning = now;
-        Log.i("服务执行保护: " + reason);
+        Log.w("服务执行保护: " + reason);
     }
 }

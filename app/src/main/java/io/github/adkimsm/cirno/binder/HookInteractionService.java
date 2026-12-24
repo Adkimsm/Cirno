@@ -146,8 +146,10 @@ public final class HookInteractionService extends IHookInteractionService.Stub {
                 && AndroidHooks.componentStartDependenciesReady() && sessions.systemUiReady();
         if (ready) BackgroundStartRuntime.markReady(runtimeEpoch);
         else BackgroundStartRuntime.suspend(runtimeEpoch);
-        if (wasReady != BackgroundStartRuntime.isReady(runtimeEpoch))
-            Log.i("组件门禁 " + (ready ? "READY" : "NOT_READY") + "：交互来源及运行状态成组就绪");
+        if (wasReady != BackgroundStartRuntime.isReady(runtimeEpoch)) {
+            if (ready) Log.i("组件门禁 READY：交互来源及运行状态成组就绪");
+            else Log.w("组件门禁 NOT_READY：交互来源或依赖未就绪，已暂停门禁");
+        }
     }
 
     @Override public Bundle reportCapabilities(IBinder session, int capabilities) {

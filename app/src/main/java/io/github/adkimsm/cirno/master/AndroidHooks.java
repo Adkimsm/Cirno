@@ -237,6 +237,7 @@ public class AndroidHooks {
         MethodHook recordingMonitor = new io.github.adkimsm.cirno.hooks.android.recorder.RecordingMonitorHook(classLoader);
         if (recorderEvent.isHooked() && recorderRelease.isHooked()) recordingMonitor.install();
         if (Build.VERSION.SDK_INT <= 36 && !recordingMonitor.isHooked()) {
+            Log.w("录音生命周期 Hook 不完整，停用录音冻结豁免");
             recorderEvent.unhook();
             recorderRelease.unhook();
         }

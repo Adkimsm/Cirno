@@ -58,8 +58,7 @@ public class CredentialRequestSessionFinishHook extends MethodHook {
                         }
 
                         if (!CredentialData.hasActiveSession(appRecord)) {
-                            Log.d("Credential provider 发送冻结 app=" + appRecord.getPackageNameWithUser());
-                            FreezerHandler.sendFreezeMessage(appRecord);
+                            FreezerHandler.sendFreezeMessage(appRecord, "通行密钥结束");
                         }
                     }
                 } catch (Throwable e) {

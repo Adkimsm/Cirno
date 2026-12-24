@@ -42,29 +42,20 @@ public class AutofillSessionRemoveHook extends MethodHook {
                         if (sessions.get(sessionId) == receiver) return;
                     }
                     int userId = CakeReflection.getIntField(receiver, sessionMethod ? "userId" : "mUserId");
-                    Log.d("Autofill removeSession 命中 sessionId=" + sessionId + " userId=" + userId);
 
                     AppRecord appRecord = AutofillData.removeSession(userId, sessionId);
                     if (appRecord == null) {
-                        Log.d("Autofill removeSession 未找到记录 sessionId=" + sessionId + " userId=" + userId);
                         return;
                     }
 
-                    Log.d("Autofill session 结束 sessionId=" + sessionId
-                            + " app=" + appRecord.getPackageNameWithUser() + " activeSessions=" + AutofillData.getSessionCount());
-
                     if (AutofillData.hasActiveSession(appRecord)) {
-                        Log.d("Autofill provider 保持豁免 app=" + appRecord.getPackageNameWithUser()
-                                + " activeSessions=" + AutofillData.getActiveSessionCount(appRecord));
                         return;
                     }
 
                     if (appRecord.equals(AutofillData.currentAutofillApp)) {
                         AutofillData.currentAutofillApp = null;
                     }
-                    Log.d("Autofill provider 结束豁免 app=" + appRecord.getPackageNameWithUser());
-                    Log.d("Autofill provider 发送冻结 app=" + appRecord.getPackageNameWithUser());
-                    FreezerHandler.sendFreezeMessage(appRecord);
+                    FreezerHandler.sendFreezeMessage(appRecord, "自动填充结束");
                 } catch (Throwable e) {
                     Log.e("AutofillSessionRemoveHook 处理失败", e);
                 }

@@ -40,7 +40,7 @@ public class HansKernelUnfreezeHook extends MethodHook {
                 int code = (int) callback.getArgs()[6];
 
                 switch (type) {
-                    case BINDER_SYNC_TYPE -> FreezerService.temporaryUnfreezeIfNeed(targetUid, "Binder", TEMP_UNFREEZE_INTERVAL_MS);
+                    case BINDER_SYNC_TYPE -> FreezerService.temporaryUnfreezeIfNeed(targetUid, "Hans Binder", TEMP_UNFREEZE_INTERVAL_MS);
                     case SIGNAL_TYPE -> {
                         if (!isHandledSignal(code))
                             return;
@@ -70,7 +70,7 @@ public class HansKernelUnfreezeHook extends MethodHook {
                                 continue;
 
                             allowed = true;
-                            FreezerService.temporaryUnfreezeIfNeed(appRecord, "HansKernel Packet", TEMP_UNFREEZE_INTERVAL_MS);
+                            FreezerService.temporaryUnfreezeIfNeed(appRecord, "Hans 网络包", TEMP_UNFREEZE_INTERVAL_MS);
                         }
 
                         if (!allowed)

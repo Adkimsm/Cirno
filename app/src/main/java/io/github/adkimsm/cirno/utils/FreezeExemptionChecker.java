@@ -6,7 +6,6 @@ import io.github.adkimsm.cirno.configs.policy.FreezeExemption;
 import io.github.adkimsm.cirno.entity.AppRecord;
 import io.github.adkimsm.cirno.entity.AppState;
 import io.github.adkimsm.cirno.handlers.NotificationExemptionHandler;
-import io.github.adkimsm.cirno.log.Log;
 import io.github.adkimsm.cirno.services.AudioPlaybackEvidence;
 
 public class FreezeExemptionChecker {
@@ -50,12 +49,10 @@ public class FreezeExemptionChecker {
         }
 
         if (AutofillData.hasActiveSession(appRecord)) {
-            Log.d("冻结豁免命中 AUTOFILL app=" + appRecord.getPackageNameWithUser());
             return FreezeExemption.AUTOFILL;
         }
 
         if (CredentialData.hasActiveSession(appRecord)) {
-            Log.d("冻结豁免命中 CREDENTIAL app=" + appRecord.getPackageNameWithUser());
             return FreezeExemption.CREDENTIAL;
         }
 

@@ -49,7 +49,7 @@ public class ReportNetHook extends MethodHook {
                     if (!AppConfigs.isNetworkMessageAllowed(appRecord.getPackageName(), appRecord.getUserId()))
                         continue;
                     allowed = true;
-                    FreezerService.temporaryUnfreezeIfNeed(appRecord, "Network", TEMP_UNFREEZE_INTERVAL_MS);
+                    FreezerService.temporaryUnfreezeIfNeed(appRecord, "Millet 网络", TEMP_UNFREEZE_INTERVAL_MS);
                 }
 
                 if (!allowed)

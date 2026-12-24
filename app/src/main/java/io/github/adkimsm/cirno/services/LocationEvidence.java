@@ -643,15 +643,16 @@ public final class LocationEvidence {
                             && !AppConfigs.isBlackApp(record.getPackageName(), record.getUserId());
                     if (allowed && isExempt(record)) {
                         FreezerHandler.sendLocationFreezeMessage(record,
-                                snapshot.expiresAt() == Long.MAX_VALUE ? Long.MAX_VALUE : remainingMs(record));
-                        FreezerService.thawProcesses(record);
+                                snapshot.expiresAt() == Long.MAX_VALUE ? Long.MAX_VALUE : remainingMs(record),
+                                "定位复检");
+                        FreezerService.thawProcesses(record, "定位使用");
                     } else {
-                        FreezerHandler.sendLocationEndedFreezeMessage(record);
+                        FreezerHandler.sendLocationEndedFreezeMessage(record, "定位结束");
                     }
                 }
             } catch (Throwable error) {
                 Diagnostics.warn("定位异步恢复失败", record.getPackageName() + " user=" + record.getUserId(), error);
-                FreezerHandler.sendFreezeMessage(record);
+                FreezerHandler.sendFreezeMessage(record, "定位恢复失败复检");
             }
         }
     }
@@ -665,7 +666,7 @@ public final class LocationEvidence {
             record.setLocationEvidenceSnapshot(new LocationEvidenceSnapshot(old.appState(),
                     old.epoch(), ++revision, old.active(), deadline));
             // A previously trusted exemption must end even if the query handler is blocked.
-            FreezerHandler.sendLocationFreezeMessage(record, Math.max(0, deadline - now()));
+            FreezerHandler.sendLocationFreezeMessage(record, Math.max(0, deadline - now()), "定位复检");
         }
     }
 

@@ -7,7 +7,6 @@ import io.github.adkimsm.cirno.reflect.CakeReflection;
 import io.github.adkimsm.cirno.entity.AppRecord;
 import io.github.adkimsm.cirno.framework.HookTarget;
 import io.github.adkimsm.cirno.framework.MethodHook;
-import io.github.adkimsm.cirno.log.Log;
 import io.github.adkimsm.cirno.services.AppService;
 import io.github.adkimsm.cirno.services.FreezerService;
 import io.github.adkimsm.cirno.threads.FreezerHandler;
@@ -34,13 +33,11 @@ public class VpnStateHook extends MethodHook {
                         return;
 
                     if ("CONNECTED".equals(state) && appRecord.getAppState().setVpn(true)) {
-                        Log.d(appRecord.getPackageNameWithUser() + " 连接至VPN");
-                        FreezerService.thaw(appRecord);
+                        FreezerService.thaw(appRecord, "VPN连接");
                     }
 
                     if (("DISCONNECTED".equals(state) || "FAILED".equals(state)) && appRecord.getAppState().setVpn(false)) {
-                        Log.d(appRecord.getPackageNameWithUser() + " 从VPN断开连接");
-                        FreezerHandler.sendFreezeMessageIgnoreMessages(appRecord);
+                        FreezerHandler.sendFreezeMessageIgnoreMessages(appRecord, "VPN断开");
                     }
                 }
             }

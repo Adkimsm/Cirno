@@ -303,7 +303,7 @@ public class HookInit extends XposedModule {
         try {
             AppRecord appRecord = InputMethodData.getCurrentInputMethodApp();
             if (appRecord != null) {
-                FreezerService.thaw(appRecord);
+                FreezerService.thaw(appRecord, "当前输入法");
             }
         } catch (Throwable throwable) {
             Log.w("Cirno hot reload input method thaw failed", throwable);

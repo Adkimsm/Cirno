@@ -64,7 +64,7 @@ public class ProcessService {
         if (scheduleFreeze)
             AudioPlaybackEvidence.onProcessAdded(appRecord);
         if (scheduleFreeze)
-            FreezerHandler.sendFreezeMessage(appRecord);
+            FreezerHandler.sendFreezeMessage(appRecord, "进程启动");
 
         if (scheduleFreeze)
             LocationEvidence.onProcessAdded();
@@ -218,7 +218,7 @@ public class ProcessService {
             FrozenRW.thaw(thawUid, thawPid);
         else if (!thawOnRemove && thawPid > 0)
             FrozenRW.thawQuietly(thawUid, thawPid);
-        if (!thawOnRemove) {
+        if (!thawOnRemove && (appRecord == null || FreezerService.shouldLogApp(appRecord))) {
             String packageName = appRecord == null ? processRecord.getPackageName() : appRecord.getPackageNameWithUser();
             Log.d(packageName + " 进程 " + processName + "(pid=" + thawPid + ") 被取消管理，路径: " + path);
         }

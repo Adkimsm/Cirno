@@ -44,7 +44,6 @@ public class CredentialManagerServiceImplHook extends MethodHook {
 
                     Object providerSession = callback.result;
                     if (providerSession == null) {
-                        Log.d("Credential initiateProviderSession 忽略，返回值为null");
                         return;
                     }
 
@@ -68,7 +67,6 @@ public class CredentialManagerServiceImplHook extends MethodHook {
                     int userId = CakeReflection.getIntField(callback.getThisObject(), "mUserId");
                     AppRecord appRecord = AppService.get(serviceInfo.packageName, userId);
                     if (appRecord == null) {
-                        Log.d("Credential provider 未找到 AppRecord pkg=" + serviceInfo.packageName + " userId=" + userId);
                         return;
                     }
 
@@ -76,13 +74,8 @@ public class CredentialManagerServiceImplHook extends MethodHook {
                         return;
                     }
 
-                    boolean newSession = CredentialData.putSession(userId, providerSession, appRecord);
-                    Log.d("Credential provider session " + (newSession ? "开始" : "更新")
-                            + " app=" + appRecord.getPackageNameWithUser()
-                            + " activeSessions=" + CredentialData.getSessionCount());
-
-                    FreezerService.thaw(appRecord);
-                    Log.d("Credential provider 解冻 app=" + appRecord.getPackageNameWithUser());
+                    CredentialData.putSession(userId, providerSession, appRecord);
+                    FreezerService.thaw(appRecord, "通行密钥");
                 } catch (Throwable e) {
                     Log.e("CredentialManagerServiceImpl 处理失败", e);
                 }

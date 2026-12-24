@@ -126,7 +126,7 @@ public class NkBinderService {
                                     if (appRecord == null)
                                         return;
 
-                                    FreezerService.temporaryUnfreezeIfNeed(appRecord, "nkBinder(syncBinder), from_uid=" + fromUid, TEMP_UNFREEZE_INTERVAL_MS);
+                                    FreezerService.temporaryUnfreezeIfNeed(appRecord, "nkBinder 同步Binder(from_uid=" + fromUid + ")", TEMP_UNFREEZE_INTERVAL_MS);
                                 }
                                 case "signal" -> {
                                     int toPid = getIntParam(params, "to_pid");
@@ -157,7 +157,7 @@ public class NkBinderService {
                 if (now >= nextDisconnectLog) {
                     nextDisconnectLog = now + DISCONNECT_LOG_INTERVAL_MS;
                     String message = "nkBinder 断开连接, " + reconnectDelay + "ms 后重连";
-                    if (failure == null) Log.d(message);
+                    if (failure == null) Log.w(message);
                     else Log.w(message, failure);
                 }
                 try {

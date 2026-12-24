@@ -58,7 +58,7 @@ public class ContentProviderAcquireHook extends MethodHook {
 
                         FreezerService.temporaryUnfreezeIfNeed(
                                 appRecord,
-                                "ContentProvider " + authority + ", from_uid=" + callingUid,
+                                "ContentProvider(" + authority + ", from_uid=" + callingUid + ")",
                                 TEMP_UNFREEZE_INTERVAL_MS);
                     }
                 } catch (Throwable throwable) {
