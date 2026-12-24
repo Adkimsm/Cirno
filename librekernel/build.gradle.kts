@@ -7,11 +7,15 @@ plugins {
 
 configure<LibraryExtension> {
     namespace = "org.sakion.rekernel"
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 2
+        }
+    }
 
     defaultConfig {
         minSdk = 29
         lint.targetSdk = 36
-        compileSdk = 36
 
         consumerProguardFiles("consumer-rules.pro")
     }
