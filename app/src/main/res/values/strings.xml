@@ -224,4 +224,10 @@
   <string name="network_speed_failed">Failed to retrieve network speed</string>
   <string name="app_list_empty">No matching apps</string>
   <string name="app_list_load_failed">Couldn’t load apps. Tap to retry.</string>
+  <string name="legacy_migration_title">Package Name Changed</string>
+  <string name="legacy_migration_uninstalled_message">Cirno has changed its package name (nep.timeline.cirno → io.github.adkimsm.cirno). The old app has been uninstalled automatically and your existing configuration has been preserved.\n\nPlease open LSPosed / your Xposed manager, manually enable the new Cirno module (select the system and systemui scopes), and reboot your device for it to take effect.</string>
+  <string name="legacy_migration_failed_message">Cirno has changed its package name (nep.timeline.cirno → io.github.adkimsm.cirno), but automatically uninstalling the old app failed: %1$s\n\nPlease retry or uninstall the old Cirno app manually, then enable the new Cirno module in LSPosed / your Xposed manager (select the system and systemui scopes) and reboot your device.</string>
+  <string name="legacy_migration_acknowledge">Got it</string>
+  <string name="legacy_migration_retry_uninstall">Retry uninstall</string>
+  <string name="legacy_migration_retrying">Uninstalling…</string>
 </resources>

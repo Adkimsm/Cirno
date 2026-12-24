@@ -13,17 +13,23 @@ object ApkSignatureVerifier {
         return installedFingerprint == apkFingerprint
     }
 
-    private fun getInstalledCertSha256(context: Context): String? {
+    fun hasMatchingSignature(context: Context, packageName: String): Boolean {
+        val currentFingerprint = getInstalledCertSha256(context) ?: return false
+        val targetFingerprint = getInstalledCertSha256(context, packageName) ?: return false
+        return currentFingerprint == targetFingerprint
+    }
+
+    private fun getInstalledCertSha256(context: Context, packageName: String = context.packageName): String? {
         return try {
             val packageInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 context.packageManager.getPackageInfo(
-                    context.packageName,
+                    packageName,
                     PackageManager.GET_SIGNING_CERTIFICATES
                 )
             } else {
                 @Suppress("DEPRECATION")
                 context.packageManager.getPackageInfo(
-                    context.packageName,
+                    packageName,
                     PackageManager.GET_SIGNATURES
                 )
             }

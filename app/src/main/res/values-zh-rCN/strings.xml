@@ -224,4 +224,10 @@
   <string name="network_speed_failed">网速获取失败</string>
   <string name="app_list_empty">没有符合条件的应用</string>
   <string name="app_list_load_failed">应用列表加载失败，点击重试</string>
+  <string name="legacy_migration_title">包名变更提示</string>
+  <string name="legacy_migration_uninstalled_message">Cirno 已更换包名（nep.timeline.cirno → io.github.adkimsm.cirno），旧版应用已自动卸载，原有配置已保留。\n\n请前往 LSPosed / Xposed 管理器手动启用新的 Cirno 模块（勾选 system 与 systemui 作用域），并重启设备以使其生效。</string>
+  <string name="legacy_migration_failed_message">Cirno 已更换包名（nep.timeline.cirno → io.github.adkimsm.cirno），但自动卸载旧版应用失败：%1$s\n\n请重试或手动卸载旧版 Cirno，然后前往 LSPosed / Xposed 管理器手动启用新的 Cirno 模块（勾选 system 与 systemui 作用域）并重启设备。</string>
+  <string name="legacy_migration_acknowledge">我知道了</string>
+  <string name="legacy_migration_retry_uninstall">重试卸载</string>
+  <string name="legacy_migration_retrying">卸载中…</string>
 </resources>
