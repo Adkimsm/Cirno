@@ -193,7 +193,7 @@ fun MaterialPageScaffold(
                     )
                 }
 
-                val listTopPadding = if (header != null) 4.dp else innerPadding.calculateTopPadding() + 8.dp
+                val listTopPadding = if (header != null) 0.dp else innerPadding.calculateTopPadding() + 8.dp
                 val listBottomPadding = padding.calculateBottomPadding() + if (floatingBar != null) 96.dp else 24.dp
 
                 val listComposable: @Composable () -> Unit = {

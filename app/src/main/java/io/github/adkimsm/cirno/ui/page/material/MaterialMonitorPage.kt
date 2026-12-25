@@ -1,6 +1,10 @@
 package io.github.adkimsm.cirno.ui.page.material
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -151,18 +155,20 @@ fun MaterialMonitorPage(
                 )
             }
         },
-        header = if (searchExpanded) {
-            {
-                AnimatedVisibility(visible = searchExpanded) {
-                    MaterialPillSearchBar(
-                        query = searchValue,
-                        onQueryChange = { viewModel.updateSearch(it) },
-                        modifier = Modifier.padding(bottom = 8.dp),
-                    )
-                }
+        header = {
+            AnimatedVisibility(
+                visible = searchExpanded,
+                enter = expandVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) +
+                    fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
+                exit = shrinkVertically(MaterialTheme.motionScheme.fastSpatialSpec()) +
+                    fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
+            ) {
+                MaterialPillSearchBar(
+                    query = searchValue,
+                    onQueryChange = { viewModel.updateSearch(it) },
+                    modifier = Modifier.padding(bottom = 10.dp),
+                )
             }
-        } else {
-            null
         },
     ) {
         if (!updatedApps) {

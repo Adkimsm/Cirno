@@ -1,6 +1,14 @@
 package io.github.adkimsm.cirno.ui.page.material
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -8,6 +16,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
@@ -101,7 +110,13 @@ fun MaterialLogPage(
             }
         },
         header = {
-            AnimatedVisibility(visible = uiState.searchExpanded) {
+            AnimatedVisibility(
+                visible = uiState.searchExpanded,
+                enter = expandVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) +
+                    fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
+                exit = shrinkVertically(MaterialTheme.motionScheme.fastSpatialSpec()) +
+                    fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
+            ) {
                 Column {
                     MaterialPillSearchBar(
                         query = uiState.searchQuery,
@@ -136,48 +151,61 @@ fun MaterialLogPage(
             }
         },
         floatingBar = {
-            HorizontalFloatingToolbar(
-                expanded = true,
-                modifier = Modifier.align(Alignment.BottomCenter),
-                colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors(),
-                scrollBehavior = toolbarScrollBehavior,
+            val showFloatingBar = uiState.isInitialLoadDone && filteredLines.isNotEmpty()
+            AnimatedVisibility(
+                visible = showFloatingBar,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding(),
+                enter = slideInVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) { it / 2 } +
+                    fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()) +
+                    scaleIn(MaterialTheme.motionScheme.defaultSpatialSpec(), initialScale = 0.9f),
+                exit = slideOutVertically(MaterialTheme.motionScheme.fastSpatialSpec()) { it / 2 } +
+                    fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()) +
+                    scaleOut(MaterialTheme.motionScheme.fastSpatialSpec(), targetScale = 0.9f),
             ) {
-                IconButton(
-                    onClick = {
-                        scope.launch {
-                            lazyListState.animateScrollToItem(0)
-                        }
-                    },
+                HorizontalFloatingToolbar(
+                    expanded = true,
+                    colors = FloatingToolbarDefaults.standardFloatingToolbarColors(),
+                    scrollBehavior = toolbarScrollBehavior,
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.VerticalAlignTop,
-                        contentDescription = stringResource(R.string.scroll_to_top),
-                    )
-                }
-                IconButton(
-                    onClick = {
-                        scope.launch {
-                            val bottomIndex = if (filteredLines.isEmpty()) {
-                                0
-                            } else {
-                                lazyListState.layoutInfo.totalItemsCount.minus(1).coerceAtLeast(0)
+                    IconButton(
+                        onClick = {
+                            scope.launch {
+                                lazyListState.animateScrollToItem(0)
                             }
-                            lazyListState.animateScrollToItem(bottomIndex)
-                        }
-                    },
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.VerticalAlignBottom,
-                        contentDescription = stringResource(R.string.scroll_to_bottom),
-                    )
-                }
-                IconButton(
-                    onClick = { logViewModel.exportLog(context) },
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.SaveAlt,
-                        contentDescription = stringResource(R.string.export_log),
-                    )
+                        },
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.VerticalAlignTop,
+                            contentDescription = stringResource(R.string.scroll_to_top),
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            scope.launch {
+                                val bottomIndex = if (filteredLines.isEmpty()) {
+                                    0
+                                } else {
+                                    lazyListState.layoutInfo.totalItemsCount.minus(1).coerceAtLeast(0)
+                                }
+                                lazyListState.animateScrollToItem(bottomIndex)
+                            }
+                        },
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.VerticalAlignBottom,
+                            contentDescription = stringResource(R.string.scroll_to_bottom),
+                        )
+                    }
+                    IconButton(
+                        onClick = { logViewModel.exportLog(context) },
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.SaveAlt,
+                            contentDescription = stringResource(R.string.export_log),
+                        )
+                    }
                 }
             }
         },
