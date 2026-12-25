@@ -5,6 +5,7 @@ import io.github.adkimsm.cirno.configs.settings.GlobalSettings;
 import io.github.adkimsm.cirno.framework.MethodHook;
 import io.github.adkimsm.cirno.hooks.android.binder.HansKernelUnfreezeHook;
 import io.github.adkimsm.cirno.hooks.android.honor.HonorFreezeDenyHook;
+import io.github.adkimsm.cirno.hooks.android.oplus.OplusFreezeDenyHook;
 import io.github.adkimsm.cirno.hooks.android.xiaomi.GreezeManagerServiceHook;
 import io.github.adkimsm.cirno.hooks.android.xiaomi.MilletMonitorHook;
 import io.github.adkimsm.cirno.hooks.android.xiaomi.XiaomiFreezeDenyHook;
@@ -22,6 +23,7 @@ public class FreezeHookManager {
     private final MethodHook xiaomiFreezeDenyHook;
     private final XiaomiHooks xiaomiHooks;
     private final MethodHook hansHook;
+    private final MethodHook oplusFreezeDenyHook;
     private final VivoHooks vivoHooks;
     private final MethodHook honorFreezeDenyHook;
 
@@ -31,6 +33,7 @@ public class FreezeHookManager {
         xiaomiFreezeDenyHook = new XiaomiFreezeDenyHook(classLoader);
         xiaomiHooks = new XiaomiHooks(classLoader);
         hansHook = new HansKernelUnfreezeHook(classLoader);
+        oplusFreezeDenyHook = new OplusFreezeDenyHook(classLoader);
         vivoHooks = new VivoHooks(classLoader);
         honorFreezeDenyHook = new HonorFreezeDenyHook(classLoader);
     }
@@ -44,6 +47,7 @@ public class FreezeHookManager {
         xiaomiFreezeDenyHook.install();
         xiaomiHooks.install();
         hansHook.install();
+        oplusFreezeDenyHook.install();
         vivoHooks.install();
         honorFreezeDenyHook.install();
 
