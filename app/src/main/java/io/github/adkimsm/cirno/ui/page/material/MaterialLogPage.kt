@@ -1,102 +1,184 @@
 package io.github.adkimsm.cirno.ui.page.material
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.MoreVert
-import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.SaveAlt
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.VerticalAlignBottom
+import androidx.compose.material.icons.rounded.VerticalAlignTop
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalIconToggleButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.FloatingToolbarDefaults
+import androidx.compose.material3.FloatingToolbarExitDirection
+import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import io.github.adkimsm.cirno.MainActivity.LogViewModelSingleton.logViewModel
 import io.github.adkimsm.cirno.R
 import io.github.adkimsm.cirno.ui.app.LocalNavigator
-import io.github.adkimsm.cirno.ui.utils.LogEmptyReason
 import io.github.adkimsm.cirno.ui.page.rememberLogScreenState
+import io.github.adkimsm.cirno.ui.utils.LogEmptyReason
 import io.github.adkimsm.cirno.ui.viewModel.LogDisplayLevel
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun MaterialLogPage(
     padding: PaddingValues,
 ) {
     val navigator = LocalNavigator.current
+    val context = LocalContext.current
     val lazyListState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val screenState = rememberLogScreenState(logViewModel)
     val uiState = screenState.uiState
     val filteredLines = screenState.filteredLines
+    val toolbarScrollBehavior = FloatingToolbarDefaults.exitAlwaysScrollBehavior(
+        exitDirection = FloatingToolbarExitDirection.Bottom,
+    )
+
+    val levelItems = listOf(
+        stringResource(R.string.log_all) to LogDisplayLevel.All,
+        stringResource(R.string.log_debug) to LogDisplayLevel.Debug,
+        stringResource(R.string.log_info) to LogDisplayLevel.Info,
+        stringResource(R.string.log_warning) to LogDisplayLevel.Warning,
+        stringResource(R.string.log_error) to LogDisplayLevel.Error,
+    )
 
     MaterialPageScaffold(
         title = stringResource(R.string.logs_title),
         padding = padding,
         lazyListState = lazyListState,
+        extraNestedScrollConnection = toolbarScrollBehavior,
         selectionEnabled = true,
         navigationIcon = {
             IconButton(onClick = { navigator.pop() }) {
                 Icon(
-                    imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                     contentDescription = stringResource(R.string.back),
-                    tint = MaterialTheme.colorScheme.onSurface,
                 )
             }
         },
         actions = {
-            IconButton(onClick = { logViewModel.setSearchExpanded(!uiState.searchExpanded) }) {
+            FilledTonalIconToggleButton(
+                checked = uiState.searchExpanded,
+                onCheckedChange = { logViewModel.setSearchExpanded(it) },
+            ) {
                 Icon(
-                    imageVector = Icons.Outlined.Search,
+                    imageVector = Icons.Rounded.Search,
                     contentDescription = stringResource(R.string.search),
-                    tint = MaterialTheme.colorScheme.onSurface,
                 )
             }
-            MaterialLogMenu(
-                selectedLevel = uiState.selectedLevel,
-                onLevelSelected = logViewModel::selectLevel,
-                onScrollTop = {
-                    scope.launch {
-                        lazyListState.animateScrollToItem(0)
-                    }
-                },
-                onScrollBottom = {
-                    scope.launch {
-                        val bottomIndex = if (filteredLines.isEmpty()) 0 else lazyListState.layoutInfo.totalItemsCount.minus(1).coerceAtLeast(0)
-                        lazyListState.animateScrollToItem(bottomIndex)
-                    }
-                },
-            )
         },
         header = {
             AnimatedVisibility(visible = uiState.searchExpanded) {
-                MaterialLogSearchField(
-                    query = uiState.searchQuery,
-                    onQueryChange = logViewModel::updateSearchQuery,
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
-                )
+                Column {
+                    MaterialPillSearchBar(
+                        query = uiState.searchQuery,
+                        onQueryChange = logViewModel::updateSearchQuery,
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
+            }
+            LazyRow(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(levelItems, key = { it.second.name }) { (label, level) ->
+                    val selected = uiState.selectedLevel == level
+                    FilterChip(
+                        selected = selected,
+                        onClick = { logViewModel.selectLevel(level) },
+                        label = { Text(text = label) },
+                        leadingIcon = if (selected) {
+                            {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(FilterChipDefaults.IconSize),
+                                )
+                            }
+                        } else {
+                            null
+                        },
+                    )
+                }
+            }
+        },
+        floatingBar = {
+            HorizontalFloatingToolbar(
+                expanded = true,
+                modifier = Modifier.align(Alignment.BottomCenter),
+                colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors(),
+                scrollBehavior = toolbarScrollBehavior,
+            ) {
+                IconButton(
+                    onClick = {
+                        scope.launch {
+                            lazyListState.animateScrollToItem(0)
+                        }
+                    },
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.VerticalAlignTop,
+                        contentDescription = stringResource(R.string.scroll_to_top),
+                    )
+                }
+                IconButton(
+                    onClick = {
+                        scope.launch {
+                            val bottomIndex = if (filteredLines.isEmpty()) {
+                                0
+                            } else {
+                                lazyListState.layoutInfo.totalItemsCount.minus(1).coerceAtLeast(0)
+                            }
+                            lazyListState.animateScrollToItem(bottomIndex)
+                        }
+                    },
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.VerticalAlignBottom,
+                        contentDescription = stringResource(R.string.scroll_to_bottom),
+                    )
+                }
+                IconButton(
+                    onClick = { logViewModel.exportLog(context) },
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.SaveAlt,
+                        contentDescription = stringResource(R.string.export_log),
+                    )
+                }
             }
         },
     ) {
@@ -108,10 +190,17 @@ fun MaterialLogPage(
             }
         } else if (uiState.isInitialLoadDone && uiState.allLines.isEmpty()) {
             item(key = "empty") {
-                Box(
-                    modifier = Modifier.fillMaxWidth().padding(top = 96.dp),
-                    contentAlignment = Alignment.Center,
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(top = 88.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
+                    Icon(
+                        imageVector = Icons.Rounded.BugReport,
+                        contentDescription = null,
+                        modifier = Modifier.size(40.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                     Text(
                         text = materialLogEmptyText(uiState.emptyReason, uiState.emptyReasonDetail),
                         style = MaterialTheme.typography.bodyLarge,
@@ -122,12 +211,29 @@ fun MaterialLogPage(
         } else {
             if (uiState.isTruncated) {
                 item(key = "logTruncated") {
-                    Text(
-                        text = stringResource(R.string.logs_truncated),
-                        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    MaterialSurfaceCard(
+                        modifier = Modifier.padding(bottom = 10.dp),
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        shape = MaterialTheme.shapes.large,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Info,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            )
+                            Text(
+                                text = stringResource(R.string.logs_truncated),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            )
+                        }
+                    }
                 }
             }
             items(filteredLines) { line ->
@@ -148,109 +254,18 @@ private fun materialLogEmptyText(reason: LogEmptyReason?, detail: String?): Stri
 }
 
 @Composable
-private fun MaterialLogMenu(
-    selectedLevel: LogDisplayLevel,
-    onLevelSelected: (LogDisplayLevel) -> Unit,
-    onScrollTop: () -> Unit,
-    onScrollBottom: () -> Unit,
-) {
-    var expanded by remember { mutableStateOf(false) }
-    val context = LocalContext.current
-
-    Box {
-        IconButton(onClick = { expanded = true }) {
-            Icon(
-                imageVector = Icons.Outlined.MoreVert,
-                contentDescription = stringResource(R.string.more_options),
-                tint = MaterialTheme.colorScheme.onSurface,
-            )
-        }
-        CirnoDropdownMenu(
-            expanded = expanded,
-            onDismissRequest = { expanded = false },
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        ) {
-            val levelItems = listOf(
-                stringResource(R.string.log_all) to LogDisplayLevel.All,
-                stringResource(R.string.log_debug) to LogDisplayLevel.Debug,
-                stringResource(R.string.log_info) to LogDisplayLevel.Info,
-                stringResource(R.string.log_warning) to LogDisplayLevel.Warning,
-                stringResource(R.string.log_error) to LogDisplayLevel.Error,
-            )
-            levelItems.forEach { item ->
-                DropdownMenuItem(
-                    text = { Text(if (selectedLevel == item.second) "${item.first} *" else item.first) },
-                    onClick = {
-                        expanded = false
-                        onLevelSelected(item.second)
-                    },
-                )
-            }
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.scroll_to_top)) },
-                onClick = {
-                    expanded = false
-                    onScrollTop()
-                },
-            )
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.scroll_to_bottom)) },
-                onClick = {
-                    expanded = false
-                    onScrollBottom()
-                },
-            )
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.export_log)) },
-                onClick = {
-                    expanded = false
-                    logViewModel.exportLog(context)
-                },
-            )
-        }
-    }
-}
-
-@Composable
-private fun MaterialLogSearchField(
-    query: String,
-    onQueryChange: (String) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val keyboardController = LocalSoftwareKeyboardController.current
-    OutlinedTextField(
-        value = query,
-        onValueChange = onQueryChange,
-        modifier = modifier,
-        singleLine = true,
-        textStyle = MaterialTheme.typography.bodyLarge,
-        label = { Text(stringResource(R.string.search)) },
-        leadingIcon = {
-            Icon(
-                imageVector = Icons.Outlined.Search,
-                contentDescription = null,
-            )
-        },
-        colors = OutlinedTextFieldDefaults.colors(
-            focusedBorderColor = MaterialTheme.colorScheme.primary,
-            unfocusedBorderColor = MaterialTheme.colorScheme.outline,
-        ),
-        shape = MaterialTheme.shapes.small,
-        keyboardActions = androidx.compose.foundation.text.KeyboardActions(
-            onSearch = { keyboardController?.hide() },
-        ),
-    )
-}
-
-@Composable
 private fun MaterialLogLine(line: String) {
     Text(
         text = line,
         modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-        style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace),
+        style = MaterialTheme.typography.bodySmall.copy(
+            fontFamily = FontFamily.Monospace,
+            lineHeight = 18.sp,
+        ),
         color = when (logLevelOf(line)) {
             LogDisplayLevel.Error -> MaterialTheme.colorScheme.error
-            LogDisplayLevel.Warning -> MaterialTheme.colorScheme.primary
+            LogDisplayLevel.Warning -> MaterialTheme.colorScheme.tertiary
+            LogDisplayLevel.Debug -> MaterialTheme.colorScheme.onSurfaceVariant
             else -> MaterialTheme.colorScheme.onSurface
         },
     )

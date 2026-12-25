@@ -2,12 +2,17 @@ package io.github.adkimsm.cirno.ui.page
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -71,6 +76,7 @@ fun BackgroundOomAdjCustomDialog(
 
     AlertDialog(
         onDismissRequest = onDismissRequest,
+        icon = { Icon(imageVector = Icons.Rounded.Layers, contentDescription = null) },
         title = { Text(stringResource(R.string.background_oom_level_custom)) },
         text = {
             Column {
@@ -79,6 +85,7 @@ fun BackgroundOomAdjCustomDialog(
                     onValueChange = { value -> input = value.filter { it.isDigit() }.take(3) },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
+                    shape = RoundedCornerShape(16.dp),
                     label = { Text(stringResource(R.string.background_oom_level_custom_hint)) },
                     supportingText = { Text(stringResource(R.string.background_oom_level_custom_range)) },
                     isError = input.isNotEmpty() && !valid,

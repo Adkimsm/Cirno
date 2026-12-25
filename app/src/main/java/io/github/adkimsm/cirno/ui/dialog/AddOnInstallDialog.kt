@@ -3,8 +3,11 @@ package io.github.adkimsm.cirno.ui.dialog
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -54,6 +57,7 @@ private fun MaterialAddOnInstallDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismissRequest,
+        icon = { Icon(imageVector = Icons.Rounded.Extension, contentDescription = null) },
         title = { Text(stringResource(R.string.add_on_dialog_title)) },
         text = {
             Text(

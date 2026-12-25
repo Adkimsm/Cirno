@@ -1,35 +1,36 @@
 package io.github.adkimsm.cirno.ui.page.material
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.Sort
-import androidx.compose.material.icons.outlined.FilterList
-import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material.icons.automirrored.rounded.Sort
+import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconToggleButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,11 +39,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.google.accompanist.drawablepainter.rememberDrawablePainter
@@ -53,8 +53,9 @@ import io.github.adkimsm.cirno.ui.page.rememberAppListScreenState
 import io.github.adkimsm.cirno.ui.utils.AppContext
 import io.github.adkimsm.cirno.ui.utils.rememberAppListIcon
 import io.github.adkimsm.cirno.ui.viewModel.AppListViewModel
+import java.util.Locale
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun MaterialAppPage(
     viewModel: AppListViewModel,
@@ -66,60 +67,66 @@ fun MaterialAppPage(
     val searchValue = screenState.searchValue
     val type = screenState.type
     val updatedApps = screenState.updatedApps
-    val keyboardController = LocalSoftwareKeyboardController.current
-    var searchExpanded by rememberSaveable { mutableStateOf(false) }
-    var filterExpanded by remember { mutableStateOf(false) }
     var sortAscending by rememberSaveable { mutableStateOf(true) }
+    var isRefreshing by remember { mutableStateOf(false) }
+
+    LaunchedEffect(isRefreshing) {
+        if (!isRefreshing) return@LaunchedEffect
+        viewModel.update().join()
+        isRefreshing = false
+    }
 
     val sortedApps = remember(apps, sortAscending) {
-        sortConfiguredApps(apps)
+        sortConfiguredApps(apps, sortAscending)
     }
+    val filterOptions = stringArrayResource(R.array.dropdownOptions)
 
     MaterialPageScaffold(
         title = stringResource(R.string.app_list),
         padding = padding,
+        isRefreshing = isRefreshing,
+        onRefresh = { isRefreshing = true },
+        verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
         actions = {
-            MaterialAppToolbarActions(
-                onSearch = { searchExpanded = !searchExpanded },
-                onSort = { sortAscending = !sortAscending },
-                onFilter = { filterExpanded = true },
-                filterMenu = {
-                    MaterialAppFilterMenu(
-                        expanded = filterExpanded,
-                        selectedType = type,
-                        onDismiss = { filterExpanded = false },
-                        onSelect = { selectedType ->
-                            viewModel.updateByQuery(type = selectedType)
-                            filterExpanded = false
-                        },
-                    )
-                },
-            )
+            FilledTonalIconToggleButton(
+                checked = !sortAscending,
+                onCheckedChange = { sortAscending = !it },
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.Sort,
+                    contentDescription = stringResource(R.string.sort),
+                )
+            }
         },
         header = {
-            AnimatedVisibility(visible = searchExpanded) {
-                OutlinedTextField(
-                    value = searchValue,
-                    onValueChange = { viewModel.updateByQuery(it, type) },
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
-                    singleLine = true,
-                    textStyle = MaterialTheme.typography.bodyLarge,
-                    label = { Text(stringResource(R.string.search)) },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Outlined.Search,
-                            contentDescription = null,
-                        )
-                    },
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = MaterialTheme.colorScheme.primary,
-                        unfocusedBorderColor = MaterialTheme.colorScheme.outline,
-                    ),
-                    shape = MaterialTheme.shapes.small,
-                    keyboardActions = KeyboardActions(
-                        onSearch = { keyboardController?.hide() },
-                    ),
-                )
+            MaterialPillSearchBar(
+                query = searchValue,
+                onQueryChange = { viewModel.updateByQuery(it, type) },
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            LazyRow(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                itemsIndexed(filterOptions) { index, label ->
+                    val selected = type == index
+                    FilterChip(
+                        selected = selected,
+                        onClick = { viewModel.updateByQuery(type = index) },
+                        label = { Text(text = label) },
+                        leadingIcon = if (selected) {
+                            {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(FilterChipDefaults.IconSize),
+                                )
+                            }
+                        } else {
+                            null
+                        },
+                    )
+                }
             }
         },
     ) {
@@ -129,185 +136,162 @@ fun MaterialAppPage(
                     modifier = Modifier.fillMaxWidth().padding(top = 96.dp),
                 )
             }
-        } else {
-            if (screenState.error) {
-                item(key = "load_error") {
-                    Card(onClick = { viewModel.update() }) {
-                        Text(stringResource(R.string.app_list_load_failed), Modifier.padding(16.dp))
+        } else if (screenState.error) {
+            item(key = "load_error") {
+                MaterialSurfaceCard(
+                    shape = MaterialTheme.shapes.extraLarge,
+                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                    contentPadding = PaddingValues(24.dp),
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ErrorOutline,
+                            contentDescription = null,
+                            modifier = Modifier.size(32.dp),
+                            tint = MaterialTheme.colorScheme.onErrorContainer,
+                        )
+                        Text(
+                            text = stringResource(R.string.app_list_load_failed),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                        )
+                        FilledTonalButton(onClick = { viewModel.update() }) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.size(8.dp))
+                            Text(text = stringResource(R.string.ok))
+                        }
                     }
                 }
-            } else if (sortedApps.isEmpty() && screenState.hasLoadedOnce) {
-                item(key = "empty") {
-                    Text(stringResource(R.string.app_list_empty), Modifier.padding(16.dp))
-                }
             }
-            items(
-                items = sortedApps,
-                key = { it.packageName + "#" + it.userId },
-            ) { app ->
-                Box(modifier = Modifier.padding(bottom = 12.dp)) {
-                    MaterialAppListItem(app = app)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun MaterialAppToolbarActions(
-    onSearch: () -> Unit,
-    onSort: () -> Unit,
-    onFilter: () -> Unit,
-    filterMenu: @Composable () -> Unit,
-) {
-    IconButton(onClick = onSearch) {
-        Icon(
-            imageVector = Icons.Outlined.Search,
-            contentDescription = stringResource(R.string.search),
-            modifier = Modifier.size(24.dp),
-            tint = MaterialTheme.colorScheme.onSurface,
-        )
-    }
-    Spacer(modifier = Modifier.width(16.dp))
-    IconButton(onClick = onSort) {
-        Icon(
-            imageVector = Icons.AutoMirrored.Outlined.Sort,
-            contentDescription = stringResource(R.string.sort),
-            modifier = Modifier.size(24.dp),
-            tint = MaterialTheme.colorScheme.onSurface,
-        )
-    }
-    Spacer(modifier = Modifier.width(16.dp))
-    Box {
-        IconButton(onClick = onFilter) {
-            Icon(
-                imageVector = Icons.Outlined.FilterList,
-                contentDescription = stringResource(R.string.filter),
-                modifier = Modifier.size(24.dp),
-                tint = MaterialTheme.colorScheme.onSurface,
-            )
-        }
-        filterMenu()
-    }
-}
-
-@Composable
-private fun MaterialAppFilterMenu(
-    expanded: Boolean,
-    selectedType: Int,
-    onDismiss: () -> Unit,
-    onSelect: (Int) -> Unit,
-) {
-    val items = stringArrayResource(R.array.dropdownOptions)
-    CirnoDropdownMenu(
-        expanded = expanded,
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-    ) {
-        items.forEachIndexed { index, title ->
-            DropdownMenuItem(
-                text = {
-                    Text(
-                        text = title,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        fontWeight = if (index == selectedType) FontWeight.Medium else FontWeight.Normal,
+        } else if (sortedApps.isEmpty() && screenState.hasLoadedOnce) {
+            item(key = "empty") {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(top = 88.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Apps,
+                        contentDescription = null,
+                        modifier = Modifier.size(40.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                },
-                onClick = { onSelect(index) },
-            )
+                    Text(
+                        text = stringResource(R.string.app_list_empty),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        } else {
+            val count = sortedApps.size
+            itemsIndexed(
+                items = sortedApps,
+                key = { _, it -> it.packageName + "#" + it.userId },
+            ) { index, app ->
+                MaterialAppListItem(
+                    app = app,
+                    index = index,
+                    count = count,
+                )
+            }
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun MaterialAppListItem(app: AppItem) {
+private fun MaterialAppListItem(
+    app: AppItem,
+    index: Int,
+    count: Int,
+) {
     val icon = rememberAppListIcon(app)
-    Card(
+    val badge = resolveAppBadge(app)
+
+    SegmentedListItem(
         onClick = { AppContext.enterAppPage(app) },
-        modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.medium,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+        shapes = ListItemDefaults.segmentedShapes(index = index, count = count),
+        colors = materialSegmentedListItemColors(),
+        leadingContent = {
             Image(
                 painter = rememberDrawablePainter(drawable = icon),
                 contentDescription = app.appName,
-                modifier = Modifier.size(40.dp).clip(MaterialTheme.shapes.small),
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(12.dp)),
                 contentScale = ContentScale.Crop,
             )
-            Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = app.appName,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = app.packageName + if (app.userId != 0) "#" + app.userId else "",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+        },
+        supportingContent = {
+            Text(
+                text = app.packageName + if (app.userId != 0) "#${app.userId}" else "",
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        trailingContent = badge?.let { (label, containerColor, contentColor) ->
+            {
+                MaterialTonalPill(
+                    text = label,
+                    containerColor = containerColor,
+                    contentColor = contentColor,
                 )
             }
-            MaterialAppBadge(app = app)
-        }
-    }
+        },
+        content = {
+            Text(
+                text = app.appName,
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+    )
 }
 
 @Composable
-private fun MaterialAppBadge(app: AppItem) {
-    val label = when {
-        app.black -> stringResource(R.string.black_app)
-        app.white -> stringResource(R.string.white_app)
-        app.backgroundPlay -> stringResource(R.string.background_play)
-        app.locationCheck != 0 -> stringResource(R.string.location_check)
-        app.networkCheck -> stringResource(R.string.netreceive_unfreeze)
-        app.networkSpeedEnabled -> stringResource(R.string.network_speed_check)
-        app.processConfig -> stringResource(R.string.process)
-        AppConfigs.isValidBackgroundOomAdj(app.backgroundOomAdj) -> stringResource(R.string.background_oom_level_badge, app.backgroundOomAdj)
-        app.backgroundLevel == 1 -> stringResource(R.string.direct_app)
-        app.backgroundLevel == 2 -> stringResource(R.string.foreground_service)
-        app.idle -> stringResource(R.string.battery_opt_exempt)
-        else -> null
-    }
-
-    if (label == null) return
-
-    Spacer(modifier = Modifier.width(12.dp))
-    Box(
-        modifier = Modifier
-            .clip(MaterialTheme.shapes.extraSmall)
-            .background(MaterialTheme.colorScheme.primary)
-            .padding(horizontal = 6.dp, vertical = 2.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onPrimary,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+private fun resolveAppBadge(app: AppItem): Triple<String, Color, Color>? {
+    val colors = MaterialTheme.colorScheme
+    return when {
+        app.black -> Triple(stringResource(R.string.black_app), colors.errorContainer, colors.onErrorContainer)
+        app.white -> Triple(stringResource(R.string.white_app), colors.primaryContainer, colors.onPrimaryContainer)
+        app.backgroundPlay -> Triple(stringResource(R.string.background_play), colors.tertiaryContainer, colors.onTertiaryContainer)
+        app.locationCheck != 0 -> Triple(stringResource(R.string.location_check), colors.tertiaryContainer, colors.onTertiaryContainer)
+        app.networkCheck -> Triple(stringResource(R.string.netreceive_unfreeze), colors.tertiaryContainer, colors.onTertiaryContainer)
+        app.networkSpeedEnabled -> Triple(stringResource(R.string.network_speed_check), colors.tertiaryContainer, colors.onTertiaryContainer)
+        app.processConfig -> Triple(stringResource(R.string.process), colors.secondaryContainer, colors.onSecondaryContainer)
+        AppConfigs.isValidBackgroundOomAdj(app.backgroundOomAdj) -> Triple(
+            stringResource(R.string.background_oom_level_badge, app.backgroundOomAdj),
+            colors.secondaryContainer,
+            colors.onSecondaryContainer,
         )
+        app.backgroundLevel == 1 -> Triple(stringResource(R.string.direct_app), colors.errorContainer, colors.onErrorContainer)
+        app.backgroundLevel == 2 -> Triple(stringResource(R.string.foreground_service), colors.secondaryContainer, colors.onSecondaryContainer)
+        app.idle -> Triple(stringResource(R.string.battery_opt_exempt), colors.secondaryContainer, colors.onSecondaryContainer)
+        else -> null
     }
 }
 
-private fun sortConfiguredApps(apps: List<AppItem>): List<AppItem> = apps
-    .withIndex()
-    .sortedWith(
-        compareBy<IndexedValue<AppItem>> { !it.value.hasMaterialBadgeConfig() }
-            .thenBy { it.index }
+private fun sortConfiguredApps(apps: List<AppItem>, ascending: Boolean): List<AppItem> {
+    val nameComparator = compareBy<AppItem> { it.appName.orEmpty().lowercase(Locale.ROOT) }
+        .thenBy { it.packageName.orEmpty() }
+        .thenBy { it.userId }
+    val directionalComparator = if (ascending) nameComparator else nameComparator.reversed()
+    return apps.sortedWith(
+        compareBy<AppItem> { !it.hasMaterialBadgeConfig() }
+            .then(directionalComparator),
     )
-    .map { it.value }
+}
 
 private fun AppItem.hasMaterialBadgeConfig(): Boolean = black || white || backgroundPlay || locationCheck != 0
     || networkCheck || networkSpeedEnabled || processConfig

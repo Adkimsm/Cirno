@@ -2,31 +2,34 @@ package io.github.adkimsm.cirno.ui.page.material
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.Sort
-import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material.icons.automirrored.rounded.Sort
+import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.DropdownMenuGroup
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalIconToggleButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.MenuAnchorPosition
+import androidx.compose.material3.MenuDefaults
+import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -39,14 +42,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.withStyle
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -67,7 +67,7 @@ import java.math.BigDecimal
 import java.math.RoundingMode
 import java.util.Locale
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun MaterialMonitorPage(
     viewModel: MonitorViewModel,
@@ -79,7 +79,6 @@ fun MaterialMonitorPage(
     val filterApps by viewModel.filterApps.collectAsStateWithLifecycle()
     val hasLoadedOnce by viewModel.hasLoadedOnce.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
-    val keyboardController = LocalSoftwareKeyboardController.current
     val isActive = remember { mutableStateOf(false) }
     var searchExpanded by rememberSaveable { mutableStateOf(false) }
     var sortAscending by rememberSaveable { mutableStateOf(true) }
@@ -108,54 +107,48 @@ fun MaterialMonitorPage(
     val sortedApps = remember(apps, sortAscending) {
         sortMonitorApps(apps, sortAscending)
     }
+    val frozenCount = remember(sortedApps) {
+        sortedApps.count { it.frozenProcessCount > 0 }
+    }
 
     MaterialPageScaffold(
         title = stringResource(R.string.running_list),
+        subtitle = if (updatedApps && sortedApps.isNotEmpty()) {
+            stringResource(R.string.running_process_summary, sortedApps.size, frozenCount)
+        } else {
+            null
+        },
         padding = padding,
+        verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
         actions = {
             IconButton(onClick = { searchExpanded = !searchExpanded }) {
                 Icon(
-                    imageVector = Icons.Outlined.Search,
+                    imageVector = Icons.Rounded.Search,
                     contentDescription = stringResource(R.string.search),
-                    modifier = Modifier.size(24.dp),
-                    tint = MaterialTheme.colorScheme.onSurface,
                 )
             }
-            Spacer(modifier = Modifier.width(16.dp))
-            IconButton(onClick = { sortAscending = !sortAscending }) {
+            FilledTonalIconToggleButton(
+                checked = !sortAscending,
+                onCheckedChange = { sortAscending = !it },
+            ) {
                 Icon(
-                    imageVector = Icons.AutoMirrored.Outlined.Sort,
+                    imageVector = Icons.AutoMirrored.Rounded.Sort,
                     contentDescription = stringResource(R.string.sort),
-                    modifier = Modifier.size(24.dp),
-                    tint = MaterialTheme.colorScheme.onSurface,
                 )
             }
         },
-        header = {
-            AnimatedVisibility(visible = searchExpanded) {
-                OutlinedTextField(
-                    value = searchValue,
-                    onValueChange = { viewModel.updateSearch(it) },
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
-                    singleLine = true,
-                    textStyle = MaterialTheme.typography.bodyLarge,
-                    label = { Text(stringResource(R.string.search)) },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Outlined.Search,
-                            contentDescription = null,
-                        )
-                    },
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = MaterialTheme.colorScheme.primary,
-                        unfocusedBorderColor = MaterialTheme.colorScheme.outline,
-                    ),
-                    shape = MaterialTheme.shapes.small,
-                    keyboardActions = KeyboardActions(
-                        onSearch = { keyboardController?.hide() },
-                    ),
-                )
+        header = if (searchExpanded) {
+            {
+                AnimatedVisibility(visible = searchExpanded) {
+                    MaterialPillSearchBar(
+                        query = searchValue,
+                        onQueryChange = { viewModel.updateSearch(it) },
+                        modifier = Modifier.padding(bottom = 8.dp),
+                    )
+                }
             }
+        } else {
+            null
         },
     ) {
         if (!updatedApps) {
@@ -166,28 +159,36 @@ fun MaterialMonitorPage(
             }
         } else if (hasLoadedOnce && filterApps.isEmpty()) {
             item(key = "empty") {
-                Box(
-                    modifier = Modifier.fillMaxWidth().padding(top = 96.dp),
-                    contentAlignment = Alignment.Center,
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(top = 88.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Memory,
+                        contentDescription = null,
+                        modifier = Modifier.size(40.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                     Text(
                         text = stringResource(R.string.monitor_empty),
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
         } else {
-            items(
+            val count = sortedApps.size
+            itemsIndexed(
                 items = sortedApps,
-                key = { it.packageName + "#" + it.userId },
-            ) { app ->
-                Box(modifier = Modifier.padding(bottom = 12.dp)) {
-                    MaterialMonitorListItem(
-                        app = app,
-                        onViewProcesses = { processDialogTarget = app },
-                    )
-                }
+                key = { _, it -> it.packageName + "#" + it.userId },
+            ) { index, app ->
+                MaterialMonitorListItem(
+                    app = app,
+                    index = index,
+                    count = count,
+                    onViewProcesses = { processDialogTarget = app },
+                )
             }
         }
     }
@@ -200,140 +201,164 @@ fun MaterialMonitorPage(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun MaterialMonitorListItem(
     app: AppItem,
+    index: Int,
+    count: Int,
     onViewProcesses: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val systemNotFlaggedText = stringResource(R.string.system_not_flagged_but_frozen)
     val networkSpeedFailedText = stringResource(R.string.network_speed_failed)
-    val frozenText = app.frozenType + " " + stringResource(R.string.freezing)
-    val subtitleColor = MaterialTheme.colorScheme.onSurfaceVariant
+    val frozenText = "${app.frozenType} ${stringResource(R.string.freezing)}"
     var menuExpanded by remember { mutableStateOf(false) }
 
-    val subtitleText = buildAnnotatedString {
-        withStyle(SpanStyle(color = subtitleColor)) {
-            append(app.applicationProcessCount.toString() + stringResource(R.string.process))
-            if (app.frozenProcessCount > 0) {
-                append(" " + app.frozenProcessCount.toString() + stringResource(R.string.is_frozen) + "  ")
-                withStyle(SpanStyle(color = MaterialTheme.colorScheme.tertiary)) {
-                    append("V2")
-                }
-            }
-        }
-        if (app.frozenType != null && app.frozenType == "SYSTEM_NOT_FLAGGED_BUT_FROZEN") {
-            append(" ")
-            withStyle(SpanStyle(color = MaterialTheme.colorScheme.error)) {
-                append(stringResource(R.string.frozen_wrong))
-            }
-        }
-    }
-
-    Box {
-        Card(
-            modifier = Modifier.fillMaxWidth().combinedClickable(
-                onClick = {
-                    when {
-                        app.networkSpeedEnabled -> {
-                            scope.launch {
-                                val speedText = withContext(Dispatchers.IO) { getNetworkSpeedText(app) }
-                                AppContext.showToast(speedText ?: networkSpeedFailedText)
-                            }
+    Box(modifier = Modifier.fillMaxWidth()) {
+        SegmentedListItem(
+            onClick = {
+                when {
+                    app.networkSpeedEnabled -> {
+                        scope.launch {
+                            val speedText = withContext(Dispatchers.IO) { getNetworkSpeedText(app) }
+                            AppContext.showToast(speedText ?: networkSpeedFailedText)
                         }
-                        app.frozenType == "SYSTEM_NOT_FLAGGED_BUT_FROZEN" -> AppContext.showToast(systemNotFlaggedText)
-                        !app.isFrozen -> AppContext.showToast(FreezeExemption.fromReason(app.notFrozenReason).displayText)
-                        else -> AppContext.showToast(frozenText)
                     }
-                },
-                onLongClick = { menuExpanded = true },
-            ),
-            shape = MaterialTheme.shapes.medium,
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-        ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                modifier = Modifier.size(64.dp).padding(end = 16.dp)
-            ) {
+                    app.frozenType == "SYSTEM_NOT_FLAGGED_BUT_FROZEN" -> AppContext.showToast(systemNotFlaggedText)
+                    !app.isFrozen -> AppContext.showToast(FreezeExemption.fromReason(app.notFrozenReason).displayText)
+                    else -> AppContext.showToast(frozenText)
+                }
+            },
+            onLongClick = { menuExpanded = true },
+            shapes = ListItemDefaults.segmentedShapes(index = index, count = count),
+            colors = materialSegmentedListItemColors(),
+            leadingContent = {
                 Image(
                     painter = rememberDrawablePainter(drawable = app.appIcon),
                     contentDescription = app.appName,
-                    modifier = Modifier.size(64.dp),
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(12.dp)),
+                    contentScale = ContentScale.Crop,
                 )
-            }
-            Column(modifier = Modifier.weight(1f)) {
+            },
+            supportingContent = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(top = 2.dp),
+                ) {
+                    Text(
+                        text = "${app.applicationProcessCount}${stringResource(R.string.process)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                    if (app.frozenProcessCount > 0) {
+                        MaterialTonalPill(
+                            text = "${app.frozenProcessCount}${stringResource(R.string.is_frozen)} · V2",
+                            containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                        )
+                    }
+                    if (app.frozenType == "SYSTEM_NOT_FLAGGED_BUT_FROZEN") {
+                        MaterialTonalPill(
+                            text = stringResource(R.string.frozen_wrong),
+                            containerColor = MaterialTheme.colorScheme.errorContainer,
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                        )
+                    }
+                }
+            },
+            trailingContent = {
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        text = String.format(Locale.ROOT, "%.2f%%", app.cpuUsage),
+                        style = MaterialTheme.typography.labelLargeEmphasized.copy(
+                            fontFeatureSettings = "tnum",
+                        ),
+                        color = if (app.cpuUsage > 0.05) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+                    Text(
+                        text = getMemSize(app.rss),
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontFeatureSettings = "tnum",
+                        ),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            },
+            content = {
                 Text(
                     text = app.appName,
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = subtitleText,
-                    style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Column(
-                modifier = Modifier.padding(start = 16.dp),
-                horizontalAlignment = Alignment.End,
-            ) {
-                Text(
-                    text = String.format(Locale.ROOT, "%.2f%%", app.cpuUsage),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = subtitleColor,
-                )
-                Text(
-                    text = getMemSize(app.rss),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = subtitleColor,
-                )
-            }
-        }
-        }
+            },
+        )
 
-        CirnoDropdownMenu(
+        DropdownMenuPopup(
             expanded = menuExpanded,
             onDismissRequest = { menuExpanded = false },
+            popupPositionProvider = MenuDefaults.rememberDropdownMenuPopupPositionProvider(
+                dropdownMenuAnchorPosition = MenuAnchorPosition.Below,
+            ),
         ) {
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.monitor_action_edit_config)) },
-                onClick = {
-                    menuExpanded = false
-                    AppContext.enterAppPage(app)
-                },
-            )
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.monitor_action_view_processes)) },
-                onClick = {
-                    menuExpanded = false
-                    onViewProcesses()
-                },
-            )
+            DropdownMenuGroup(
+                shapes = MenuDefaults.groupShape(index = 0, count = 1),
+            ) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.monitor_action_edit_config)) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Tune,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    },
+                    shape = MenuDefaults.itemShape(index = 0, count = 2).shape,
+                    onClick = {
+                        menuExpanded = false
+                        AppContext.enterAppPage(app)
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.monitor_action_view_processes)) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Memory,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    },
+                    shape = MenuDefaults.itemShape(index = 1, count = 2).shape,
+                    onClick = {
+                        menuExpanded = false
+                        onViewProcesses()
+                    },
+                )
+            }
         }
     }
 }
 
 private fun getMemSize(mem: Long): String {
     val bigDecimal = BigDecimal(mem)
-    if (mem < 1000) return mem.toString() + "KB"
-    if (mem < 1024000) return bigDecimal.divide(BigDecimal(1024), 0, RoundingMode.HALF_UP)
-        .toString() + "MB"
-    return bigDecimal.divide(BigDecimal(1048576), 2, RoundingMode.HALF_UP).toString() + "GB"
+    if (mem < 1000) return "${mem}KB"
+    if (mem < 1024000) return "${bigDecimal.divide(BigDecimal(1024), 0, RoundingMode.HALF_UP)}MB"
+    return "${bigDecimal.divide(BigDecimal(1048576), 2, RoundingMode.HALF_UP)}GB"
 }
 
 private fun sortMonitorApps(apps: List<AppItem>, ascending: Boolean): List<AppItem> = apps.sortedWith(
     compareBy<AppItem> { it.systemApp }
         .thenBy { !it.isFrozen }
-        .thenName(ascending)
+        .thenName(ascending),
 )
 
 private fun Comparator<AppItem>.thenName(ascending: Boolean): Comparator<AppItem> {

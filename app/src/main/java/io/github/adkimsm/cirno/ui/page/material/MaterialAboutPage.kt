@@ -10,19 +10,22 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.ChatBubble
-import androidx.compose.material.icons.outlined.Code
-import androidx.compose.material.icons.outlined.Forum
-import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.Storefront
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.Forum
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -30,13 +33,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.github.adkimsm.cirno.BuildConfig
 import io.github.adkimsm.cirno.R
 import io.github.adkimsm.cirno.ui.app.LocalNavigator
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun MaterialAboutPage(
     padding: PaddingValues,
@@ -44,94 +47,102 @@ fun MaterialAboutPage(
     val navigator = LocalNavigator.current
     val uriHandler = LocalUriHandler.current
 
+    val qqGroupLabel = stringResource(R.string.about_qq_group)
+    val telegramLabel = stringResource(R.string.about_telegram_channel)
+    val coolapkLabel = stringResource(R.string.about_coolapk)
+    val githubLabel = stringResource(R.string.about_github_source)
+    val originalProjectLabel = stringResource(R.string.about_original_project)
+
     MaterialPageScaffold(
         title = stringResource(R.string.about),
         padding = padding,
         navigationIcon = {
-            IconButton(
-                onClick = { navigator.pop() },
-            ) {
+            IconButton(onClick = { navigator.pop() }) {
                 Icon(
-                    imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                     contentDescription = stringResource(R.string.back),
-                    modifier = Modifier.size(24.dp),
-                    tint = MaterialTheme.colorScheme.onSurface,
                 )
             }
         },
+        verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
-        item {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
+        item(key = "brand_hero") {
+            MaterialSurfaceCard(
+                shape = MaterialTheme.shapes.extraLarge,
+                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 28.dp),
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(96.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primaryContainer),
-                    contentAlignment = Alignment.Center,
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Icon(
-                        painter = painterResource(R.drawable.moon),
-                        contentDescription = null,
-                        modifier = Modifier.size(48.dp),
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    Box(
+                        modifier = Modifier
+                            .size(104.dp)
+                            .clip(MaterialShapes.Cookie9Sided.toShape())
+                            .background(MaterialTheme.colorScheme.primaryContainer),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.moon),
+                            contentDescription = null,
+                            modifier = Modifier.size(52.dp),
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Text(
+                        text = stringResource(R.string.app_name),
+                        style = MaterialTheme.typography.headlineMediumEmphasized,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    MaterialTonalPill(
+                        text = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}-${BuildConfig.BUILD_TIME})",
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(
+                        text = stringResource(R.string.app_description),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
                     )
                 }
-                Text(
-                    text = stringResource(R.string.app_name),
-                    modifier = Modifier.padding(top = 16.dp),
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Text(
-                    text = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}-${BuildConfig.BUILD_TIME})",
-                    modifier = Modifier.padding(top = 4.dp),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
         }
 
-        item {
-            Column(
-                modifier = Modifier.padding(top = 32.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                MaterialNavigationCard(
-                    title = stringResource(R.string.about_qq_group),
-                    icon = { MaterialIcon(Icons.Outlined.Forum) },
+        item(key = "links") {
+            MaterialSettingsSection {
+                MaterialActionItem(
+                    icon = Icons.Rounded.Forum,
+                    title = qqGroupLabel,
+                    trailingIcon = Icons.AutoMirrored.Rounded.OpenInNew,
                     onClick = { uriHandler.openUri("https://qm.qq.com/q/jPqwiLpHs6") },
                 )
-                MaterialNavigationCard(
-                    title = stringResource(R.string.about_telegram_channel),
-                    icon = { MaterialIcon(Icons.Outlined.ChatBubble) },
+                MaterialActionItem(
+                    icon = Icons.AutoMirrored.Rounded.Send,
+                    title = telegramLabel,
+                    trailingIcon = Icons.AutoMirrored.Rounded.OpenInNew,
                     onClick = { uriHandler.openUri("https://t.me/cirnoadk") },
                 )
-                MaterialNavigationCard(
-                    title = stringResource(R.string.about_coolapk),
-                    icon = { MaterialIcon(Icons.Outlined.Storefront) },
+                MaterialActionItem(
+                    icon = Icons.Rounded.Storefront,
+                    title = coolapkLabel,
+                    trailingIcon = Icons.AutoMirrored.Rounded.OpenInNew,
                     onClick = { uriHandler.openUri("https://www.coolapk.com/u/31449483") },
                 )
-                MaterialNavigationCard(
-                    title = stringResource(R.string.about_github_source),
-                    icon = { MaterialIcon(Icons.Outlined.Code) },
+                MaterialActionItem(
+                    icon = Icons.Rounded.Code,
+                    title = githubLabel,
+                    trailingIcon = Icons.AutoMirrored.Rounded.OpenInNew,
                     onClick = { uriHandler.openUri("https://github.com/Adkimsm/Cirno") },
                 )
-                MaterialNavigationCard(
-                    title = stringResource(R.string.about_original_project),
-                    icon = { MaterialIcon(Icons.Outlined.Info) },
+                MaterialActionItem(
+                    icon = Icons.Rounded.Info,
+                    title = originalProjectLabel,
+                    trailingIcon = Icons.AutoMirrored.Rounded.OpenInNew,
                     onClick = { uriHandler.openUri("https://github.com/Freezer-Team/Cirno") },
                 )
             }
-        }
-
-        item {
-            Spacer(modifier = Modifier.height(8.dp))
         }
     }
 }

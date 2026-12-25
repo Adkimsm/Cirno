@@ -1,37 +1,42 @@
 package io.github.adkimsm.cirno.ui.app
 
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.MenuOpen
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
-import androidx.compose.material3.NavigationRail
-import androidx.compose.material3.NavigationRailItem
-import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.ShortNavigationBar
+import androidx.compose.material3.ShortNavigationBarItem
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.WideNavigationRail
+import androidx.compose.material3.WideNavigationRailDefaults
+import androidx.compose.material3.WideNavigationRailItem
+import androidx.compose.material3.WideNavigationRailValue
+import androidx.compose.material3.rememberWideNavigationRailState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -44,6 +49,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -52,8 +58,6 @@ import kotlinx.coroutines.launch
 import io.github.adkimsm.cirno.MainActivity.AppListViewModelSingleton.appListViewModel
 import io.github.adkimsm.cirno.MainActivity.MonitorViewModelSingleton.monitorViewModel
 import io.github.adkimsm.cirno.R
-import io.github.adkimsm.cirno.ui.app.NavigationShellBackHandler
-import io.github.adkimsm.cirno.ui.app.rememberMainPagerBackEnabled
 import io.github.adkimsm.cirno.ui.navigation3.Navigator
 import io.github.adkimsm.cirno.ui.navigation3.Route
 import io.github.adkimsm.cirno.ui.page.material.MaterialAboutPage
@@ -62,6 +66,7 @@ import io.github.adkimsm.cirno.ui.page.material.MaterialInfoPage
 import io.github.adkimsm.cirno.ui.page.material.MaterialLogPage
 import io.github.adkimsm.cirno.ui.page.material.MaterialMonitorPage
 import io.github.adkimsm.cirno.ui.page.material.MaterialSettingsPage
+import io.github.adkimsm.cirno.ui.page.material.materialPageContainerColor
 import io.github.adkimsm.cirno.ui.utils.AppContext
 import io.github.adkimsm.cirno.ui.utils.shouldShowSplitPane
 import top.yukonga.miuix.kmp.nav.core.NavDisplay
@@ -69,7 +74,8 @@ import top.yukonga.miuix.kmp.nav.core.navBackStackOf
 
 private data class MaterialNavItem(
     val label: String,
-    val icon: ImageVector,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
 )
 
 @Composable
@@ -91,15 +97,39 @@ fun MaterialAppContent(
     val navigationItems = remember(active) {
         if (active) {
             listOf(
-                MaterialNavItem(AppContext.context.getString(R.string.main), Icons.Outlined.Home),
-                MaterialNavItem(AppContext.context.getString(R.string.app_list), Icons.Outlined.Apps),
-                MaterialNavItem(AppContext.context.getString(R.string.running_list), Icons.Outlined.Memory),
-                MaterialNavItem(AppContext.context.getString(R.string.settings), Icons.Outlined.Settings),
+                MaterialNavItem(
+                    label = AppContext.context.getString(R.string.main),
+                    selectedIcon = Icons.Rounded.Home,
+                    unselectedIcon = Icons.Outlined.Home,
+                ),
+                MaterialNavItem(
+                    label = AppContext.context.getString(R.string.app_list),
+                    selectedIcon = Icons.Rounded.Apps,
+                    unselectedIcon = Icons.Outlined.Apps,
+                ),
+                MaterialNavItem(
+                    label = AppContext.context.getString(R.string.running_list),
+                    selectedIcon = Icons.Rounded.Memory,
+                    unselectedIcon = Icons.Outlined.Memory,
+                ),
+                MaterialNavItem(
+                    label = AppContext.context.getString(R.string.settings),
+                    selectedIcon = Icons.Rounded.Settings,
+                    unselectedIcon = Icons.Outlined.Settings,
+                ),
             )
         } else {
             listOf(
-                MaterialNavItem(AppContext.context.getString(R.string.main), Icons.Outlined.Home),
-                MaterialNavItem(AppContext.context.getString(R.string.settings), Icons.Outlined.Settings),
+                MaterialNavItem(
+                    label = AppContext.context.getString(R.string.main),
+                    selectedIcon = Icons.Rounded.Home,
+                    unselectedIcon = Icons.Outlined.Home,
+                ),
+                MaterialNavItem(
+                    label = AppContext.context.getString(R.string.settings),
+                    selectedIcon = Icons.Rounded.Settings,
+                    unselectedIcon = Icons.Outlined.Settings,
+                ),
             )
         }
     }
@@ -118,7 +148,7 @@ fun MaterialAppContent(
         val transitionEffects = rememberSharedTransitionEffects(appState)
 
         Box(modifier = Modifier.fillMaxSize()) {
-            Surface(color = MaterialTheme.colorScheme.surface) {
+            Surface(color = materialPageContainerColor()) {
                 NavDisplay(
                     backStack = backStack,
                     onBack = { navigator.pop() },
@@ -142,6 +172,7 @@ fun MaterialAppContent(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun MaterialHome(
     padding: PaddingValues,
@@ -150,25 +181,29 @@ private fun MaterialHome(
     settingsPageIndex: Int,
 ) {
     val isWideScreen = LocalIsWideScreen.current
+    val railState = rememberWideNavigationRailState()
+    val railScope = rememberCoroutineScope()
+
     Scaffold(
-        containerColor = MaterialTheme.colorScheme.surface,
+        containerColor = materialPageContainerColor(),
         contentWindowInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout),
         bottomBar = {
             if (!isWideScreen) {
-                NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+                ShortNavigationBar(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                ) {
                     navigationItems.forEachIndexed { index, item ->
-                        NavigationBarItem(
-                            selected = mainPagerState.selectedPage == index,
+                        val selected = mainPagerState.selectedPage == index
+                        ShortNavigationBarItem(
+                            selected = selected,
                             onClick = { mainPagerState.animateToPage(index) },
-                            icon = { Icon(item.icon, contentDescription = item.label) },
+                            icon = {
+                                Icon(
+                                    imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
+                                    contentDescription = item.label,
+                                )
+                            },
                             label = { Text(item.label) },
-                            colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = MaterialTheme.colorScheme.onSurface,
-                                selectedTextColor = MaterialTheme.colorScheme.onSurface,
-                                unselectedIconColor = MaterialTheme.colorScheme.outline,
-                                unselectedTextColor = MaterialTheme.colorScheme.outline,
-                                indicatorColor = MaterialTheme.colorScheme.secondaryContainer,
-                            ),
                         )
                     }
                 }
@@ -176,36 +211,60 @@ private fun MaterialHome(
         },
     ) { innerPadding ->
         if (isWideScreen) {
+            val railExpanded = railState.targetValue == WideNavigationRailValue.Expanded
             Row(modifier = Modifier.fillMaxSize()) {
-                NavigationRail(
-                    modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing),
-                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                ) {
-                    Column(
-                        modifier = Modifier.padding(top = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        navigationItems.forEachIndexed { index, item ->
-                            NavigationRailItem(
-                                selected = mainPagerState.selectedPage == index,
-                                onClick = { mainPagerState.animateToPage(index) },
-                                icon = { Icon(item.icon, contentDescription = item.label) },
-                                label = { Text(item.label) },
-                                colors = NavigationRailItemDefaults.colors(
-                                    selectedIconColor = MaterialTheme.colorScheme.onSurface,
-                                    selectedTextColor = MaterialTheme.colorScheme.onSurface,
-                                    unselectedIconColor = MaterialTheme.colorScheme.outline,
-                                    unselectedTextColor = MaterialTheme.colorScheme.outline,
-                                    indicatorColor = MaterialTheme.colorScheme.secondaryContainer,
+                WideNavigationRail(
+                    state = railState,
+                    colors = WideNavigationRailDefaults.colors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    ),
+                    header = {
+                        IconButton(
+                            modifier = Modifier.padding(start = 24.dp),
+                            onClick = {
+                                railScope.launch { railState.toggle() }
+                            },
+                        ) {
+                            Icon(
+                                imageVector = if (railExpanded) {
+                                    Icons.AutoMirrored.Rounded.MenuOpen
+                                } else {
+                                    Icons.Rounded.Menu
+                                },
+                                contentDescription = stringResource(
+                                    if (railExpanded) {
+                                        R.string.navigation_rail_collapse
+                                    } else {
+                                        R.string.navigation_rail_expand
+                                    }
                                 ),
                             )
                         }
+                    },
+                ) {
+                    navigationItems.forEachIndexed { index, item ->
+                        val selected = mainPagerState.selectedPage == index
+                        WideNavigationRailItem(
+                            railExpanded = railExpanded,
+                            selected = selected,
+                            onClick = { mainPagerState.animateToPage(index) },
+                            icon = {
+                                Icon(
+                                    imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
+                                    contentDescription = item.label,
+                                )
+                            },
+                            label = { Text(item.label) },
+                        )
                     }
                 }
                 Box(modifier = Modifier.fillMaxSize()) {
                     MaterialAppPager(
                         active = settingsPageIndex == 3,
-                        padding = PaddingValues(top = innerPadding.calculateTopPadding()),
+                        padding = PaddingValues(
+                            top = innerPadding.calculateTopPadding(),
+                            bottom = padding.calculateBottomPadding() + innerPadding.calculateBottomPadding(),
+                        ),
                         pagerState = mainPagerState,
                         modifier = Modifier.fillMaxSize(),
                     )
@@ -273,8 +332,6 @@ private fun MaterialAppPager(
         }
     }
 }
-
-
 
 private class MaterialMainPagerState(
     val pagerState: PagerState,

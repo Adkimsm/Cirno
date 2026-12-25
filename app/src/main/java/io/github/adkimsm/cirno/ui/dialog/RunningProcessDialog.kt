@@ -12,11 +12,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -35,6 +39,7 @@ import kotlinx.coroutines.delay
 import io.github.adkimsm.cirno.R
 import io.github.adkimsm.cirno.entity.AppItem
 import io.github.adkimsm.cirno.ui.page.material.MaterialLoadingIndicator
+import io.github.adkimsm.cirno.ui.page.material.MaterialTonalPill
 import io.github.adkimsm.cirno.ui.utils.RunningProcessItem
 import io.github.adkimsm.cirno.ui.utils.RunningProcessRepository
 import io.github.adkimsm.cirno.ui.utils.RunningProcessSnapshot
@@ -220,6 +225,7 @@ fun MaterialRunningProcessDialog(
 
     AlertDialog(
         onDismissRequest = onDismissRequest,
+        icon = { Icon(imageVector = Icons.Rounded.Memory, contentDescription = null) },
         title = {
             androidx.compose.material3.Text(
                 text = app.appName,
@@ -231,27 +237,29 @@ fun MaterialRunningProcessDialog(
             val snapshot = state.snapshot
             val processes = snapshot?.processes.orEmpty()
 
-            Column(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    androidx.compose.material3.Text(
+                    MaterialTonalPill(
                         text = stringResource(R.string.running_process_uid, snapshot?.uid ?: -1),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    androidx.compose.material3.Text(
+                    MaterialTonalPill(
                         text = stringResource(
                             R.string.running_process_summary,
                             processes.size,
                             processes.count { it.frozen },
                         ),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                     )
                 }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                 Box(modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp)) {
                     when {
@@ -273,12 +281,12 @@ fun MaterialRunningProcessDialog(
                             )
                         }
 
-                        else -> Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                            processes.forEachIndexed { index, process ->
+                        else -> Column(
+                            modifier = Modifier.verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            processes.forEach { process ->
                                 key(process.pid) {
-                                    if (index > 0) {
-                                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                                    }
                                     MaterialProcessRow(process)
                                 }
                             }
@@ -288,7 +296,7 @@ fun MaterialRunningProcessDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismissRequest) {
+            Button(onClick = onDismissRequest) {
                 androidx.compose.material3.Text(stringResource(R.string.close))
             }
         },
@@ -297,46 +305,59 @@ fun MaterialRunningProcessDialog(
 
 @Composable
 private fun MaterialProcessRow(process: RunningProcessItem) {
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
-        Box(
-            modifier = Modifier
-                .size(8.dp)
-                .clip(CircleShape)
-                .background(
-                    if (process.frozen) MaterialTheme.colorScheme.tertiary
-                    else MaterialTheme.colorScheme.outline
-                ),
-        )
-        Column(modifier = Modifier.weight(1f).padding(start = 12.dp)) {
-            androidx.compose.material3.Text(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                text = process.name,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                softWrap = false,
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(
+                        if (process.frozen) MaterialTheme.colorScheme.tertiary
+                        else MaterialTheme.colorScheme.outline
+                    ),
             )
-            androidx.compose.material3.Text(
-                text = processDetailText(process),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+            Column(modifier = Modifier.weight(1f).padding(start = 10.dp)) {
+                androidx.compose.material3.Text(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    text = process.name,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+                androidx.compose.material3.Text(
+                    text = processDetailText(process),
+                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            MaterialTonalPill(
+                modifier = Modifier.padding(start = 8.dp),
+                text = stringResource(
+                    if (process.frozen) R.string.running_process_state_frozen
+                    else R.string.running_process_state_running
+                ),
+                containerColor = if (process.frozen) {
+                    MaterialTheme.colorScheme.tertiaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerHighest
+                },
+                contentColor = if (process.frozen) {
+                    MaterialTheme.colorScheme.onTertiaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
             )
         }
-        androidx.compose.material3.Text(
-            modifier = Modifier.padding(start = 12.dp),
-            text = stringResource(
-                if (process.frozen) R.string.running_process_state_frozen
-                else R.string.running_process_state_running
-            ),
-            style = MaterialTheme.typography.labelMedium,
-            color = if (process.frozen) MaterialTheme.colorScheme.tertiary
-            else MaterialTheme.colorScheme.onSurfaceVariant,
-        )
     }
 }
 

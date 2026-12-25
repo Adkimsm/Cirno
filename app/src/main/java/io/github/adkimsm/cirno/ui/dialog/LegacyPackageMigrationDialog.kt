@@ -3,8 +3,12 @@ package io.github.adkimsm.cirno.ui.dialog
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -69,6 +73,16 @@ private fun MaterialLegacyPackageMigrationDialog(
             dismissOnBackPress = canDismissOutside,
             dismissOnClickOutside = canDismissOutside,
         ),
+        icon = {
+            Icon(
+                imageVector = if (state is LegacyMigrationDialogState.Uninstalled) {
+                    Icons.Rounded.CheckCircle
+                } else {
+                    Icons.Rounded.WarningAmber
+                },
+                contentDescription = null,
+            )
+        },
         title = { Text(stringResource(R.string.legacy_migration_title)) },
         text = {
             Text(
