@@ -120,6 +120,8 @@ private fun SettingsContent(
     val customBackgroundRemovedText = stringResource(R.string.custom_background_removed)
     val hookTypeErrorText = stringResource(R.string.error)
     val hookTypeRestartText = stringResource(R.string.hook_type_changed_restart)
+    val clearConfigSuccessText = stringResource(R.string.clear_config_success)
+    val clearConfigFailedText = stringResource(R.string.clear_config_failed)
 
     val backgroundLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -376,6 +378,14 @@ private fun SettingsContent(
                                 backup.launchRestore()
                             }
                         )
+
+                        ArrowPreference(
+                            title = stringResource(R.string.clear_config),
+                            summary = stringResource(R.string.clear_config_desc),
+                            onClick = {
+                                holder.requestClearConfig()
+                            }
+                        )
                     }
                 }
             }
@@ -401,6 +411,36 @@ private fun SettingsContent(
                     text = stringResource(R.string.ok),
                     colors = ButtonDefaults.textButtonColorsPrimary(),
                     onClick = { holder.confirmCiChannel(context) },
+                )
+            }
+        }
+
+        OverlayDialog(
+            title = stringResource(R.string.clear_config_confirm_title),
+            summary = stringResource(R.string.clear_config_confirm_message),
+            show = holder.showClearConfigConfirm,
+            onDismissRequest = { holder.dismissClearConfigConfirm() },
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                TextButton(
+                    modifier = Modifier.weight(1f),
+                    text = stringResource(R.string.cancel),
+                    onClick = { holder.dismissClearConfigConfirm() },
+                )
+                TextButton(
+                    modifier = Modifier.weight(1f),
+                    text = stringResource(R.string.ok),
+                    colors = ButtonDefaults.textButtonColorsPrimary(),
+                    onClick = {
+                        holder.confirmClearConfig(
+                            context = context,
+                            successText = clearConfigSuccessText,
+                            failedText = clearConfigFailedText,
+                        )
+                    },
                 )
             }
         }

@@ -171,6 +171,12 @@
   <string name="backup_config_desc">Export GlobalSettings.json and ApplicationSettings.json as a zip file</string>
   <string name="restore_config">Restore config</string>
   <string name="restore_config_desc">Import a zip file that contains exactly the two config JSON files</string>
+  <string name="clear_config">Clear config</string>
+  <string name="clear_config_desc">Reset GlobalSettings.json and ApplicationSettings.json to defaults</string>
+  <string name="clear_config_confirm_title">Clear all config?</string>
+  <string name="clear_config_confirm_message">This will reset all global settings and per-app configurations (whitelist, blacklist, exemptions, etc.) to their defaults. UI appearance preferences will not be affected. This action cannot be undone.</string>
+  <string name="clear_config_success">Config cleared</string>
+  <string name="clear_config_failed">Failed to clear config</string>
   <string name="backup_success">Backup completed</string>
   <string name="backup_failed">Backup failed</string>
   <string name="restore_success">Restore completed</string>

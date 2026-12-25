@@ -135,9 +135,14 @@ class SettingsStateHolder(
     var paletteStyleIndex by mutableIntStateOf(UiPrefs.getThemePaletteStyle(context).coerceIn(0, ThemePaletteStyle.entries.lastIndex))
     var blurEnabled by mutableIntStateOf(if (UiPrefs.getBlur(context)) 1 else 0)
 
-    // ---- 更新渠道 / 日志 ----
+    // ---- 更新渠道 / 日志 / 配置管理 ----
     var updateChannelIndex by mutableIntStateOf(if (UpdateChecker.getUpdateChannel(context) == UpdateChecker.CHANNEL_CI) 1 else 0)
     var showCiChannelConfirm by mutableStateOf(false)
+    var showClearConfigConfirm by mutableStateOf(false)
+    var clearingConfig by mutableStateOf(false)
+        private set
+    var configVersion by mutableIntStateOf(0)
+        private set
     var levelIndex by mutableIntStateOf(logLevelToIndex(globalSettings.logLevel))
 
     suspend fun loadHookStatus() {
@@ -153,10 +158,12 @@ class SettingsStateHolder(
         )
     }
 
-    /** 恢复备份成功后：rebind globalSettings 并全量回同步（两套 UI 原逻辑的并集） */
+    /** 恢复备份或清空配置成功后：rebind globalSettings 并全量回同步（两套 UI 原逻辑的并集） */
     fun reloadAfterRestore(context: Context) {
+        ++batteryOptimizationModeChangeId
         globalSettings = GlobalVars.globalSettings ?: globalSettings
         syncLocalStateFromSettings(context)
+        configVersion++
     }
 
     fun syncLocalStateFromSettings(context: Context) {
@@ -312,6 +319,36 @@ class SettingsStateHolder(
     fun dismissCiChannelConfirm() {
         showCiChannelConfirm = false
     }
+
+    // ---- 清空配置 ----
+    fun requestClearConfig() {
+        if (!clearingConfig) {
+            showClearConfigConfirm = true
+        }
+    }
+
+    fun dismissClearConfigConfirm() {
+        showClearConfigConfirm = false
+    }
+
+    fun confirmClearConfig(context: Context, successText: String, failedText: String) {
+        if (clearingConfig) return
+        showClearConfigConfirm = false
+        clearingConfig = true
+        val appContext = context.applicationContext
+        RootConfigSaveScope.resetConfigAndThen(
+            defaultError = failedText,
+            onSuccess = {
+                clearingConfig = false
+                reloadAfterRestore(appContext)
+                showToast(successText)
+            },
+            onFailed = { error ->
+                clearingConfig = false
+                showToast(error)
+            },
+        )
+    }
 }
 
 /** stringResource 派生的选项列表，重组时重建 */
@@ -394,7 +431,8 @@ fun rememberSettingsScreenState(
 @Composable
 fun rememberHookTypeIndex(holder: SettingsStateHolder, items: List<String>): MutableIntState {
     val snapshot = holder.hookStatus
-    return remember(snapshot) {
+    val configVersion = holder.configVersion
+    return remember(snapshot, configVersion) {
         mutableIntStateOf(
             items.indexOfFirst {
                 it == hookTypeLabel(holder.globalSettings.hookType)

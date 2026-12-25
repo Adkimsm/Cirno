@@ -1,5 +1,6 @@
 package io.github.adkimsm.cirno.ui.utils
 
+import io.github.adkimsm.cirno.provide.BatteryOptimizationBinder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -99,6 +100,32 @@ object RootConfigSaveScope {
             withContext(Dispatchers.Main) {
                 if (error != null) onFailed(error)
                 AppListRepository.notifyConfigChanged()
+            }
+        }
+    }
+
+    fun resetConfigAndThen(
+        defaultError: String,
+        onSuccess: () -> Unit,
+        onFailed: (String) -> Unit = {},
+    ) {
+        scope.launch {
+            val error = saveMutex.withLock {
+                if (RootConfigRepository.resetConfig()) {
+                    null
+                } else {
+                    RootConfigRepository.getLastErrorOrDefault(defaultError)
+                }
+            }
+            if (error == null) {
+                BatteryOptimizationBinder.getInstance()?.clearBatteryOptimizationPendingSync()
+            }
+            withContext(Dispatchers.Main) {
+                if (error == null) {
+                    onSuccess()
+                } else {
+                    onFailed(error)
+                }
             }
         }
     }

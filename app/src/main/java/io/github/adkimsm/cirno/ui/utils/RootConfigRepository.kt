@@ -106,6 +106,41 @@ object RootConfigRepository {
         }
     }
 
+    fun resetConfig(): Boolean = resetConfig(
+        saveConfig = ConfigManager.manager::saveConfigSU,
+        notifyChanged = AppListRepository::notifyConfigChanged,
+    )
+
+    internal fun resetConfig(
+        saveConfig: () -> Boolean,
+        notifyChanged: () -> Unit,
+    ): Boolean {
+        val previousGlobal = GlobalVars.globalSettings
+        val previousApplication = GlobalVars.applicationSettings
+        val defaultGlobal = GlobalSettings()
+        val defaultApplication = ApplicationSettings.ensureInitialized(null)
+        return try {
+            GlobalVars.globalSettings = defaultGlobal
+            GlobalVars.applicationSettings = defaultApplication
+            val ok = saveConfig()
+            if (ok) {
+                loaded = true
+                lastError = ""
+                notifyChanged()
+            } else {
+                GlobalVars.globalSettings = previousGlobal
+                GlobalVars.applicationSettings = previousApplication
+                lastError = "清空配置失败"
+            }
+            ok
+        } catch (e: Throwable) {
+            GlobalVars.globalSettings = previousGlobal
+            GlobalVars.applicationSettings = previousApplication
+            lastError = e.message ?: "清空配置失败"
+            false
+        }
+    }
+
     fun getLastErrorOrDefault(defaultMessage: String): String {
         return lastError.ifBlank { defaultMessage }
     }

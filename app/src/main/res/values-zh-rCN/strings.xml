@@ -171,6 +171,12 @@
   <string name="backup_config_desc">将 GlobalSettings.json 与 ApplicationSettings.json 导出为 zip 文件</string>
   <string name="restore_config">恢复配置</string>
   <string name="restore_config_desc">导入一个且仅包含这两个配置 JSON 的 zip 文件</string>
+  <string name="clear_config">清空配置</string>
+  <string name="clear_config_desc">将 GlobalSettings.json 与 ApplicationSettings.json 重置为默认值</string>
+  <string name="clear_config_confirm_title">清空全部配置？</string>
+  <string name="clear_config_confirm_message">此操作会将所有全局设置与单应用配置（白名单、黑名单、豁免等）重置为默认值，不影响界面外观设置，且无法撤销。</string>
+  <string name="clear_config_success">配置已清空</string>
+  <string name="clear_config_failed">清空配置失败</string>
   <string name="backup_success">备份完成</string>
   <string name="backup_failed">备份失败</string>
   <string name="restore_success">恢复完成</string>

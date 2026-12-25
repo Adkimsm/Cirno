@@ -7,6 +7,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.Dashboard
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Speed
@@ -55,6 +56,8 @@ fun MaterialSettingsPage(
     val freezerModeUidUnavailableText = stringResource(R.string.freezer_mode_uid_unavailable)
     val hookTypeErrorText = stringResource(R.string.error)
     val hookTypeRestartText = stringResource(R.string.hook_type_changed_restart)
+    val clearConfigSuccessText = stringResource(R.string.clear_config_success)
+    val clearConfigFailedText = stringResource(R.string.clear_config_failed)
 
     MaterialPageScaffold(
         title = stringResource(R.string.settings),
@@ -189,6 +192,12 @@ fun MaterialSettingsPage(
                         summary = stringResource(R.string.restore_config_desc),
                         onClick = { backup.launchRestore() },
                     )
+                    MaterialActionItem(
+                        icon = Icons.Outlined.DeleteOutline,
+                        title = stringResource(R.string.clear_config),
+                        summary = stringResource(R.string.clear_config_desc),
+                        onClick = { holder.requestClearConfig() },
+                    )
                 }
             }
         }
@@ -211,6 +220,36 @@ fun MaterialSettingsPage(
             confirmButton = {
                 TextButton(
                     onClick = { holder.confirmCiChannel(context) },
+                ) {
+                    Text(text = stringResource(R.string.ok))
+                }
+            },
+        )
+    }
+
+    if (holder.showClearConfigConfirm) {
+        AlertDialog(
+            onDismissRequest = { holder.dismissClearConfigConfirm() },
+            title = {
+                Text(text = stringResource(R.string.clear_config_confirm_title))
+            },
+            text = {
+                Text(text = stringResource(R.string.clear_config_confirm_message))
+            },
+            dismissButton = {
+                TextButton(onClick = { holder.dismissClearConfigConfirm() }) {
+                    Text(text = stringResource(R.string.cancel))
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        holder.confirmClearConfig(
+                            context = context,
+                            successText = clearConfigSuccessText,
+                            failedText = clearConfigFailedText,
+                        )
+                    },
                 ) {
                     Text(text = stringResource(R.string.ok))
                 }
