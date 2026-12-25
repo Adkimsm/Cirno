@@ -220,6 +220,7 @@ private fun MaterialAppListItem(
     SegmentedListItem(
         onClick = { AppContext.enterAppPage(app) },
         shapes = ListItemDefaults.segmentedShapes(index = index, count = count),
+        verticalAlignment = Alignment.CenterVertically,
         colors = materialSegmentedListItemColors(),
         leadingContent = {
             Image(

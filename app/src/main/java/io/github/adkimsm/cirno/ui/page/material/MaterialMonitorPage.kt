@@ -286,6 +286,7 @@ private fun MaterialMonitorListItem(
             },
             onLongClick = { menuExpanded = true },
             shapes = ListItemDefaults.segmentedShapes(index = index, count = count),
+            verticalAlignment = Alignment.CenterVertically,
             colors = materialSegmentedListItemColors(),
             leadingContent = {
                 Box(modifier = Modifier.size(44.dp)) {

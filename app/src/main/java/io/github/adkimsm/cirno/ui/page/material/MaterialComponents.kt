@@ -393,6 +393,7 @@ fun MaterialSegmentedScope.MaterialSwitchItem(
                 toggleableState = ToggleableState(checked)
             },
             enabled = enabled,
+            verticalAlignment = Alignment.CenterVertically,
             colors = materialSegmentedListItemColors(),
             leadingContent = {
                 Icon(
@@ -459,6 +460,7 @@ fun MaterialSegmentedScope.MaterialSliderItem(
         }
         SegmentedListItem(
             shapes = ListItemDefaults.segmentedShapes(index = index, count = count),
+            verticalAlignment = Alignment.CenterVertically,
             colors = materialSegmentedListItemColors(),
             leadingContent = {
                 Icon(
@@ -516,6 +518,7 @@ fun MaterialSegmentedScope.MaterialDropdownItem(
             SegmentedListItem(
                 onClick = { expanded = true },
                 shapes = ListItemDefaults.segmentedShapes(index = index, count = count),
+                verticalAlignment = Alignment.CenterVertically,
                 colors = materialSegmentedListItemColors(),
                 leadingContent = {
                     Icon(
@@ -586,6 +589,7 @@ fun MaterialSegmentedScope.MaterialActionItem(
             onClick = onClick,
             shapes = ListItemDefaults.segmentedShapes(index = index, count = count),
             enabled = enabled,
+            verticalAlignment = Alignment.CenterVertically,
             colors = materialSegmentedListItemColors(),
             leadingContent = {
                 Icon(
@@ -640,7 +644,7 @@ fun MaterialSegmentedScope.MaterialInfoItem(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                modifier = Modifier.size(22.dp),
+                modifier = Modifier.size(24.dp),
             )
         }
         val supporting: @Composable () -> Unit = {
@@ -661,6 +665,7 @@ fun MaterialSegmentedScope.MaterialInfoItem(
             SegmentedListItem(
                 onClick = onClick,
                 shapes = shapes,
+                verticalAlignment = Alignment.CenterVertically,
                 colors = colors,
                 leadingContent = leading,
                 supportingContent = supporting,
@@ -669,6 +674,7 @@ fun MaterialSegmentedScope.MaterialInfoItem(
         } else {
             SegmentedListItem(
                 shapes = shapes,
+                verticalAlignment = Alignment.CenterVertically,
                 colors = colors,
                 leadingContent = leading,
                 supportingContent = supporting,
