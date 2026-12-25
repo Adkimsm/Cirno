@@ -7,16 +7,19 @@ import io.github.adkimsm.cirno.hooks.android.binder.HansKernelUnfreezeHook;
 import io.github.adkimsm.cirno.hooks.android.honor.HonorFreezeDenyHook;
 import io.github.adkimsm.cirno.hooks.android.xiaomi.GreezeManagerServiceHook;
 import io.github.adkimsm.cirno.hooks.android.xiaomi.MilletMonitorHook;
+import io.github.adkimsm.cirno.hooks.android.xiaomi.XiaomiFreezeDenyHook;
 import io.github.adkimsm.cirno.hooks.android.xiaomi.XiaomiHooks;
 import io.github.adkimsm.cirno.hooks.android.vivo.VivoHooks;
 import io.github.adkimsm.cirno.log.Log;
 import io.github.adkimsm.cirno.rekernel.ReKernel;
+import io.github.adkimsm.cirno.services.GreezeManagerServiceWrapper;
 import io.github.adkimsm.cirno.services.NkBinderService;
 import io.github.adkimsm.cirno.services.StatusBinderHub;
 
 public class FreezeHookManager {
     private final MethodHook greezeHook;
     private final MethodHook milletHook;
+    private final MethodHook xiaomiFreezeDenyHook;
     private final XiaomiHooks xiaomiHooks;
     private final MethodHook hansHook;
     private final VivoHooks vivoHooks;
@@ -25,6 +28,7 @@ public class FreezeHookManager {
     public FreezeHookManager(ClassLoader classLoader) {
         greezeHook = new GreezeManagerServiceHook(classLoader);
         milletHook = new MilletMonitorHook(classLoader);
+        xiaomiFreezeDenyHook = new XiaomiFreezeDenyHook(classLoader);
         xiaomiHooks = new XiaomiHooks(classLoader);
         hansHook = new HansKernelUnfreezeHook(classLoader);
         vivoHooks = new VivoHooks(classLoader);
@@ -32,8 +36,12 @@ public class FreezeHookManager {
     }
 
     public void start(ClassLoader classLoader) {
+        if (GreezeManagerServiceWrapper.getInstance() != null) {
+            GreezeManagerServiceWrapper.releaseExistingFreezes(classLoader);
+        }
         greezeHook.install();
         milletHook.install();
+        xiaomiFreezeDenyHook.install();
         xiaomiHooks.install();
         hansHook.install();
         vivoHooks.install();
