@@ -1,5 +1,10 @@
 package io.github.adkimsm.cirno.ui.page.material
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -18,6 +23,7 @@ import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
@@ -67,6 +73,7 @@ fun MaterialAppPage(
     val searchValue = screenState.searchValue
     val type = screenState.type
     val updatedApps = screenState.updatedApps
+    var searchExpanded by rememberSaveable { mutableStateOf(false) }
     var sortAscending by rememberSaveable { mutableStateOf(true) }
     var isRefreshing by remember { mutableStateOf(false) }
 
@@ -89,6 +96,15 @@ fun MaterialAppPage(
         verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
         actions = {
             FilledTonalIconToggleButton(
+                checked = searchExpanded,
+                onCheckedChange = { searchExpanded = it },
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Search,
+                    contentDescription = stringResource(R.string.search),
+                )
+            }
+            FilledTonalIconToggleButton(
                 checked = !sortAscending,
                 onCheckedChange = { sortAscending = !it },
             ) {
@@ -99,11 +115,21 @@ fun MaterialAppPage(
             }
         },
         header = {
-            MaterialPillSearchBar(
-                query = searchValue,
-                onQueryChange = { viewModel.updateByQuery(it, type) },
-            )
-            Spacer(modifier = Modifier.height(8.dp))
+            AnimatedVisibility(
+                visible = searchExpanded,
+                enter = expandVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) +
+                    fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
+                exit = shrinkVertically(MaterialTheme.motionScheme.fastSpatialSpec()) +
+                    fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
+            ) {
+                Column {
+                    MaterialPillSearchBar(
+                        query = searchValue,
+                        onQueryChange = { viewModel.updateByQuery(it, type) },
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
+            }
             LazyRow(
                 modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
