@@ -1,5 +1,6 @@
 package io.github.adkimsm.cirno.ui.page.material
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -82,6 +83,11 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -356,7 +362,9 @@ fun MaterialSettingsSection(
             MaterialSectionHeader(title = title)
         }
         Column(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .animateContentSize(MaterialTheme.motionScheme.defaultSpatialSpec()),
             verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
         ) {
             val count = scope.items.size
@@ -378,9 +386,12 @@ fun MaterialSegmentedScope.MaterialSwitchItem(
 ) {
     item { index, count ->
         SegmentedListItem(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
+            onClick = { onCheckedChange(!checked) },
             shapes = ListItemDefaults.segmentedShapes(index = index, count = count),
+            modifier = Modifier.semantics {
+                role = Role.Switch
+                toggleableState = ToggleableState(checked)
+            },
             enabled = enabled,
             colors = materialSegmentedListItemColors(),
             leadingContent = {

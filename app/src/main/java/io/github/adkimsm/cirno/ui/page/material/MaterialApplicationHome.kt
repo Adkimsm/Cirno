@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.BatteryChargingFull
@@ -44,7 +43,6 @@ import io.github.adkimsm.cirno.ui.page.AppConfigOomAdjDialogHost
 import io.github.adkimsm.cirno.ui.page.backgroundOomAdjItems
 import io.github.adkimsm.cirno.ui.page.backgroundOomAdjSelectedIndex
 import io.github.adkimsm.cirno.ui.page.rememberAppConfigState
-import io.github.adkimsm.cirno.ui.utils.AnimatedExpand
 import io.github.adkimsm.cirno.ui.utils.shouldShowSplitPane
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -67,13 +65,6 @@ fun MaterialApplicationHome(activity: ApplicationActivity) {
     val whiteAppTitle = stringResource(R.string.white_app)
     val batteryOptTitle = stringResource(R.string.battery_opt)
     val batteryOptSharedSummary = stringResource(R.string.battery_optimization_shared_state)
-    val blockAutostartTitle = stringResource(R.string.block_autostart)
-    val backgroundOomTitle = stringResource(R.string.background_oom_level)
-    val backgroundOomOptions = backgroundOomAdjItems(holder.backgroundOomAdj)
-    val blackAppTitle = stringResource(R.string.black_app)
-    val builtinWhitelistBlacklistSummary = stringResource(R.string.builtin_whitelist_blacklist_blocked)
-
-    val otherConfigTitle = stringResource(R.string.other_config)
     val backgroundPlayTitle = stringResource(R.string.background_play)
     val locationCheckTitle = stringResource(R.string.location_check)
     val netReceiveTitle = stringResource(R.string.netreceive_unfreeze)
@@ -81,9 +72,15 @@ fun MaterialApplicationHome(activity: ApplicationActivity) {
     val networkSpeedCheckTitle = stringResource(R.string.network_speed_check)
     val ongoingNotificationTitle = stringResource(R.string.ongoing_notification)
     val ongoingNotificationError = stringResource(R.string.ongoing_notification_update_failed)
+    val blockAutostartTitle = stringResource(R.string.block_autostart)
+    val backgroundOomTitle = stringResource(R.string.background_oom_level)
+    val backgroundOomOptions = backgroundOomAdjItems(holder.backgroundOomAdj)
+    val blackAppTitle = stringResource(R.string.black_app)
+    val builtinWhitelistBlacklistSummary = stringResource(R.string.builtin_whitelist_blacklist_blocked)
 
     val processFreezeControlTitle = stringResource(R.string.process_freeze_control)
     val noProcessHint = stringResource(R.string.no_process_hint)
+    val showExemptions = (!holder.isBuiltinWhitelistApp && holder.isSystemApp == false) || holder.black
 
     AppConfigOomAdjDialogHost(holder)
 
@@ -101,7 +98,7 @@ fun MaterialApplicationHome(activity: ApplicationActivity) {
         },
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        item(key = "basic_policy") {
+        item(key = "app_config") {
             MaterialSettingsSection(title = appInfoTitle) {
                 if (holder.isSystemApp == false) {
                     MaterialSwitchItem(
@@ -127,41 +124,7 @@ fun MaterialApplicationHome(activity: ApplicationActivity) {
                     }
                 }
 
-                MaterialSwitchItem(
-                    icon = Icons.Rounded.DoNotDisturbOn,
-                    title = blockAutostartTitle,
-                    summary = null,
-                    checked = holder.blockAutostart,
-                    enabled = !holder.userWhitelist,
-                ) {
-                    holder.onBlockAutostartChanged(it, whitelistExemptionBlocked)
-                }
-
-                MaterialDropdownItem(
-                    icon = Icons.Rounded.Layers,
-                    title = backgroundOomTitle,
-                    items = backgroundOomOptions,
-                    selectedIndex = backgroundOomAdjSelectedIndex(holder.backgroundOomAdj),
-                ) { index ->
-                    holder.onBackgroundOomAdjPresetSelected(index, backgroundOomAdjUpdateFailed)
-                }
-
-                MaterialSwitchItem(
-                    icon = Icons.Rounded.Block,
-                    title = blackAppTitle,
-                    summary = if (holder.isBuiltinWhitelistApp) builtinWhitelistBlacklistSummary else null,
-                    checked = holder.black,
-                ) {
-                    holder.onBlackChanged(it)
-                }
-            }
-        }
-
-        item(key = "exemptions") {
-            AnimatedExpand(
-                visible = (!holder.isBuiltinWhitelistApp && holder.isSystemApp == false) || holder.black,
-            ) {
-                MaterialSettingsSection(title = otherConfigTitle) {
+                if (showExemptions) {
                     MaterialSwitchItem(
                         icon = Icons.Rounded.MusicNote,
                         title = backgroundPlayTitle,
@@ -207,6 +170,34 @@ fun MaterialApplicationHome(activity: ApplicationActivity) {
                     ) {
                         holder.onOngoingNotificationChanged(it, ongoingNotificationError)
                     }
+                }
+
+                MaterialSwitchItem(
+                    icon = Icons.Rounded.DoNotDisturbOn,
+                    title = blockAutostartTitle,
+                    summary = null,
+                    checked = holder.blockAutostart,
+                    enabled = !holder.userWhitelist,
+                ) {
+                    holder.onBlockAutostartChanged(it, whitelistExemptionBlocked)
+                }
+
+                MaterialDropdownItem(
+                    icon = Icons.Rounded.Layers,
+                    title = backgroundOomTitle,
+                    items = backgroundOomOptions,
+                    selectedIndex = backgroundOomAdjSelectedIndex(holder.backgroundOomAdj),
+                ) { index ->
+                    holder.onBackgroundOomAdjPresetSelected(index, backgroundOomAdjUpdateFailed)
+                }
+
+                MaterialSwitchItem(
+                    icon = Icons.Rounded.Block,
+                    title = blackAppTitle,
+                    summary = if (holder.isBuiltinWhitelistApp) builtinWhitelistBlacklistSummary else null,
+                    checked = holder.black,
+                ) {
+                    holder.onBlackChanged(it)
                 }
             }
         }
@@ -300,7 +291,6 @@ private fun ProcessBehaviorDropdownRow(
     count: Int,
     onSelect: (Int) -> Unit,
 ) {
-    // Reuse the standard segmented dropdown row rendering directly for dynamic per-process state.
     val scope = remember(processName, behaviors, selectedIndex) {
         MaterialSegmentedScope().apply {
             MaterialDropdownItem(

@@ -2,19 +2,28 @@ package io.github.adkimsm.cirno.ui.page.material
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Sort
+import androidx.compose.material.icons.rounded.AcUnit
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.PriorityHigh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.DropdownMenuGroup
@@ -24,7 +33,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalIconToggleButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorPosition
@@ -43,9 +51,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -82,7 +96,14 @@ fun MaterialMonitorPage(
     val isActive = remember { mutableStateOf(false) }
     var searchExpanded by rememberSaveable { mutableStateOf(false) }
     var sortAscending by rememberSaveable { mutableStateOf(true) }
+    var isRefreshing by remember { mutableStateOf(false) }
     var processDialogTarget by remember { mutableStateOf<AppItem?>(null) }
+
+    LaunchedEffect(isRefreshing) {
+        if (!isRefreshing) return@LaunchedEffect
+        viewModel.getMonitorApps(showLoading = false)
+        isRefreshing = false
+    }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -110,18 +131,19 @@ fun MaterialMonitorPage(
     val frozenCount = remember(sortedApps) {
         sortedApps.count { it.frozenProcessCount > 0 }
     }
+    val runningCount = sortedApps.size - frozenCount
 
     MaterialPageScaffold(
         title = stringResource(R.string.running_list),
-        subtitle = if (updatedApps && sortedApps.isNotEmpty()) {
-            stringResource(R.string.running_process_summary, sortedApps.size, frozenCount)
-        } else {
-            null
-        },
         padding = padding,
+        isRefreshing = isRefreshing,
+        onRefresh = { isRefreshing = true },
         verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
         actions = {
-            IconButton(onClick = { searchExpanded = !searchExpanded }) {
+            FilledTonalIconToggleButton(
+                checked = searchExpanded,
+                onCheckedChange = { searchExpanded = it },
+            ) {
                 Icon(
                     imageVector = Icons.Rounded.Search,
                     contentDescription = stringResource(R.string.search),
@@ -178,6 +200,14 @@ fun MaterialMonitorPage(
                 }
             }
         } else {
+            item(key = "monitor_summary") {
+                MonitorSummaryBentoRow(
+                    frozenCount = frozenCount,
+                    runningCount = runningCount,
+                    modifier = Modifier.padding(bottom = 12.dp),
+                )
+            }
+
             val count = sortedApps.size
             itemsIndexed(
                 items = sortedApps,
@@ -203,6 +233,91 @@ fun MaterialMonitorPage(
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
+private fun MonitorSummaryBentoRow(
+    frozenCount: Int,
+    runningCount: Int,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        MonitorSummaryTile(
+            count = frozenCount,
+            label = stringResource(R.string.running_process_state_frozen),
+            icon = Icons.Rounded.AcUnit,
+            iconContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
+            iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
+            modifier = Modifier.weight(1f),
+        )
+        MonitorSummaryTile(
+            count = runningCount,
+            label = stringResource(R.string.running_process_state_running),
+            icon = Icons.Rounded.Bolt,
+            iconContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+            iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun MonitorSummaryTile(
+    count: Int,
+    label: String,
+    icon: ImageVector,
+    iconContainerColor: Color,
+    iconTint: Color,
+    modifier: Modifier = Modifier,
+) {
+    MaterialSurfaceCard(
+        modifier = modifier,
+        shape = MaterialTheme.shapes.largeIncreased,
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(iconContainerColor),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                    tint = iconTint,
+                )
+            }
+            Column {
+                Text(
+                    text = count.toString(),
+                    style = MaterialTheme.typography.headlineSmallEmphasized.copy(
+                        fontFeatureSettings = "tnum",
+                    ),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                )
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
 private fun MaterialMonitorListItem(
     app: AppItem,
     index: Int,
@@ -213,7 +328,41 @@ private fun MaterialMonitorListItem(
     val systemNotFlaggedText = stringResource(R.string.system_not_flagged_but_frozen)
     val networkSpeedFailedText = stringResource(R.string.network_speed_failed)
     val frozenText = "${app.frozenType} ${stringResource(R.string.freezing)}"
+    val processSuffix = stringResource(R.string.process)
+    val frozenSuffix = stringResource(R.string.is_frozen)
+    val frozenWrongText = stringResource(R.string.frozen_wrong)
+    val itemBgColor = materialItemContainerColor()
+    val hasFreezeError = app.frozenType == "SYSTEM_NOT_FLAGGED_BUT_FROZEN"
+    val hasFrozenProcesses = app.frozenProcessCount > 0
+    val isActiveCpu = app.cpuUsage > 0.05
     var menuExpanded by remember { mutableStateOf(false) }
+
+    val subtitleText = buildAnnotatedString {
+        append("${app.applicationProcessCount}$processSuffix")
+        if (hasFrozenProcesses) {
+            append(" · ${app.frozenProcessCount}$frozenSuffix")
+            append(" · ")
+            withStyle(
+                SpanStyle(
+                    color = MaterialTheme.colorScheme.tertiary,
+                    fontWeight = FontWeight.SemiBold,
+                ),
+            ) {
+                append("V2")
+            }
+        }
+        if (hasFreezeError) {
+            append(" · ")
+            withStyle(
+                SpanStyle(
+                    color = MaterialTheme.colorScheme.error,
+                    fontWeight = FontWeight.SemiBold,
+                ),
+            ) {
+                append(frozenWrongText)
+            }
+        }
+    }
 
     Box(modifier = Modifier.fillMaxWidth()) {
         SegmentedListItem(
@@ -225,7 +374,7 @@ private fun MaterialMonitorListItem(
                             AppContext.showToast(speedText ?: networkSpeedFailedText)
                         }
                     }
-                    app.frozenType == "SYSTEM_NOT_FLAGGED_BUT_FROZEN" -> AppContext.showToast(systemNotFlaggedText)
+                    hasFreezeError -> AppContext.showToast(systemNotFlaggedText)
                     !app.isFrozen -> AppContext.showToast(FreezeExemption.fromReason(app.notFrozenReason).displayText)
                     else -> AppContext.showToast(frozenText)
                 }
@@ -234,62 +383,80 @@ private fun MaterialMonitorListItem(
             shapes = ListItemDefaults.segmentedShapes(index = index, count = count),
             colors = materialSegmentedListItemColors(),
             leadingContent = {
-                Image(
-                    painter = rememberDrawablePainter(drawable = app.appIcon),
-                    contentDescription = app.appName,
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(12.dp)),
-                    contentScale = ContentScale.Crop,
-                )
-            },
-            supportingContent = {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.padding(top = 2.dp),
-                ) {
-                    Text(
-                        text = "${app.applicationProcessCount}${stringResource(R.string.process)}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
+                Box(modifier = Modifier.size(44.dp)) {
+                    Image(
+                        painter = rememberDrawablePainter(drawable = app.appIcon),
+                        contentDescription = app.appName,
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(12.dp)),
+                        contentScale = ContentScale.Crop,
                     )
-                    if (app.frozenProcessCount > 0) {
-                        MaterialTonalPill(
-                            text = "${app.frozenProcessCount}${stringResource(R.string.is_frozen)} · V2",
-                            containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
-                        )
-                    }
-                    if (app.frozenType == "SYSTEM_NOT_FLAGGED_BUT_FROZEN") {
-                        MaterialTonalPill(
-                            text = stringResource(R.string.frozen_wrong),
-                            containerColor = MaterialTheme.colorScheme.errorContainer,
-                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                        )
+                    if (hasFreezeError || hasFrozenProcesses) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .offset(x = 3.dp, y = 3.dp)
+                                .size(18.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (hasFreezeError) {
+                                        MaterialTheme.colorScheme.error
+                                    } else {
+                                        MaterialTheme.colorScheme.tertiaryContainer
+                                    },
+                                )
+                                .border(1.5.dp, itemBgColor, CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = if (hasFreezeError) {
+                                    Icons.Rounded.PriorityHigh
+                                } else {
+                                    Icons.Rounded.AcUnit
+                                },
+                                contentDescription = null,
+                                modifier = Modifier.size(11.dp),
+                                tint = if (hasFreezeError) {
+                                    MaterialTheme.colorScheme.onError
+                                } else {
+                                    MaterialTheme.colorScheme.onTertiaryContainer
+                                },
+                            )
+                        }
                     }
                 }
+            },
+            supportingContent = {
+                Text(
+                    text = subtitleText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             },
             trailingContent = {
                 Column(horizontalAlignment = Alignment.End) {
                     Text(
-                        text = String.format(Locale.ROOT, "%.2f%%", app.cpuUsage),
-                        style = MaterialTheme.typography.labelLargeEmphasized.copy(
+                        text = getMemSize(app.rss),
+                        style = MaterialTheme.typography.titleSmallEmphasized.copy(
                             fontFeatureSettings = "tnum",
                         ),
-                        color = if (app.cpuUsage > 0.05) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
+                        color = MaterialTheme.colorScheme.onSurface,
                     )
+                    Spacer(modifier = Modifier.height(1.dp))
                     Text(
-                        text = getMemSize(app.rss),
+                        text = String.format(Locale.ROOT, "%.2f%%", app.cpuUsage),
                         style = MaterialTheme.typography.labelMedium.copy(
                             fontFeatureSettings = "tnum",
+                            fontWeight = if (isActiveCpu) FontWeight.SemiBold else FontWeight.Normal,
                         ),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (isActiveCpu) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+                        },
                     )
                 }
             },
