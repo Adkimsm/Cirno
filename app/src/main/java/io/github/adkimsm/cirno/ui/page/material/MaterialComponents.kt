@@ -1,5 +1,6 @@
 package io.github.adkimsm.cirno.ui.page.material
 
+import androidx.collection.intListOf
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -42,6 +43,7 @@ import androidx.compose.material3.CheckableDropdownMenuItem
 import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.DropdownMenuGroup
 import androidx.compose.material3.DropdownMenuPopup
+import androidx.compose.material3.DropdownMenuPopupPositionProvider
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
@@ -90,6 +92,7 @@ import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import io.github.adkimsm.cirno.R
 import io.github.adkimsm.cirno.ui.app.isInDarkTheme
@@ -685,6 +688,29 @@ fun MaterialSegmentedScope.MaterialInfoItem(
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
+private val EndAlignedBelowMenuAnchorPosition = MenuAnchorPosition.Custom(
+    xCandidates = {
+        val endAligned = anchorBounds.right - menuSize.width
+        val startAligned = anchorBounds.left
+        if (layoutDirection == LayoutDirection.Ltr) {
+            intListOf(endAligned, startAligned)
+        } else {
+            intListOf(startAligned, endAligned)
+        }
+    },
+    yCandidates = {
+        intListOf(anchorBounds.bottom, anchorBounds.top - menuSize.height)
+    },
+)
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun rememberEndAlignedMenuPositionProvider(): DropdownMenuPopupPositionProvider =
+    MenuDefaults.rememberDropdownMenuPopupPositionProvider(
+        dropdownMenuAnchorPosition = EndAlignedBelowMenuAnchorPosition,
+    )
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun CirnoCheckableDropdownMenu(
     expanded: Boolean,
@@ -697,9 +723,7 @@ fun CirnoCheckableDropdownMenu(
     DropdownMenuPopup(
         expanded = expanded,
         onDismissRequest = onDismissRequest,
-        popupPositionProvider = MenuDefaults.rememberDropdownMenuPopupPositionProvider(
-            dropdownMenuAnchorPosition = MenuAnchorPosition.Below,
-        ),
+        popupPositionProvider = rememberEndAlignedMenuPositionProvider(),
     ) {
         DropdownMenuGroup(
             shapes = MenuDefaults.groupShape(index = 0, count = 1),
