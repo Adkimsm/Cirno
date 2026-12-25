@@ -64,7 +64,6 @@ import io.github.adkimsm.cirno.ui.app.LocalNavigator
 import io.github.adkimsm.cirno.ui.dialog.DownloadProgressDialog
 import io.github.adkimsm.cirno.ui.navigation3.Route
 import io.github.adkimsm.cirno.ui.page.rememberInfoScreenState
-import io.github.adkimsm.cirno.ui.utils.AddOnStatusRepository
 import io.github.adkimsm.cirno.ui.utils.ApkInstaller
 import io.github.adkimsm.cirno.ui.utils.AppContext
 import io.github.adkimsm.cirno.ui.utils.UpdateChecker
@@ -156,8 +155,7 @@ fun MaterialInfoPage(
     val active = xposedServiceStatus.active
     val connecting = binderState.connecting
     val statusBinderAvailable = binderState.statusBinderAvailable
-    val addOnMissing = !AddOnStatusRepository.isAddOnEnabled()
-    val working = active && !connecting && !binderState.hasError && !addOnMissing
+    val working = active && !connecting && !binderState.hasError
     val hookVersion = binderState.hookVersion ?: stringResource(R.string.not_running)
 
     val hookFingerprint = binderState.hookFingerprint
@@ -189,9 +187,6 @@ fun MaterialInfoPage(
             }
             if (!connecting && binderState.hasError) {
                 add(stringResource(R.string.internal_error) to false)
-            }
-            if (!connecting && active && statusBinderAvailable && addOnMissing) {
-                add(stringResource(R.string.add_on_required_warning) to false)
             }
             if (!connecting && active && statusBinderAvailable && !binderState.freezerAvailable) {
                 add(stringResource(R.string.freezer_v2_unavailable) to false)

@@ -22,11 +22,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import io.github.adkimsm.cirno.R
-import io.github.adkimsm.cirno.ui.dialog.AddOnInstallDialog
 import io.github.adkimsm.cirno.ui.dialog.LegacyMigrationDialogState
 import io.github.adkimsm.cirno.ui.dialog.LegacyPackageMigrationDialog
 import io.github.adkimsm.cirno.ui.dialog.XposedCheckDialog
-import io.github.adkimsm.cirno.ui.utils.AddOnStatusRepository
 import io.github.adkimsm.cirno.ui.utils.LegacyPackageMigration
 import io.github.adkimsm.cirno.ui.utils.XposedServiceStatus
 import io.github.adkimsm.cirno.ui.viewModel.AppUiStateViewModel
@@ -43,8 +41,6 @@ fun App(
     val appState by appUiStateViewModel.state.collectAsStateWithLifecycle()
     val xposedServiceState by derivedStateOf { XposedServiceStatus.state.value }
     val xposedCheckMessage = rememberSaveable { mutableStateOf<String?>(null) }
-    val addOnDialogStatus = rememberSaveable { mutableStateOf<String?>(null) }
-    val addOnDialogHandled = rememberSaveable { mutableStateOf(false) }
     val legacyMigrationState = remember { mutableStateOf<LegacyMigrationDialogState?>(null) }
     val legacyMigrationDismissed = rememberSaveable { mutableStateOf(false) }
 
@@ -60,36 +56,17 @@ fun App(
     }
 
     LaunchedEffect(Unit) {
-        val (migrationOutcome, addOnStatus) = withContext(Dispatchers.IO) {
-            if (!EnvUtils.checkRoot()) {
-                LegacyPackageMigration.Outcome.None to AddOnStatusRepository.Status.UNKNOWN
+        val migrationOutcome = withContext(Dispatchers.IO) {
+            if (!EnvUtils.checkRoot() || legacyMigrationDismissed.value) {
+                LegacyPackageMigration.Outcome.None
             } else {
-                val migration = if (legacyMigrationDismissed.value) {
-                    LegacyPackageMigration.Outcome.None
-                } else {
-                    LegacyPackageMigration.runIfNeeded(context)
-                }
-                val status = if (addOnDialogHandled.value) {
-                    AddOnStatusRepository.Status.UNKNOWN
-                } else {
-                    AddOnStatusRepository.getStatus()
-                }
-                migration to status
+                LegacyPackageMigration.runIfNeeded(context)
             }
         }
         legacyMigrationState.value = when (migrationOutcome) {
             is LegacyPackageMigration.Outcome.None -> null
             is LegacyPackageMigration.Outcome.Uninstalled -> LegacyMigrationDialogState.Uninstalled
             is LegacyPackageMigration.Outcome.Failed -> LegacyMigrationDialogState.Failed(migrationOutcome.error)
-        }
-        if (!addOnDialogHandled.value) {
-            if (addOnStatus == AddOnStatusRepository.Status.NOT_INSTALLED ||
-                addOnStatus == AddOnStatusRepository.Status.DISABLED
-            ) {
-                addOnDialogStatus.value = addOnStatus.name
-            } else {
-                addOnDialogHandled.value = true
-            }
         }
     }
 
@@ -139,15 +116,6 @@ fun App(
                         legacyMigrationState.value = null
                     },
                 )
-                if (legacyMigrationState.value == null) {
-                    AddOnInstallDialog(
-                        status = addOnDialogStatus.value?.let(AddOnStatusRepository.Status::valueOf),
-                        onDismissRequest = {
-                            addOnDialogStatus.value = null
-                            addOnDialogHandled.value = true
-                        },
-                    )
-                }
                 XposedCheckDialog(xposedCheckMessage)
             }
         }

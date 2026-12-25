@@ -58,7 +58,6 @@ import io.github.adkimsm.cirno.ui.utils.BlurredBar
 import io.github.adkimsm.cirno.ui.utils.LocalImageBackdrop
 import io.github.adkimsm.cirno.ui.dialog.UpdateDialog
 import io.github.adkimsm.cirno.ui.utils.CirnoCard
-import io.github.adkimsm.cirno.ui.utils.AddOnStatusRepository
 import io.github.adkimsm.cirno.ui.utils.RootConfigRepository
 import io.github.adkimsm.cirno.ui.utils.WindowUtils
 import io.github.adkimsm.cirno.ui.utils.XposedServiceStatus
@@ -202,7 +201,6 @@ private fun InfoContent(
                     } else {
                         hookVersion != null && hookVersion != BuildConfig.VERSION_NAME
                     }
-                val addOnMissing = !AddOnStatusRepository.isAddOnEnabled()
                 val androidScopeLabel = stringResource(R.string.scope_android)
                 val systemUiScopeLabel = stringResource(R.string.scope_systemui)
                 val missingScopeLabels = xposedServiceStatus.missingRequiredScopes.joinToString(separator = ", ") { scope ->
@@ -227,8 +225,6 @@ private fun InfoContent(
                             WarningCard(stringResource(R.string.scope_not_running, missingScopeLabels))
                         if (!connecting && hasError)
                             WarningCard(stringResource(R.string.internal_error))
-                        if (!connecting && active && statusBinderAvailable && addOnMissing)
-                            WarningCard(stringResource(R.string.add_on_required_warning))
                         if (!connecting && active && statusBinderAvailable && !binderState.freezerAvailable)
                             WarningCard(stringResource(R.string.freezer_v2_unavailable))
                         if (!connecting && active && statusBinderAvailable && binderState.frozenInitFailed)
@@ -238,7 +234,7 @@ private fun InfoContent(
                         WarningCard(stringResource(R.string.connecting_hint))
                     StatusCard(
                         active = active,
-                        working = active && !connecting && !hasError && !addOnMissing,
+                        working = active && !connecting && !hasError,
                         connecting = connecting,
                         version = hookVersion
                             ?: stringResource(R.string.not_running),
