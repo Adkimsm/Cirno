@@ -3,9 +3,7 @@ package io.github.adkimsm.cirno.ui.page.material
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.os.Build
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -17,6 +15,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Android
@@ -35,16 +34,14 @@ import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LoadingIndicator
-import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -58,6 +55,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import io.github.adkimsm.cirno.BuildConfig
@@ -244,6 +242,7 @@ fun MaterialInfoPage(
                 working = working,
                 connecting = connecting,
                 hookVersion = hookVersion,
+                hookType = binderState.hookType,
             )
         }
 
@@ -335,74 +334,42 @@ private fun MaterialStatusHeroCard(
     working: Boolean,
     connecting: Boolean,
     hookVersion: String,
+    hookType: String?,
 ) {
     val containerColor = when {
-        connecting -> MaterialTheme.colorScheme.surfaceContainerHighest
-        working -> MaterialTheme.colorScheme.primaryContainer
+        connecting -> MaterialTheme.colorScheme.surfaceContainerHigh
+        working -> MaterialTheme.colorScheme.secondaryContainer
         else -> MaterialTheme.colorScheme.errorContainer
     }
     val contentColor = when {
         connecting -> MaterialTheme.colorScheme.onSurface
-        working -> MaterialTheme.colorScheme.onPrimaryContainer
+        working -> MaterialTheme.colorScheme.onSecondaryContainer
         else -> MaterialTheme.colorScheme.onErrorContainer
-    }
-    val badgeBg = when {
-        connecting -> MaterialTheme.colorScheme.surfaceContainerHigh
-        working -> MaterialTheme.colorScheme.primary
-        else -> MaterialTheme.colorScheme.error
-    }
-    val badgeFg = when {
-        connecting -> MaterialTheme.colorScheme.onSurfaceVariant
-        working -> MaterialTheme.colorScheme.onPrimary
-        else -> MaterialTheme.colorScheme.onError
-    }
-    val pillContainerColor = when {
-        connecting -> MaterialTheme.colorScheme.surfaceContainerLow
-        working -> MaterialTheme.colorScheme.surface.copy(alpha = 0.55f)
-        else -> MaterialTheme.colorScheme.surface.copy(alpha = 0.55f)
     }
 
     MaterialSurfaceCard(
         containerColor = containerColor,
-        shape = MaterialTheme.shapes.extraLarge,
-        contentPadding = PaddingValues(horizontal = 22.dp, vertical = 22.dp),
+        shape = MaterialTheme.shapes.largeIncreased,
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (connecting) {
-                Box(
-                    modifier = Modifier.size(56.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    ContainedLoadingIndicator()
-                }
+                LoadingIndicator(modifier = Modifier.size(24.dp))
             } else {
-                val badgeShape = if (working) {
-                    MaterialShapes.Cookie9Sided.toShape()
-                } else {
-                    MaterialShapes.Clover4Leaf.toShape()
-                }
-                Box(
-                    modifier = Modifier
-                        .size(56.dp)
-                        .clip(badgeShape)
-                        .background(badgeBg),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = if (working) Icons.Rounded.CheckCircle else Icons.Rounded.Error,
-                        contentDescription = null,
-                        modifier = Modifier.size(28.dp),
-                        tint = badgeFg,
-                    )
-                }
+                Icon(
+                    imageVector = if (working) Icons.Rounded.CheckCircle else Icons.Rounded.Error,
+                    contentDescription = null,
+                    modifier = Modifier.size(24.dp),
+                    tint = contentColor,
+                )
             }
-            Spacer(modifier = Modifier.width(18.dp))
+            Spacer(modifier = Modifier.width(16.dp))
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Text(
                     text = when {
@@ -410,14 +377,35 @@ private fun MaterialStatusHeroCard(
                         working -> stringResource(R.string.working)
                         else -> stringResource(R.string.error)
                     },
-                    style = MaterialTheme.typography.headlineSmallEmphasized,
+                    style = MaterialTheme.typography.titleMediumEmphasized,
                     color = contentColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
-                MaterialTonalPill(
+                Text(
                     text = hookVersion,
-                    containerColor = pillContainerColor,
-                    contentColor = contentColor,
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontFeatureSettings = "tnum",
+                    ),
+                    color = contentColor.copy(alpha = 0.78f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
+            }
+            if (working && !hookType.isNullOrBlank()) {
+                Spacer(modifier = Modifier.width(12.dp))
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                ) {
+                    Text(
+                        text = hookType,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        style = MaterialTheme.typography.labelSmallEmphasized,
+                        maxLines = 1,
+                    )
+                }
             }
         }
     }
