@@ -380,7 +380,7 @@ public final class LocationEvidence {
                     }
                     return;
                 }
-                if (!lms.getClass().getName().equals(LocationRegistrationAdapter.LMS))
+                if (!isLocalLocationManagerService(lms))
                     throw new IllegalStateException(
                             "LocationManagerService is not local: " + lms.getClass().getName());
                 synchronized (LOCK) {
@@ -572,6 +572,14 @@ public final class LocationEvidence {
                 && record.getAppState() == entry.state() && record.getUid() == entry.uid()
                 && process.getPid() == entry.pid() && process.getRunningUid() == entry.uid()
                 && record.getProcessRecords().stream().anyMatch(candidate -> candidate == process);
+    }
+
+    static boolean isLocalLocationManagerService(Object service) {
+        if (service == null) return false;
+        for (Class<?> type = service.getClass(); type != null; type = type.getSuperclass()) {
+            if (LocationRegistrationAdapter.LMS.equals(type.getName())) return true;
+        }
+        return false;
     }
 
     static long exemptionDeadline(LocationEvidenceSnapshot old, AppState state, long epoch,

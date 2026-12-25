@@ -42,4 +42,14 @@ public class LocationEvidencePolicyTest {
         assertFalse(LocationEvidence.canApplySnapshot(1, 2, 2, 2, 3, 3, true));
         assertFalse(LocationEvidence.canApplySnapshot(1, 1, 2, 2, 3, 3, false));
     }
+
+    static class OemLocationManagerService extends com.android.server.location.LocationManagerService {}
+
+    @Test public void localLocationManagerServiceAcceptsDirectAndOemSubclassesOnly() {
+        assertTrue(LocationEvidence.isLocalLocationManagerService(
+                new com.android.server.location.LocationManagerService()));
+        assertTrue(LocationEvidence.isLocalLocationManagerService(new OemLocationManagerService()));
+        assertFalse(LocationEvidence.isLocalLocationManagerService(new Object()));
+        assertFalse(LocationEvidence.isLocalLocationManagerService(null));
+    }
 }
