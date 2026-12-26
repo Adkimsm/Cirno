@@ -59,7 +59,12 @@ final class NetlinkUtils {
         int n = dataLen;
         while (n > 0 && b.get(dataPos + n - 1) == 0)
             n--;
-        return new String(b.array(), b.arrayOffset() + dataPos, n, StandardCharsets.UTF_8);
+        if (b.hasArray())
+            return new String(b.array(), b.arrayOffset() + dataPos, n, StandardCharsets.UTF_8);
+        byte[] tmp = new byte[n];
+        for (int i = 0; i < n; i++)
+            tmp[i] = b.get(dataPos + i);
+        return new String(tmp, StandardCharsets.UTF_8);
     }
 
     // ---- reader ----

@@ -39,4 +39,5 @@ configure<LibraryExtension> {
 
 dependencies {
     implementation("org.lsposed.hiddenapibypass:hiddenapibypass:6.2")
+    testImplementation(libs.junit)
 }

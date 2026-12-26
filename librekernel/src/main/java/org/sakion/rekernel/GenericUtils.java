@@ -66,9 +66,18 @@ class GenericUtils {
     }
 
     static boolean resolveFamily(FileDescriptor descriptor) {
+        int[] resolved = resolveFamily(descriptor, GENL_FAMILY_NAME, GENL_MCGRP_NAME);
+        if (resolved == null)
+            return false;
+        familyId = resolved[0];
+        mcastGroupId = resolved[1];
+        return true;
+    }
+
+    static int[] resolveFamily(FileDescriptor descriptor, String familyName, String mcgrpName) {
         lastResolveError = null;
         try {
-            byte[] name = (GENL_FAMILY_NAME + "\u0000").getBytes(StandardCharsets.UTF_8);
+            byte[] name = (familyName + "\u0000").getBytes(StandardCharsets.UTF_8);
             int total = NLMSG_HDRLEN + GENL_HDRLEN + NetlinkUtils.align4(NLA_HDRLEN + name.length);
 
             ByteBuffer byteBuffer = NetlinkUtils.nlBuf(total);
@@ -82,25 +91,34 @@ class GenericUtils {
             int length = Os.read(descriptor, reply);
             if (length <= 0) {
                 lastResolveError = "family回复为空";
-                return false;
+                return null;
             }
             reply.order(ByteOrder.nativeOrder());
 
-            return parseFamilyReply(reply, length);
+            return parseFamilyReply(reply, length, mcgrpName);
         } catch (Throwable _) {
             lastResolveError = "family解析异常";
-            return false;
+            return null;
         }
     }
 
     static boolean parseFamilyReply(ByteBuffer byteBuffer, int length) {
-        if (length < NLMSG_HDRLEN + GENL_HDRLEN)
+        int[] resolved = parseFamilyReply(byteBuffer, length, GENL_MCGRP_NAME);
+        if (resolved == null)
             return false;
+        familyId = resolved[0];
+        mcastGroupId = resolved[1];
+        return true;
+    }
+
+    static int[] parseFamilyReply(ByteBuffer byteBuffer, int length, String mcgrpName) {
+        if (length < NLMSG_HDRLEN + GENL_HDRLEN)
+            return null;
 
         int nlmsgLen = byteBuffer.getInt(0);
         short nlmsgType = byteBuffer.getShort(4);
         if (nlmsgType != GENL_ID_CTRL)
-            return false;
+            return null;
 
         int end = Math.min(nlmsgLen, length);
         int fId = -1;
@@ -111,18 +129,20 @@ class GenericUtils {
             if (attr.type == CTRL_ATTR_FAMILY_ID && attr.dataLen >= 2)
                 fId = byteBuffer.getShort(attr.dataPos) & 0xFFFF;
             else if (attr.type == CTRL_ATTR_MCAST_GROUPS)
-                grpId = parseMcastGroups(byteBuffer, attr.dataPos, attr.dataPos + attr.dataLen);
+                grpId = parseMcastGroups(byteBuffer, attr.dataPos, Math.min(attr.dataPos + attr.dataLen, end), mcgrpName);
         }
 
         if (fId < 0)
-            return false;
+            return null;
 
-        familyId = fId;
-        mcastGroupId = grpId;
-        return true;
+        return new int[] { fId, grpId };
     }
 
     static int parseMcastGroups(ByteBuffer byteBuffer, int start, int end) {
+        return parseMcastGroups(byteBuffer, start, end, GENL_MCGRP_NAME);
+    }
+
+    static int parseMcastGroups(ByteBuffer byteBuffer, int start, int end, String mcgrpName) {
         // Outer attrs are index-keyed group entries (type ignored); each nests name/id attrs.
         NetlinkUtils.AttrCursor group = new NetlinkUtils.AttrCursor(byteBuffer, start, end);
         while (group.next()) {
@@ -138,7 +158,7 @@ class GenericUtils {
                     id = byteBuffer.getInt(attr.dataPos);
             }
 
-            if (GENL_MCGRP_NAME.equals(name))
+            if (mcgrpName.equals(name))
                 return id;
         }
         return -1;

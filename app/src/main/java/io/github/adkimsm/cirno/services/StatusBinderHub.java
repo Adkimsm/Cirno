@@ -48,6 +48,9 @@ public final class StatusBinderHub {
             if (isAvailableReKernel(availableReKernel, "kernel") || "1".equals(availableReKernel)) {
                 hookTypes.add("Re-Kernel Kernel");
             }
+            if (isAvailableReKernel(availableReKernel, "x")) {
+                hookTypes.add("ReKernel-X");
+            }
             if (isAvailableReKernel(availableReKernel, "ebpf") || "1".equals(availableReKernel)) {
                 hookTypes.add("Re-Kernel eBPF");
             }

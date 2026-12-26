@@ -2,6 +2,7 @@ package io.github.adkimsm.cirno.rekernel;
 
 import java.util.List;
 import java.util.Set;
+import java.util.StringJoiner;
 
 import io.github.adkimsm.cirno.GlobalVars;
 import io.github.adkimsm.cirno.configs.checkers.AppConfigs;
@@ -18,6 +19,7 @@ public class ReKernel {
     private static final long TEMP_UNFREEZE_INTERVAL_MS = 3000L;
     private static final String AVAILABLE_REKERNEL = "available_rekernel";
     private static final String REKERNEL_KERNEL = "kernel";
+    private static final String REKERNEL_X = "x";
     private static final String REKERNEL_EBPF = "ebpf";
     private static volatile org.sakion.rekernel.ReKernel.Callback.Category currentCategory = null;
     private static volatile int lastNetlinkUnit = -1;
@@ -37,17 +39,23 @@ public class ReKernel {
         if (currentCategory == org.sakion.rekernel.ReKernel.Callback.Category.eBPF)
             return org.sakion.rekernel.ReKernel.eBPFisRunning();
 
+        if (currentCategory == org.sakion.rekernel.ReKernel.Callback.Category.ReKernelX)
+            return org.sakion.rekernel.ReKernel.xIsRunning();
+
         if (currentCategory == org.sakion.rekernel.ReKernel.Callback.Category.Generic
                 || currentCategory == org.sakion.rekernel.ReKernel.Callback.Category.Legacy)
             return org.sakion.rekernel.ReKernel.isRunning();
 
         return org.sakion.rekernel.ReKernel.isRunning()
+                || org.sakion.rekernel.ReKernel.xIsRunning()
                 || org.sakion.rekernel.ReKernel.eBPFisRunning();
     }
 
     public static boolean monitorNet(int uid) {
         if (currentCategory == org.sakion.rekernel.ReKernel.Callback.Category.eBPF)
             return org.sakion.rekernel.ReKernel.eBPFaddMonitorNet(uid);
+        if (currentCategory == org.sakion.rekernel.ReKernel.Callback.Category.ReKernelX)
+            return org.sakion.rekernel.ReKernel.xAddMonitorNet(uid);
 
         return org.sakion.rekernel.ReKernel.addMonitorNet(uid);
     }
@@ -55,6 +63,8 @@ public class ReKernel {
     public static boolean delMonitorNet(int uid) {
         if (currentCategory == org.sakion.rekernel.ReKernel.Callback.Category.eBPF)
             return org.sakion.rekernel.ReKernel.eBPFdelMonitorNet(uid);
+        if (currentCategory == org.sakion.rekernel.ReKernel.Callback.Category.ReKernelX)
+            return org.sakion.rekernel.ReKernel.xDelMonitorNet(uid);
 
         return org.sakion.rekernel.ReKernel.delMonitorNet(uid);
     }
@@ -62,6 +72,10 @@ public class ReKernel {
     public static void stop() {
         try {
             org.sakion.rekernel.ReKernel.unregisterListener();
+        } catch (Throwable ignored) {
+        }
+        try {
+            org.sakion.rekernel.ReKernel.xUnregisterListener();
         } catch (Throwable ignored) {
         }
         try {
@@ -136,6 +150,39 @@ public class ReKernel {
         restoreMonitorNetApps();
     }
 
+    public static void startReKernelX(ClassLoader classLoader, Runnable onConnected) {
+        startReKernelX(classLoader, onConnected, null);
+    }
+
+    public static synchronized void startReKernelX(ClassLoader classLoader, Runnable onConnected, Runnable onFailed) {
+        if (isAlreadyRunning()) {
+            Log.i("ReKernel-X已在运行, 跳过重复启动");
+            if (onConnected != null) {
+                onConnected.run();
+            }
+            return;
+        }
+
+        boolean connected = org.sakion.rekernel.ReKernel.xRegisterListener(new AdapterCallback());
+
+        if (!connected) {
+            String error = org.sakion.rekernel.ReKernel.lastError;
+            Log.w("ReKernel-X连接失败" + (error != null ? ": " + error : ""));
+            if (onFailed != null) onFailed.run();
+            return;
+        }
+
+        currentCategory = org.sakion.rekernel.ReKernel.Callback.Category.ReKernelX;
+        String family = org.sakion.rekernel.ReKernel.xGetFamilyName();
+        Log.i("ReKernel-X已连接" + (family != null ? ", family=" + family : ""));
+        addAvailableReKernel(REKERNEL_X);
+        io.github.adkimsm.cirno.services.StatusBinderHub.setSignal(
+                io.github.adkimsm.cirno.services.StatusBinderHub.SIGNAL_HOOK_TYPE, "ReKernel-X");
+        if (onConnected != null) onConnected.run();
+
+        restoreMonitorNetApps();
+    }
+
     public static void startEbpf(ClassLoader classLoader, Runnable onConnected) {
         startEbpf(classLoader, onConnected, null);
     }
@@ -174,6 +221,7 @@ public class ReKernel {
             return true;
         }
         return org.sakion.rekernel.ReKernel.isRunning()
+                || org.sakion.rekernel.ReKernel.xIsRunning()
                 || org.sakion.rekernel.ReKernel.eBPFisRunning();
     }
 
@@ -206,25 +254,31 @@ public class ReKernel {
     private static void addAvailableReKernel(String type) {
         String current = io.github.adkimsm.cirno.services.StatusBinderHub.getSignal(AVAILABLE_REKERNEL);
         boolean hasKernel = hasAvailableReKernel(current, REKERNEL_KERNEL) || "1".equals(current);
+        boolean hasX = hasAvailableReKernel(current, REKERNEL_X);
         boolean hasEbpf = hasAvailableReKernel(current, REKERNEL_EBPF) || "1".equals(current);
         if (REKERNEL_KERNEL.equals(type)) {
             hasKernel = true;
+        } else if (REKERNEL_X.equals(type)) {
+            hasX = true;
         } else if (REKERNEL_EBPF.equals(type)) {
             hasEbpf = true;
         }
-        setAvailableReKernel(hasKernel, hasEbpf);
+        setAvailableReKernel(hasKernel, hasX, hasEbpf);
     }
 
     private static void removeAvailableReKernel(String type) {
         String current = io.github.adkimsm.cirno.services.StatusBinderHub.getSignal(AVAILABLE_REKERNEL);
         boolean hasKernel = hasAvailableReKernel(current, REKERNEL_KERNEL) || "1".equals(current);
+        boolean hasX = hasAvailableReKernel(current, REKERNEL_X);
         boolean hasEbpf = hasAvailableReKernel(current, REKERNEL_EBPF) || "1".equals(current);
         if (REKERNEL_KERNEL.equals(type)) {
             hasKernel = false;
+        } else if (REKERNEL_X.equals(type)) {
+            hasX = false;
         } else if (REKERNEL_EBPF.equals(type)) {
             hasEbpf = false;
         }
-        setAvailableReKernel(hasKernel, hasEbpf);
+        setAvailableReKernel(hasKernel, hasX, hasEbpf);
     }
 
     private static boolean hasAvailableReKernel(String value, String type) {
@@ -240,18 +294,25 @@ public class ReKernel {
         return false;
     }
 
-    private static void setAvailableReKernel(boolean hasKernel, boolean hasEbpf) {
-        String value;
-        if (hasKernel && hasEbpf) {
-            value = REKERNEL_KERNEL + "," + REKERNEL_EBPF;
-        } else if (hasKernel) {
-            value = REKERNEL_KERNEL;
-        } else if (hasEbpf) {
-            value = REKERNEL_EBPF;
-        } else {
-            value = "0";
+    private static void setAvailableReKernel(boolean hasKernel, boolean hasX, boolean hasEbpf) {
+        StringJoiner joiner = new StringJoiner(",");
+        if (hasKernel) {
+            joiner.add(REKERNEL_KERNEL);
         }
+        if (hasX) {
+            joiner.add(REKERNEL_X);
+        }
+        if (hasEbpf) {
+            joiner.add(REKERNEL_EBPF);
+        }
+        String value = joiner.length() > 0 ? joiner.toString() : "0";
         io.github.adkimsm.cirno.services.StatusBinderHub.setSignal(AVAILABLE_REKERNEL, value);
+    }
+
+    private static String backendTag() {
+        return currentCategory == org.sakion.rekernel.ReKernel.Callback.Category.ReKernelX
+                ? "ReKernel-X"
+                : "ReKernel";
     }
 
     private static class AdapterCallback implements org.sakion.rekernel.ReKernel.Callback {
@@ -272,15 +333,16 @@ public class ReKernel {
                 List<AppRecord> appRecords = AppService.getByUid(targetUid);
                 if (appRecords.isEmpty())
                     return;
+                String tag = backendTag();
                 for (AppRecord appRecord : appRecords) {
                     if (appRecord == null)
                         continue;
                     FreezerService.temporaryUnfreezeIfNeed(appRecord,
-                            "ReKernel Binder/" + (oneway ? "ASYNC" : "SYNC") + "/" + typeName,
+                            tag + " Binder/" + (oneway ? "ASYNC" : "SYNC") + "/" + typeName,
                             TEMP_UNFREEZE_INTERVAL_MS);
                 }
             } catch (Exception e) {
-                Log.e("ReKernel Binder事件处理失败", e);
+                Log.e(backendTag() + " Binder事件处理失败", e);
             }
         }
 
@@ -294,9 +356,9 @@ public class ReKernel {
                 if (processRecord == null)
                     return;
                 ProcessService.removeProcessRecordWithoutThaw(processRecord,
-                        "ReKernel Signal(signal=" + signal + ")");
+                        backendTag() + " Signal(signal=" + signal + ")");
             } catch (Exception e) {
-                Log.e("ReKernel Signal事件处理失败", e);
+                Log.e(backendTag() + " Signal事件处理失败", e);
             }
         }
 
@@ -312,6 +374,7 @@ public class ReKernel {
                 List<AppRecord> appRecords = AppService.getByUid(targetUid);
                 if (appRecords.isEmpty())
                     return;
+                String tag = backendTag();
                 for (AppRecord appRecord : appRecords) {
                     if (appRecord == null)
                         continue;
@@ -324,11 +387,11 @@ public class ReKernel {
                         continue;
 
                     FreezerService.temporaryUnfreezeIfNeed(appRecord,
-                            "ReKernel 网络/" + protoName,
+                            tag + " 网络/" + protoName,
                             TEMP_UNFREEZE_INTERVAL_MS);
                 }
             } catch (Exception e) {
-                Log.e("ReKernel Network事件处理失败", e);
+                Log.e(backendTag() + " Network事件处理失败", e);
             }
         }
 
@@ -340,6 +403,8 @@ public class ReKernel {
             Log.w("ReKernel连接已断开, protocol=" + category);
             if (category == Category.eBPF) {
                 removeAvailableReKernel(REKERNEL_EBPF);
+            } else if (category == Category.ReKernelX) {
+                removeAvailableReKernel(REKERNEL_X);
             } else if (category == Category.Generic || category == Category.Legacy) {
                 removeAvailableReKernel(REKERNEL_KERNEL);
             }
@@ -347,7 +412,7 @@ public class ReKernel {
 
         @Override
         public void exception(Exception exception) {
-            Log.e("ReKernel异常", exception);
+            Log.e(backendTag() + "异常", exception);
         }
     }
 }

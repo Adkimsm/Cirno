@@ -8,6 +8,14 @@
     *;
 }
 
+-keep class org.sakion.rekernel.ReKernel$ReKernelX {
+    *;
+}
+
 -keep interface org.sakion.rekernel.ReKernel$Callback {
+    *;
+}
+
+-keep enum org.sakion.rekernel.ReKernel$Callback$Category {
     *;
 }

@@ -43,7 +43,9 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.StringJoiner;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 public class ReKernel {
@@ -131,16 +133,44 @@ public class ReKernel {
         return eBPF.delMonitorNet(uid);
     }
 
+    // --- ReKernel-X mode (generic netlink, nested NLA) ---
+
+    public static boolean xIsRunning() {
+        return ReKernelX.isRunning();
+    }
+
+    public static String xGetFamilyName() {
+        return ReKernelX.getFamilyName();
+    }
+
+    public static boolean xRegisterListener(Callback callback) {
+        return ReKernelX.registerListener(callback);
+    }
+
+    public static void xUnregisterListener() {
+        ReKernelX.unregisterListener();
+    }
+
+    public static boolean xAddMonitorNet(int uid) {
+        return ReKernelX.addMonitorNet(uid);
+    }
+
+    public static boolean xDelMonitorNet(int uid) {
+        return ReKernelX.delMonitorNet(uid);
+    }
+
     public static String probeAvailability(int chooseNetlinkUnit) {
         boolean hasKernel = Kernel.probeAvailability(true, chooseNetlinkUnit);
+        boolean hasX = ReKernelX.probeAvailability();
         boolean hasEbpf = eBPF.probeAvailability();
-        if (hasKernel && hasEbpf)
-            return "kernel,ebpf";
+        StringJoiner joiner = new StringJoiner(",");
         if (hasKernel)
-            return "kernel";
+            joiner.add("kernel");
+        if (hasX)
+            joiner.add("x");
         if (hasEbpf)
-            return "ebpf";
-        return "0";
+            joiner.add("ebpf");
+        return joiner.length() > 0 ? joiner.toString() : "0";
     }
 
     // --- Resolver ---
@@ -1135,6 +1165,242 @@ public class ReKernel {
         }
     }
 
+    // --- ReKernel-X nested class ---
+
+    public static class ReKernelX {
+        private static final AtomicBoolean running = new AtomicBoolean(false);
+        private static final AtomicInteger seq = new AtomicInteger(1);
+        private static volatile FileDescriptor fileDescriptor = null;
+        private static volatile int familyId = -1;
+        private static volatile int mcastGroupId = -1;
+        private static volatile String familyName = null;
+        private static volatile Callback cacheCallback = null;
+        private static volatile Thread readerThread = null;
+
+        private record ResolvedFamily(String name, int familyId, int mcastGroupId) {}
+
+        public static boolean isRunning() {
+            FileDescriptor fd = fileDescriptor;
+            return fd != null && fd.valid();
+        }
+
+        public static String getFamilyName() {
+            return familyName;
+        }
+
+        private static ResolvedFamily resolveAnyFamily(FileDescriptor descriptor) {
+            for (String candidate : ReKernelXProtocol.GENL_FAMILY_NAMES) {
+                int[] resolved = GenericUtils.resolveFamily(descriptor, candidate, ReKernelXProtocol.GENL_MCGRP_NAME);
+                if (resolved != null && resolved[0] > 0 && resolved[1] > 0) {
+                    return new ResolvedFamily(candidate, resolved[0], resolved[1]);
+                }
+            }
+            return null;
+        }
+
+        public static boolean probeAvailability() {
+            FileDescriptor descriptor = null;
+            try {
+                descriptor = Os.socket(OsConstants.AF_NETLINK, OsConstants.SOCK_DGRAM, NETLINK_GENERIC);
+                Os.setsockoptInt(descriptor, OsConstants.SOL_SOCKET, OsConstants.SO_RCVBUF, SOCKET_RECV_BUFSIZE);
+                if (!descriptor.valid())
+                    return false;
+                Os.bind(descriptor, (SocketAddress) HiddenApiBypass.newInstance(Class.forName("android.system.NetlinkSocketAddress"), 0, 0));
+                return resolveAnyFamily(descriptor) != null;
+            } catch (Throwable _) {
+                return false;
+            } finally {
+                try {
+                    GenericUtils.closeAndSignalBlockedThreads(descriptor);
+                } catch (Throwable _) {
+                }
+            }
+        }
+
+        private static boolean sendMonitorNet(byte cmd, int uid) {
+            FileDescriptor fd = fileDescriptor;
+            int fId = familyId;
+            if (fd == null || !fd.valid() || fId <= 0)
+                return false;
+
+            try {
+                ByteBuffer buf = ReKernelXProtocol.buildMonitorNetCommand(fId, seq.getAndIncrement(), cmd, uid);
+                Os.write(fd, buf.array(), 0, buf.capacity());
+                return true;
+            } catch (Throwable _) {
+                return false;
+            }
+        }
+
+        public static boolean addMonitorNet(int uid) {
+            return sendMonitorNet(ReKernelXProtocol.RKX_C_ADD_MONITOR_NET, uid);
+        }
+
+        public static boolean delMonitorNet(int uid) {
+            return sendMonitorNet(ReKernelXProtocol.RKX_C_DEL_MONITOR_NET, uid);
+        }
+
+        private static void readEvents(FileDescriptor fd, int expectedFamilyId, Callback callback) {
+            ByteBuffer buffer = ByteBuffer.allocate(DEFAULT_RECV_BUFSIZE).order(ByteOrder.nativeOrder());
+            ReKernelXProtocol.EventSink sink = new ReKernelXProtocol.EventSink() {
+                @Override
+                public void onBinder(int type, boolean oneway, int fromUid, int fromPid,
+                                     int targetUid, int targetPid, String rpcName, int code) {
+                    HANDLER.post(() -> callback.binder(type, oneway, fromUid, fromPid, targetUid, targetPid, rpcName, code));
+                }
+
+                @Override
+                public void onSignal(int signal, int killerUid, int killerPid, int targetUid, int targetPid) {
+                    HANDLER.post(() -> callback.signal(signal, killerUid, killerPid, targetUid, targetPid));
+                }
+
+                @Override
+                public void onNetwork(int proto, int targetUid, int dataLen) {
+                    HANDLER.post(() -> callback.network(proto, targetUid, dataLen));
+                }
+            };
+
+            int failures = 0;
+            while (running.get() && fd.valid()) {
+                buffer.clear();
+                int length = 0;
+                try {
+                    length = Os.read(fd, buffer);
+                } catch (ErrnoException e) {
+                    if (e.errno == OsConstants.EBADF) return;
+                } catch (InterruptedIOException ignored) {
+                } catch (Exception e) {
+                    if (failures == 0 && running.get()) callback.exception(e);
+                }
+                if (length <= 0) {
+                    if (!running.get() || !fd.valid()) return;
+                    failures = Math.min(failures + 1, 9);
+                    if (failures > 1) {
+                        try {
+                            Thread.sleep(Math.min(1000L, 10L << (failures - 2)));
+                        } catch (InterruptedException interrupted) {
+                            Thread.currentThread().interrupt();
+                            return;
+                        }
+                    }
+                    continue;
+                }
+                failures = 0;
+                try {
+                    ReKernelXProtocol.dispatchDatagram(buffer, length, expectedFamilyId, sink);
+                } catch (Exception e) {
+                    callback.exception(e);
+                }
+            }
+        }
+
+        public static boolean registerListener(Callback callback) {
+            if (callback == null) {
+                lastError = "回调为空";
+                return false;
+            }
+            if (!running.compareAndSet(false, true)) {
+                lastError = "ReKernel-X已在运行";
+                return false;
+            }
+
+            lastError = null;
+            FileDescriptor descriptor = null;
+            try {
+                descriptor = Os.socket(OsConstants.AF_NETLINK, OsConstants.SOCK_DGRAM, NETLINK_GENERIC);
+                Os.setsockoptInt(descriptor, OsConstants.SOL_SOCKET, OsConstants.SO_RCVBUF, SOCKET_RECV_BUFSIZE);
+                if (!descriptor.valid()) {
+                    lastError = "ReKernel-X socket无效";
+                    GenericUtils.closeAndSignalBlockedThreads(descriptor);
+                    running.set(false);
+                    return false;
+                }
+
+                Os.bind(descriptor, (SocketAddress) HiddenApiBypass.newInstance(Class.forName("android.system.NetlinkSocketAddress"), 0, 0));
+
+                ResolvedFamily resolved = resolveAnyFamily(descriptor);
+                if (resolved == null) {
+                    String resolveError = GenericUtils.lastResolveError;
+                    lastError = "ReKernel-X family解析失败" + (resolveError != null ? ": " + resolveError : "");
+                    GenericUtils.closeAndSignalBlockedThreads(descriptor);
+                    running.set(false);
+                    return false;
+                }
+
+                Os.setsockoptInt(descriptor, SOL_NETLINK, NETLINK_ADD_MEMBERSHIP, resolved.mcastGroupId);
+
+                familyId = resolved.familyId;
+                mcastGroupId = resolved.mcastGroupId;
+                familyName = resolved.name;
+                fileDescriptor = descriptor;
+                final FileDescriptor activeFd = descriptor;
+                final int activeFamilyId = resolved.familyId;
+                descriptor = null;
+                cacheCallback = callback;
+
+                Thread reader = new Thread(() -> readEvents(activeFd, activeFamilyId, callback), "ReKernel-X-Netlink");
+                reader.setDaemon(true);
+                reader.start();
+                readerThread = reader;
+                return true;
+            } catch (Throwable t) {
+                lastError = "ReKernel-X启动异常: " + t.getClass().getSimpleName();
+                String message = t.getMessage();
+                if (message != null && !message.isEmpty()) {
+                    lastError += ": " + message;
+                }
+                if (descriptor != null) {
+                    try {
+                        GenericUtils.closeAndSignalBlockedThreads(descriptor);
+                    } catch (IOException _) {
+                    }
+                } else if (fileDescriptor != null) {
+                    try {
+                        GenericUtils.closeAndSignalBlockedThreads(fileDescriptor);
+                    } catch (IOException _) {
+                    }
+                    fileDescriptor = null;
+                }
+                familyId = -1;
+                mcastGroupId = -1;
+                familyName = null;
+                cacheCallback = null;
+                running.set(false);
+            }
+            return false;
+        }
+
+        public static void unregisterListener() {
+            running.set(false);
+
+            Callback cb = cacheCallback;
+            cacheCallback = null;
+            Thread t = readerThread;
+            readerThread = null;
+            FileDescriptor fd = fileDescriptor;
+            fileDescriptor = null;
+            familyId = -1;
+            mcastGroupId = -1;
+            familyName = null;
+
+            try {
+                GenericUtils.closeAndSignalBlockedThreads(fd);
+            } catch (Throwable ignored) {
+            }
+
+            if (t != null && t != Thread.currentThread()) {
+                try {
+                    t.join(3000);
+                } catch (InterruptedException ignored) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+
+            if (cb != null)
+                HANDLER.post(() -> cb.disconnected(Callback.Category.ReKernelX));
+        }
+    }
+
     // --- Callback interface ---
 
     public interface Callback {
@@ -1170,7 +1436,8 @@ public class ReKernel {
         enum Category {
             eBPF,
             Generic,
-            Legacy
+            Legacy,
+            ReKernelX
         }
     }
 }

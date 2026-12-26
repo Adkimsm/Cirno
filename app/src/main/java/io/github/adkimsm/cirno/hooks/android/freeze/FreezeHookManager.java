@@ -96,6 +96,10 @@ public class FreezeHookManager {
                 StatusBinderHub.setSignal(StatusBinderHub.SIGNAL_HOOK_TYPE, "Re-Kernel Kernel");
                 ReKernel.startKernel(classLoader, onReKernelConnected);
             }
+            case GlobalSettings.HOOK_TYPE_REKERNEL_X -> {
+                StatusBinderHub.setSignal(StatusBinderHub.SIGNAL_HOOK_TYPE, "ReKernel-X");
+                ReKernel.startReKernelX(classLoader, onReKernelConnected);
+            }
             case GlobalSettings.HOOK_TYPE_REKERNEL_EBPF -> {
                 StatusBinderHub.setSignal(StatusBinderHub.SIGNAL_HOOK_TYPE, "Re-Kernel eBPF");
                 ReKernel.startEbpf(classLoader, onReKernelConnected);
@@ -107,8 +111,10 @@ public class FreezeHookManager {
                 NkBinderService.start(classLoader);
             }
             default -> {
-                // Auto: Re-Kernel Kernel > Re-Kernel eBPF > Millet/Hans/Vivo > nkBinder
-                ReKernel.startKernel(classLoader, onReKernelConnected, () -> ReKernel.startEbpf(classLoader, onReKernelConnected, () -> {
+                // Auto: Re-Kernel Kernel > ReKernel-X > Re-Kernel eBPF > Millet/Hans/Vivo > nkBinder
+                ReKernel.startKernel(classLoader, onReKernelConnected,
+                        () -> ReKernel.startReKernelX(classLoader, onReKernelConnected,
+                                () -> ReKernel.startEbpf(classLoader, onReKernelConnected, () -> {
                     if (XiaomiHooks.isAvailable()) {
                         StatusBinderHub.setSignal(StatusBinderHub.SIGNAL_HOOK_TYPE, "Millet");
                         Log.i("唤醒后端已启用: Millet");
@@ -123,7 +129,7 @@ public class FreezeHookManager {
                     } else {
                         Log.w("未检测到可用的内核或厂商唤醒后端");
                     }
-                }));
+                })));
             }
         }
     }
