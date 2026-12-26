@@ -25,7 +25,6 @@ public final class InteractionProtocol {
     public static final int NOTIFICATION_ACTION = 2;
     public static final int NOTIFICATION_REMOTE_VIEW = 4;
     public static final int NOTIFICATION_REPLY = 8;
-    public static final int SHARE_SELECTION = 16;
     public static final int TILE_BIND_ATTEMPT = 32;
     public static final int TILE_CLICK = 64;
     public static final int TILE_ON_CLICK = 128;
@@ -50,10 +49,7 @@ public final class InteractionProtocol {
     public static final int ATTEMPT_BLOCKED = 1;
     public static final int ATTEMPT_PLATFORM_ACCEPTED = 2;
     public static final int ATTEMPT_PLATFORM_FAILED = 3;
-    public static final String SOURCE_ACTIVITY = "source_activity";
     public static final String WORK_CHALLENGE = "work_challenge";
-    public static final String SHARE_AS_USER = "share_as_user";
-    public static final String SOURCE_MARKER = "io.github.adkimsm.cirno.interaction_source";
 
     /** Replies use AMS, including when their PendingIntent happens to target an Activity. */
     public static boolean usesActivitySender(int source) {

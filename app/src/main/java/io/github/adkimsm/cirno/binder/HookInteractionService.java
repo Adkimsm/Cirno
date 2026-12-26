@@ -396,8 +396,6 @@ public final class HookInteractionService extends IHookInteractionService.Stub {
         int kind;
         try { kind = request.getInt(InteractionProtocol.SOURCE, -1); }
         catch (RuntimeException ignored) { return reply(InteractionProtocol.INVALID); }
-        if (kind == InteractionProtocol.SHARE_SELECTION)
-            return prepareShare(snapshot, owner, request, deadline);
         if (owner.host().kind() != InteractionHost.SYSTEM_UI) return reply(InteractionProtocol.INVALID);
         if (kind == InteractionProtocol.TILE_BIND_ATTEMPT) return prepareTileAttempt(snapshot, owner, request, deadline);
         if (kind == InteractionProtocol.TILE_CANDIDATE || kind == InteractionProtocol.TILE_CLICK
@@ -776,115 +774,6 @@ public final class HookInteractionService extends IHookInteractionService.Stub {
         }
     }
 
-    private Bundle prepareShare(Trust snapshot, InteractionSessions.Session owner, Bundle request, long deadline) {
-        if (owner.host().kind() == InteractionHost.SYSTEM_UI || !AndroidHooks.canTrackShareSelection())
-            return reply(InteractionProtocol.NOT_READY);
-        long revision = packageRevision;
-        long identity = Binder.clearCallingIdentity();
-        Runnable cancel = null;
-        try {
-            var token = request.getBinder(InteractionProtocol.SOURCE_ACTIVITY);
-            var intent = (Intent) request.getParcelable(InteractionProtocol.FILL_IN);
-            int user = request.getInt(InteractionProtocol.USER_ID, -1);
-            boolean asUser = request.getBoolean(InteractionProtocol.SHARE_AS_USER);
-            var atm = CakeReflection.getObjectField(ActivityManagerService.getInstance(), "mActivityTaskManager");
-            ShareSource source = shareSource(atm, owner.host(), token);
-            boolean forwarder = owner.host().kind() == InteractionHost.PROFILE_FORWARDER;
-            if (source == null || intent == null || (!forwarder && intent.getComponent() == null) || intent.getSelector() != null || user < 0)
-                return reply(InteractionProtocol.INVALID);
-            String type = request.getString(InteractionProtocol.RESOLVED_TYPE);
-            Object supervisor = CakeReflection.getObjectField(atm, "mTaskSupervisor");
-            int filterUid = asUser ? owner.host().uid() : source.filterUid();
-            var resolved = (android.content.pm.ResolveInfo) (Build.VERSION.SDK_INT < 34
-                    ? CakeReflection.callMethod(supervisor, "resolveIntent", intent, type, user, 0, filterUid)
-                    : CakeReflection.callMethod(supervisor, "resolveIntent", intent, type, user, 0, filterUid, owner.host().pid()));
-            var info = resolved == null ? null : (ActivityInfo) CakeReflection.callMethod(
-                    CakeReflection.getObjectField(atm, "mAmInternal"), "getActivityInfoForUser",
-                    new Class<?>[]{ActivityInfo.class, int.class}, resolved.activityInfo, user);
-            var target = NotificationInteraction.target(info);
-            if (target == null || target.userId() != user || intent.getComponent() != null
-                    && (!target.packageName().equals(intent.getComponent().getPackageName())
-                            || !target.className().equals(intent.getComponent().getClassName()))
-                    || "android".equals(target.packageName()) || "com.android.intentresolver".equals(target.packageName())
-                    || CakeReflection.getObjectField(resolved, "auxiliaryInfo") != null) return reply(InteractionProtocol.INVALID);
-            var recovery = InteractionRecovery.prepare(List.of(target), runtimeEpoch, deadline);
-            if (recovery.status() != InteractionProtocol.READY) return reply(recovery.status());
-            cancel = recovery.cancel();
-            if (!source.equals(shareSource(atm, owner.host(), token))) return reply(InteractionProtocol.INVALID);
-            var operation = new Binder();
-            InteractionOperations.Prepared prepared;
-            synchronized (this) {
-                long now = SystemClock.elapsedRealtime();
-                if (now >= deadline) return reply(InteractionProtocol.TIMEOUT);
-                if (!isCurrent() || trust != snapshot || packageRevision != revision || !sessions.isCurrent(owner)
-                        || !recovery.current().getAsBoolean()) return reply(InteractionProtocol.NOT_READY);
-                Intent resolvedIntent = NotificationIntents.routingCopy(intent)
-                        .setComponent(new android.content.ComponentName(target.packageName(), target.className()));
-                prepared = operations.publish(operation, owner, token,
-                        new ShareRevision(source, NotificationIntents.routingCopy(intent), resolvedIntent, user, type, asUser),
-                        List.of(target), recovery.current(), cancel, now);
-                if (prepared == null) return reply(InteractionProtocol.CAPACITY);
-                if (!sessions.isCurrent(owner)) {
-                    operations.cancel(operation, owner);
-                    return reply(InteractionProtocol.NOT_READY);
-                }
-                cancel = null;
-            }
-            Handlers.binder.postDelayed(() -> operations.expire(SystemClock.elapsedRealtime()), InteractionOperations.CLAIM_WINDOW_MS);
-            Bundle result = reply(InteractionProtocol.READY);
-            result.putBinder(InteractionProtocol.OPERATION, operation);
-            result.putLong(InteractionProtocol.EXPIRES_AT, prepared.expiresAt());
-            result.putString(InteractionProtocol.TARGET_PACKAGE, target.packageName());
-            result.putString(InteractionProtocol.TARGET_CLASS, target.className());
-            return result;
-        } catch (Throwable ignored) {
-            return reply(InteractionProtocol.INVALID);
-        } finally {
-            Binder.restoreCallingIdentity(identity);
-            if (cancel != null) cancel.run();
-        }
-    }
-
-    private static ShareSource shareSource(Object atm, InteractionSessions.Host host, IBinder token) {
-        if (token == null || host == null || host.kind() == InteractionHost.SYSTEM_UI) return null;
-        synchronized (CakeReflection.getObjectField(atm, "mGlobalLock")) {
-            Object record = Build.VERSION.SDK_INT == 31
-                    ? CakeReflection.callMethod(CakeReflection.getObjectField(atm, "mRootWindowContainer"), "isInAnyTask", token)
-                    : CakeReflection.callStaticMethod(CakeReflection.findClass("com.android.server.wm.ActivityRecord",
-                            atm.getClass().getClassLoader()), "isInAnyTask", token);
-            if (record == null || CakeReflection.getBooleanField(record, "finishing")
-                    || !host.kind().matchesActivity((ActivityInfo) CakeReflection.getObjectField(record, "info"))) return null;
-            Object process = CakeReflection.getObjectField(record, "app");
-            if (process == null || CakeReflection.getObjectField(process, "mOwner") != host.process()
-                    || CakeReflection.getIntField(process, "mUid") != host.uid()
-                    || ProcessIdentityAdapter.pid(process) != host.pid()
-                    || !(ProcessIdentityAdapter.thread(process) instanceof IInterface thread)
-                    || thread.asBinder() != host.thread()) return null;
-            int launchedFrom = CakeReflection.getIntField(record, "launchedFromUid");
-            boolean resolver = (boolean) CakeReflection.callMethod(record, "isResolverOrChildActivity");
-            return new ShareSource(record, process, resolver ? 0 : launchedFrom);
-        }
-    }
-
-    public static DispatchAuthorization claimShare(Object atm, IBinder operation, IBinder token, Intent intent,
-            String type, int user, int uid, int pid, Object thread, boolean asUser) {
-        var service = active;
-        if (service == null || !service.isCurrent() || !AndroidHooks.canTrackShareSelection()
-                || !service.operations.hasTransport(operation, token, uid, pid, SystemClock.elapsedRealtime())) return null;
-        var host = service.identify(service.trust, uid, pid);
-        if (host == null || !(thread instanceof IInterface appThread) || appThread.asBinder() != host.thread()) return null;
-        var prepared = service.operations.candidate(operation, host, token, SystemClock.elapsedRealtime());
-        if (prepared == null || !(prepared.revision() instanceof ShareRevision revision) || revision.user() != user
-                || revision.asUser() != asUser
-                || !java.util.Objects.equals(revision.type(), type) || !NotificationIntents.sameRouting(revision.intent(), intent)
-                || !revision.source().equals(shareSource(atm, host, token)) || !service.sessions.isCurrent(prepared.session())) return null;
-        var claim = service.operations.claim(prepared, SystemClock.elapsedRealtime());
-        return claim == null ? null : new DispatchAuthorization(service, claim, null, service.packageRevision);
-    }
-
-    private record ShareSource(Object record, Object process, int filterUid) {}
-    private record ShareRevision(ShareSource source, Intent intent, Intent resolvedIntent, int user, String type, boolean asUser) {}
-
     @Override public void finish(IBinder session, IBinder operation, int outcome) {
         var snapshot = trust;
         int uid = Binder.getCallingUid();
@@ -963,9 +852,9 @@ public final class HookInteractionService extends IHookInteractionService.Stub {
         }
 
         public boolean takeActivity(ActivityInfo info, Intent intent) {
-            if (revision != null && revision.kind() != BackgroundStartProtection.Kind.ACTIVITY) { claim.reject(); return false; }
+            if (revision == null || revision.kind() != BackgroundStartProtection.Kind.ACTIVITY) { claim.reject(); return false; }
             int index = claim.nextIndex();
-            var intents = activityIntents();
+            var intents = revision.resolvedIntents();
             boolean matched = service.isCurrent() && service.packageRevision == packageRevision
                     && service.sessions.isCurrent(claim.prepared().session())
                     && claim.prepared().current().getAsBoolean()
@@ -976,16 +865,12 @@ public final class HookInteractionService extends IHookInteractionService.Stub {
         }
 
         public boolean matchesActivity(ActivityInfo info, Intent intent) {
-            if (revision != null && revision.kind() != BackgroundStartProtection.Kind.ACTIVITY) return false;
+            if (revision == null || revision.kind() != BackgroundStartProtection.Kind.ACTIVITY) return false;
             int index = claim.nextIndex() - 1;
             return service.isCurrent() && service.packageRevision == packageRevision
                     && service.sessions.isCurrent(claim.prepared().session())
-                    && index >= 0 && NotificationIntents.sameResolvedFilter(activityIntents().get(index), intent)
+                    && index >= 0 && NotificationIntents.sameResolvedFilter(revision.resolvedIntents().get(index), intent)
                     && claim.matchesTaken(NotificationInteraction.target(info), SystemClock.elapsedRealtime());
-        }
-
-        private List<Intent> activityIntents() {
-            return revision == null ? List.of(((ShareRevision) claim.prepared().revision()).resolvedIntent()) : revision.resolvedIntents();
         }
 
         public void deliveredActivity(ActivityInfo info, Intent intent) {
@@ -1103,8 +988,7 @@ public final class HookInteractionService extends IHookInteractionService.Stub {
                 ? InteractionProtocol.TILE_BIND_ATTEMPT | InteractionProtocol.TILE_CLICK
                         | InteractionProtocol.TILE_ON_CLICK | InteractionProtocol.TILE_CANDIDATE
                         | InteractionProtocol.TILE_ACTIVITY : 0;
-        result.putInt(InteractionProtocol.CAPABILITIES, notificationsReady | tileReady
-                | (AndroidHooks.canTrackShareSelection() ? InteractionProtocol.SHARE_SELECTION : 0));
+        result.putInt(InteractionProtocol.CAPABILITIES, notificationsReady | tileReady);
         return result;
     }
 

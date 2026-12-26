@@ -11,7 +11,6 @@ import io.github.adkimsm.cirno.hooks.android.activity.ActivityStatsHook;
 import io.github.adkimsm.cirno.hooks.android.activity.ServiceExecutionHook;
 import io.github.adkimsm.cirno.hooks.android.activity.LauncherShortcutHook;
 import io.github.adkimsm.cirno.hooks.android.activity.NecessaryServiceBindingHook;
-import io.github.adkimsm.cirno.hooks.android.activity.ShareActivityDispatchHook;
 import io.github.adkimsm.cirno.hooks.android.activity.QuietProfileContinuationHook;
 import io.github.adkimsm.cirno.hooks.android.alarms.AlarmManagerService;
 import io.github.adkimsm.cirno.hooks.android.anr.ANRErrorStateHook;
@@ -92,7 +91,6 @@ public class AndroidHooks {
     private static volatile ServiceStartGateHook sServiceStartGateHook;
     private static LauncherShortcutHook sLauncherShortcutHook;
     private static NecessaryServiceBindingHook sNecessaryServiceBindingHook;
-    private static volatile ShareActivityDispatchHook sShareActivityDispatchHook;
     private static volatile InteractionBroadcastHook sInteractionBroadcastHook;
     private static QuietProfileContinuationHook sQuietProfileContinuationHook;
     private static volatile io.github.adkimsm.cirno.hooks.android.activity.TileWindowTokenHook sTileWindowTokenHook;
@@ -106,7 +104,7 @@ public class AndroidHooks {
 
     public static boolean componentStartDependenciesReady() {
         return runtimeRecovered && canTrackNotificationService() && canTrackNotificationBroadcast()
-                && canTrackTileClick() && canTrackShareSelection()
+                && canTrackTileClick()
                 && sLauncherShortcutHook != null && sLauncherShortcutHook.isOperational()
                 && sNecessaryServiceBindingHook != null && sNecessaryServiceBindingHook.isOperational()
                 && sQuietProfileContinuationHook != null && sQuietProfileContinuationHook.isOperational()
@@ -138,12 +136,6 @@ public class AndroidHooks {
     public static boolean canTrackNotificationBroadcast() {
         var broadcast = sInteractionBroadcastHook;
         return canTrackNotificationActivity() && broadcast != null && broadcast.isOperational();
-    }
-
-    public static boolean canTrackShareSelection() {
-        var dispatch = sShareActivityDispatchHook;
-        var activity = sActivityStartGateHook;
-        return dispatch != null && dispatch.isOperational() && activity != null && activity.isOperational();
     }
 
     public static void invalidateInteractionOrigins() {
@@ -278,8 +270,6 @@ public class AndroidHooks {
                 if (sActivityStartGateHook.isOperational()) {
                     sQuietProfileContinuationHook = new QuietProfileContinuationHook(classLoader);
                     sQuietProfileContinuationHook.install();
-                    sShareActivityDispatchHook = new ShareActivityDispatchHook(classLoader);
-                    sShareActivityDispatchHook.install();
                     sLauncherShortcutHook = new LauncherShortcutHook(classLoader);
                     sLauncherShortcutHook.install();
                 }
@@ -322,10 +312,6 @@ public class AndroidHooks {
         if (sQuietProfileContinuationHook != null) {
             sQuietProfileContinuationHook.unhook();
             sQuietProfileContinuationHook = null;
-        }
-        if (sShareActivityDispatchHook != null) {
-            sShareActivityDispatchHook.unhook();
-            sShareActivityDispatchHook = null;
         }
         if (sNecessaryServiceBindingHook != null) {
             sNecessaryServiceBindingHook.unhook();

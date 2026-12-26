@@ -64,7 +64,7 @@ public final class ActivityStartGateHook extends ComponentGateHook {
     private final SystemActivityContinuation<ContinuationTarget> installerContinuations = new SystemActivityContinuation<>();
     private final IdentityHashMap<Object, PageHost> finishedPages = new IdentityHashMap<>();
     private final int sdk = Build.VERSION.SDK_INT;
-    private Method permission, initial, redirect, installer, reviewSender, continuationSender, finishPage, sendResult, abortOptions, findSource;
+    private Method permission, initial, redirect, installer, reviewSender, continuationSender, finishPage, sendResult, abortOptions, findSource, isResolverOrChild;
     private Class<?>[] sendResultTypes;
     private boolean mergedIntercepts, reorderedReview;
     private final Method[] systemIntercepts = new Method[INTERCEPTS.length + 1];
@@ -145,6 +145,7 @@ public final class ActivityStartGateHook extends ComponentGateHook {
         sendResultTypes = sendResult.getParameterTypes();
         abortOptions = method(ActivityOptions.class.getName(), "abort", void.class, ActivityOptions.class);
         findSource = method(sdk == 31 ? WM + "RootWindowContainer" : RECORD, "isInAnyTask", RECORD, IBinder.class);
+        isResolverOrChild = CakeReflection.findMethodExactIfExists(CakeReflection.findClass(RECORD, classLoader), "isResolverOrChildActivity");
         aborted = (int) CakeReflection.getStaticObjectField(ActivityManager.class, "START_ABORTED");
         started = (int) CakeReflection.getStaticObjectField(ActivityManager.class, "START_SUCCESS");
         taskToFront = (int) CakeReflection.getStaticObjectField(ActivityManager.class, "START_TASK_TO_FRONT");
@@ -293,8 +294,7 @@ public final class ActivityStartGateHook extends ComponentGateHook {
                     CakeReflection.getObjectField(request, "caller"), pi,
                     (IBinder) CakeReflection.getObjectField(request, "resultTo"),
                     (String) CakeReflection.getObjectField(request, "reason"));
-            next.dispatchAuthorization = pi == null ? ShareActivityDispatchHook.take(starter, request, next.source, next.uid, next.pid)
-                    : PendingIntentDispatchHook.authorization(pi);
+            next.dispatchAuthorization = pi == null ? null : PendingIntentDispatchHook.authorization(pi);
         } catch (Throwable ignored) { /* delegate when request shape is unknown */ }
         Request previous = requests.get();
         if (next == null) requests.remove();
@@ -352,6 +352,8 @@ public final class ActivityStartGateHook extends ComponentGateHook {
             int pid = (int) args.get(4);
             int uid = (int) args.get(5);
             request.caller = caller(request, args.get(10), uid, pid);
+            if (request.pi == null && request.caller == CallerState.UNKNOWN)
+                request.resolverSource = isVisibleSystemResolver(request);
             if (request.caller == CallerState.FOREGROUND && request.info != null && "android".equals(request.info.packageName)
                     && isProfileForwarder(request.info.name) && request.thread != null && request.uid == uid && request.pid == pid)
                 request.forwardOrigin = new ForwardOrigin(args.get(10), uid, pid, request.thread,
@@ -427,6 +429,25 @@ public final class ActivityStartGateHook extends ComponentGateHook {
     static boolean isProfileForwarder(String name) {
         return "com.android.internal.app.ForwardIntentToParent".equals(name)
                 || "com.android.internal.app.ForwardIntentToManagedProfile".equals(name);
+    }
+
+    /** Pre-thaws a frozen target chosen from a visible system chooser/resolver without extra Xposed scopes. */
+    private boolean isVisibleSystemResolver(Request request) {
+        if (request.source == null || request.uid < 0 || request.pid <= 0) return false;
+        try {
+            Object root = sdk == 31 ? CakeReflection.getObjectField(request.starter, "mRootWindowContainer") : null;
+            Object source = findSource.invoke(root, request.source);
+            if (source == null || !matchesPage(source, request.uid, request.pid)) return false;
+            ActivityInfo info = (ActivityInfo) CakeReflection.getObjectField(source, "info");
+            if (info == null || info.applicationInfo == null
+                    || (info.applicationInfo.flags & (ApplicationInfo.FLAG_SYSTEM | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) == 0)
+                return false;
+            return (isResolverOrChild != null && Boolean.TRUE.equals(isResolverOrChild.invoke(source)))
+                    || ("android".equals(info.packageName) && (isProfileForwarder(info.name)
+                            || "com.android.internal.app.IntentForwarderActivity".equals(info.name)));
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     private Object redirect(Chain chain) throws Throwable {
@@ -793,8 +814,9 @@ public final class ActivityStartGateHook extends ComponentGateHook {
             }
             CallerState finalCaller = sameTarget(request.info, info) ? request.caller
                     : request.caller == CallerState.FOREGROUND ? CallerState.BACKGROUND : request.caller;
+            boolean resolver = sameTarget(request.info, info) && request.resolverSource;
             if (enforcing()) denied = decide(info, finalCaller, request.authorization != null || media || system || continuation);
-            if (!denied && request.recovery == null && (media || system || foreground || continuation))
+            if (!denied && request.recovery == null && (media || system || foreground || continuation || resolver))
                 request.recovery = ComponentStartRecovery.request(info, media
                         ? BackgroundStartProtection.Kind.MEDIA : BackgroundStartProtection.Kind.ACTIVITY);
         } catch (Throwable ignored) { /* unknown final target */ }
@@ -864,14 +886,14 @@ public final class ActivityStartGateHook extends ComponentGateHook {
         int installerUser = -1;
         String reviewPackage;
         boolean checked, platformAllowed, afterIntercept, finalAuthorized;
-        boolean success, finalMedia;
+        boolean success, finalMedia, resolverSource;
         BackgroundStartProtection.Lease recovery;
         ForwardOrigin forwardOrigin;
         Object forwardRecord;
 
         boolean needsFinalCheck() {
             return authorization != null || media != null || mediaPi != null || voice != null || caller == CallerState.FOREGROUND
-                    || systemIntent != null || installerIntent != null || reviewToken != null || continuation != null;
+                    || resolverSource || systemIntent != null || installerIntent != null || reviewToken != null || continuation != null;
         }
 
         Request(Object starter, Object supervisor, Intent intent, ActivityInfo info, int uid, int pid,

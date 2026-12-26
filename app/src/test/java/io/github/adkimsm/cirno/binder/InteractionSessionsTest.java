@@ -120,16 +120,10 @@ public class InteractionSessionsTest {
         assertFalse(sessions.systemUiReady());
     }
 
-    @Test public void resolverAndUnknownSourcesCannotClaimSystemUiReadiness() {
-        var host = new InteractionSessions.Host(InteractionHost.LEGACY_RESOLVER, 1000, 42,
-                new Object(), 1, new Object());
-        var resolver = session(host);
-        sessions.publish(trust, resolver, () -> true);
-        assertFalse(sessions.reportCapabilities(resolver, InteractionProtocol.SYSTEM_UI_SOURCES));
-        assertFalse(sessions.systemUiReady());
+    @Test public void unknownSourcesCannotClaimSystemUiReadiness() {
         var ui = session(host(43));
         sessions.publish(trust, ui, () -> true);
-        assertFalse(sessions.reportCapabilities(ui, InteractionProtocol.SYSTEM_UI_SOURCES | InteractionProtocol.SHARE_SELECTION));
+        assertFalse(sessions.reportCapabilities(ui, InteractionProtocol.SYSTEM_UI_SOURCES | 16));
         assertFalse(sessions.systemUiReady());
     }
 

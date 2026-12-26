@@ -20,7 +20,6 @@ import io.github.libxposed.api.XposedModule;
 import io.github.adkimsm.cirno.handlers.NotificationExemptionHandler;
 import io.github.adkimsm.cirno.master.AndroidHooks;
 import io.github.adkimsm.cirno.master.SystemUIHooks;
-import io.github.adkimsm.cirno.hooks.resolver.ResolverHooks;
 import io.github.adkimsm.cirno.services.ActivityManagerService;
 import io.github.adkimsm.cirno.services.AppService;
 import io.github.adkimsm.cirno.services.BatteryOptimizationService;
@@ -56,7 +55,6 @@ public class HookInit extends XposedModule {
     private boolean systemServerHooksStarted;
     private String processName;
     private ClassLoader hostClassLoader;
-    private ResolverHooks resolverHooks;
 
     @Override
     public void onModuleLoaded(@NonNull ModuleLoadedParam param) {
@@ -77,10 +75,6 @@ public class HookInit extends XposedModule {
         }
 
         String packageName = param.getPackageName();
-        if (isResolverHost(packageName)) {
-            if (resolverHooks == null) startResolverHooks(param.getClassLoader());
-            return;
-        }
         if (!PROCESS_SYSTEM_UI.equals(packageName) || systemUIHooksStarted) {
             return;
         }
@@ -148,7 +142,6 @@ public class HookInit extends XposedModule {
             AndroidHooks.stopForHotReload();
         }
         if (systemUIHooksStarted) SystemUIHooks.stopForHotReload();
-        if (resolverHooks != null) resolverHooks.unhook();
         XposedInstance.clearModule();
         CakeHooker.clearXposedModule();
         CakeHooker.clearHostClassLoader();
@@ -210,23 +203,7 @@ public class HookInit extends XposedModule {
 
         if (PROCESS_SYSTEM_UI.equals(processName) || Boolean.TRUE.equals(state.get("systemUIHooksStarted"))) {
             startSystemUIHooks(hostClassLoader, PROCESS_SYSTEM_UI);
-        } else if (isResolverHost("android") || isResolverHost("com.android.intentresolver")) {
-            startResolverHooks(hostClassLoader);
         }
-    }
-
-    private boolean isResolverHost(String packageName) {
-        return android.os.Build.VERSION.SDK_INT >= 31
-                && (("android".equals(packageName) && ("android:ui".equals(processName) || "system:ui".equals(processName)
-                || "system".equals(processName)))
-                || ("com.android.intentresolver".equals(packageName) && packageName.equals(processName)));
-    }
-
-    private void startResolverHooks(ClassLoader classLoader) {
-        hostClassLoader = GlobalVars.classLoader = classLoader;
-        CakeHooker.setHostClassLoader(classLoader);
-        resolverHooks = new ResolverHooks(classLoader, !"com.android.intentresolver".equals(processName), "system".equals(processName));
-        resolverHooks.install();
     }
 
     private void startSystemUIHooks(ClassLoader classLoader, String packageName) {
