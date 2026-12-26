@@ -52,6 +52,7 @@ public final class ActivityStartGateHook extends ComponentGateHook {
     private static final String INTERACTOR = "com.android.internal.app.IVoiceInteractor";
     private static final String GRANTS = "com.android.server.uri.NeededUriGrants";
     private static final String VERDICT = WM + "BackgroundActivityStartController$BalVerdict";
+    private static final String CALLER_INFO = WM + "ActivityCallerState$CallerInfo";
     private static final String REVIEW = "android.intent.action.REVIEW_PERMISSIONS";
     private static final String[] INTERCEPTS = {"interceptQuietProfileIfNeeded", "interceptSuspendedPackageIfNeeded",
             "interceptLockTaskModeViolationPackageIfNeeded", "interceptHarmfulAppIfNeeded", "interceptSuspendedByAdminPackage"};
@@ -105,11 +106,8 @@ public final class ActivityStartGateHook extends ComponentGateHook {
         requireField(RECORD, "launchedFromUid", int.class);
         requireField(RECORD, "launchedFromPid", int.class);
         Method execute = method(STARTER, "executeRequest", int.class, request);
-        Method inner = sdk == 34 ? methodWithFallback(STARTER, "startActivityInner", int.class, innerArgs(34), innerArgs(35))
-                : method(STARTER, "startActivityInner", int.class, innerArgs(sdk));
-        Method unchecked = methodWithFallback(STARTER, "startActivityUnchecked", int.class, sdk == 34
-                ? new Object[][]{uncheckedArgs(34), uncheckedArgs(35), uncheckedArgs(36)}
-                : new Object[][]{uncheckedArgs(sdk), uncheckedArgs(36)});
+        Method inner = methodWithFallback(STARTER, "startActivityInner", int.class, innerCandidates(sdk));
+        Method unchecked = methodWithFallback(STARTER, "startActivityUnchecked", int.class, uncheckedCandidates(sdk));
         initial = methodWithFallback(STARTER, "setInitialState", void.class, initialCandidates(sdk));
         permission = methodWithFallback(SUPERVISOR, "checkStartAnyActivityPermission", boolean.class,
                 permissionArgs());
@@ -164,6 +162,12 @@ public final class ActivityStartGateHook extends ComponentGateHook {
                 append(args, SUPERVISOR + "Stub$OpCheckData")};
     }
 
+    static Object[][] innerCandidates(int sdk) {
+        if (sdk == 34) return new Object[][]{innerArgs(34), innerArgs(35)};
+        if (sdk >= 37) return new Object[][]{append(innerArgs(sdk), CALLER_INFO), innerArgs(sdk)};
+        return new Object[][]{innerArgs(sdk)};
+    }
+
     static Object[] innerArgs(int sdk) {
         if (sdk == 31) return new Object[]{RECORD, RECORD, SESSION, INTERACTOR, int.class, boolean.class,
                 ActivityOptions.class, TASK, boolean.class, GRANTS};
@@ -171,6 +175,16 @@ public final class ActivityStartGateHook extends ComponentGateHook {
                 ActivityOptions.class, TASK, FRAGMENT, boolean.class, GRANTS};
         return new Object[]{RECORD, RECORD, SESSION, INTERACTOR, int.class, ActivityOptions.class,
                 TASK, FRAGMENT, sdk == 34 ? int.class : VERDICT, GRANTS, int.class};
+    }
+
+    static Object[][] uncheckedCandidates(int sdk) {
+        if (sdk == 34) return new Object[][]{uncheckedArgs(34), uncheckedArgs(35), uncheckedArgs(36)};
+        if (sdk >= 37) return new Object[][]{
+                new Object[]{RECORD, RECORD, SESSION, INTERACTOR, int.class, ActivityOptions.class, AREA,
+                        TASK, FRAGMENT, VERDICT, GRANTS, int.class, WM + "Transition", boolean.class, int.class, CALLER_INFO},
+                uncheckedArgs(sdk), uncheckedArgs(36)
+        };
+        return new Object[][]{uncheckedArgs(sdk), uncheckedArgs(36)};
     }
 
     static Object[] uncheckedArgs(int sdk) {
@@ -219,14 +233,24 @@ public final class ActivityStartGateHook extends ComponentGateHook {
         Object[] legacy = {int.class, String.class, int.class, int.class, Intent.class, GRANTS};
         Object[] token = {int.class, String.class, int.class, int.class, Intent.class, IBinder.class, GRANTS};
         if (sdk == 34) return new Object[][]{legacy, append(legacy, boolean.class), token, append(token, boolean.class)};
+        if (sdk >= 37) return new Object[][]{
+                append(token, CALLER_INFO), append(token, boolean.class, CALLER_INFO),
+                token, append(token, boolean.class)
+        };
         Object[] args = sdk >= 35 ? token : legacy;
         return new Object[][]{args, append(args, boolean.class)};
     }
 
     static Object[] canceledResultArgs(Class<?>[] types, String who, int code) {
-        Object[] args = types[5] == IBinder.class ? new Object[]{-1, who, code, Activity.RESULT_CANCELED, null, null, null}
-                : new Object[]{-1, who, code, Activity.RESULT_CANCELED, null, null};
-        return types[types.length - 1] == boolean.class ? append(args, false) : args;
+        Object[] args = new Object[types.length];
+        args[0] = -1;
+        args[1] = who;
+        args[2] = code;
+        args[3] = Activity.RESULT_CANCELED;
+        for (int i = 4; i < types.length; i++) {
+            if (types[i] == boolean.class) args[i] = false;
+        }
+        return args;
     }
 
     private static Object[] append(Object[] first, Object... rest) {

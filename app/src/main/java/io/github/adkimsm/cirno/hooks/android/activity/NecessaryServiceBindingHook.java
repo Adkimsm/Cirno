@@ -96,8 +96,9 @@ public final class NecessaryServiceBindingHook extends ComponentGateHook {
                 Intent.class, ServiceConnection.class, int.class, UserHandle.class));
         deopt(method("android.app.ContextImpl", "bindServiceAsUser", boolean.class,
                 Intent.class, ServiceConnection.class, int.class, Handler.class, UserHandle.class));
-        if (imeBackgroundConnection != null) deopt(method("android.app.ContextImpl", "bindServiceAsUser", boolean.class,
-                Intent.class, ServiceConnection.class, "android.content.Context$BindServiceFlags", UserHandle.class));
+        if (imeBackgroundConnection != null || usesBindServiceFlags(imeMethods))
+            deopt(method("android.app.ContextImpl", "bindServiceAsUser", boolean.class,
+                    Intent.class, ServiceConnection.class, "android.content.Context$BindServiceFlags", UserHandle.class));
         var targets = new ArrayList<HookTarget>();
         for (Method ime : imeMethods) targets.add(outer(ime, chain -> source(chain, () -> ime(chain, sdk))));
         if (access != null) targets.add(outer(access, chain -> source(chain, () -> accessibility(chain.getThisObject()))));
@@ -147,13 +148,29 @@ public final class NecessaryServiceBindingHook extends ComponentGateHook {
     }
 
     static List<Method> imeBindingMethods(Class<?> owner, boolean background) {
-        Method primary = CakeReflection.findMethodExact(owner, "bindConnection", ServiceConnection.class, int.class);
+        Class<?> bindFlags = CakeReflection.findClassIfExists("android.content.Context$BindServiceFlags", owner.getClassLoader());
+        Method flags = bindFlags == null ? null : CakeReflection.findMethodExactIfExists(owner, "bindConnection", ServiceConnection.class, bindFlags);
+        Method primary = CakeReflection.findMethodExactIfExists(owner, "bindConnection", ServiceConnection.class, int.class);
         Method extended = CakeReflection.findMethodExactIfExists(owner, "bindConnection", ServiceConnection.class, long.class);
-        // Android 17 builds ship either the int-only flow or the complete background-binding flow.
+        if (flags != null) {
+            if (flags.getReturnType() != boolean.class || primary != null || extended != null)
+                throw new IllegalStateException("Unsupported IME binding contract: " + owner.getName());
+            return List.of(flags);
+        }
+        if (primary == null) primary = CakeReflection.findMethodExact(owner, "bindConnection", ServiceConnection.class, int.class);
+        // Android 17 builds ship either the int-only flow, the int+long background flow, or the BindServiceFlags flow.
         if (primary.getReturnType() != boolean.class || background != (extended != null)
                 || (extended != null && extended.getReturnType() != boolean.class))
             throw new IllegalStateException("Unsupported IME binding contract: " + owner.getName());
         return extended == null ? List.of(primary) : List.of(primary, extended);
+    }
+
+    static boolean usesBindServiceFlags(List<Method> imeMethods) {
+        for (Method method : imeMethods) {
+            Class<?>[] params = method.getParameterTypes();
+            if (params.length == 2 && "android.content.Context$BindServiceFlags".equals(params[1].getName())) return true;
+        }
+        return false;
     }
 
     static boolean matchesImeConnection(Object owner, Object connection, Class<?> main, Class<?> visible,

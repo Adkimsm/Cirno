@@ -14,6 +14,19 @@ public class NecessaryServiceBindingHookTest {
         boolean bindConnection(android.content.ServiceConnection connection, long flags) { return true; }
     }
 
+    static class BindFlagsController {
+        boolean bindConnection(android.content.ServiceConnection connection, android.content.Context.BindServiceFlags flags) { return true; }
+    }
+
+    static class MixedBindFlagsController {
+        boolean bindConnection(android.content.ServiceConnection connection, android.content.Context.BindServiceFlags flags) { return true; }
+        boolean bindConnection(android.content.ServiceConnection connection, int flags) { return true; }
+    }
+
+    static class InvalidBindFlagsController {
+        int bindConnection(android.content.ServiceConnection connection, android.content.Context.BindServiceFlags flags) { return 0; }
+    }
+
     static class InvalidController {
         int bindConnection(android.content.ServiceConnection connection, int flags) { return 0; }
     }
@@ -66,6 +79,17 @@ public class NecessaryServiceBindingHookTest {
         assertSame(long.class, methods.get(1).getParameterTypes()[1]);
     }
 
+    @Test public void sdk37BindServiceFlagsBuildUsesUnifiedOverload() {
+        for (boolean background : new boolean[]{false, true}) {
+            var methods = NecessaryServiceBindingHook.imeBindingMethods(BindFlagsController.class, background);
+            assertEquals(1, methods.size());
+            assertSame(android.content.Context.BindServiceFlags.class, methods.getFirst().getParameterTypes()[1]);
+            assertTrue(NecessaryServiceBindingHook.usesBindServiceFlags(methods));
+        }
+        assertFalse(NecessaryServiceBindingHook.usesBindServiceFlags(
+                NecessaryServiceBindingHook.imeBindingMethods(IntOnlyController.class, false)));
+    }
+
     @Test public void sdk37RejectsIncompleteOrUnknownBindingContracts() {
         assertThrows(IllegalStateException.class,
                 () -> NecessaryServiceBindingHook.imeBindingMethods(IntOnlyController.class, true));
@@ -73,6 +97,10 @@ public class NecessaryServiceBindingHookTest {
                 () -> NecessaryServiceBindingHook.imeBindingMethods(ExtendedController.class, false));
         assertThrows(IllegalStateException.class,
                 () -> NecessaryServiceBindingHook.imeBindingMethods(InvalidController.class, false));
+        assertThrows(IllegalStateException.class,
+                () -> NecessaryServiceBindingHook.imeBindingMethods(MixedBindFlagsController.class, false));
+        assertThrows(IllegalStateException.class,
+                () -> NecessaryServiceBindingHook.imeBindingMethods(InvalidBindFlagsController.class, false));
         assertThrows(NoSuchMethodError.class,
                 () -> NecessaryServiceBindingHook.imeBindingMethods(Object.class, false));
     }

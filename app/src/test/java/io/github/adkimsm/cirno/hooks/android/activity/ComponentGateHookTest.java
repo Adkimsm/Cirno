@@ -120,6 +120,36 @@ public class ComponentGateHookTest {
         }
     }
 
+    @Test public void android17ActivityStarterAndSendResultSupportCallerInfoOverloads() {
+        var inner = ActivityStartGateHook.innerCandidates(37);
+        assertEquals(2, inner.length);
+        assertEquals(12, inner[0].length);
+        assertEquals("com.android.server.wm.ActivityCallerState$CallerInfo", inner[0][11]);
+        assertEquals(11, inner[1].length);
+
+        var unchecked = ActivityStartGateHook.uncheckedCandidates(37);
+        assertEquals(3, unchecked.length);
+        assertEquals(16, unchecked[0].length);
+        assertEquals("com.android.server.wm.TaskDisplayArea", unchecked[0][6]);
+        assertEquals("com.android.server.wm.ActivityCallerState$CallerInfo", unchecked[0][15]);
+        assertEquals(14, unchecked[1].length);
+        assertEquals(13, unchecked[2].length);
+
+        var results = ActivityStartGateHook.resultCandidates(37);
+        Object[][] expected = {
+                {-1, "caller", 42, 0, null, null, null, null},
+                {-1, "caller", 42, 0, null, null, null, false, null},
+                {-1, "caller", 42, 0, null, null, null},
+                {-1, "caller", 42, 0, null, null, null, false}
+        };
+        assertEquals(expected.length, results.length);
+        for (int i = 0; i < results.length; i++) {
+            Class<?>[] types = java.util.Arrays.stream(results[i])
+                    .map(type -> type instanceof String ? Object.class : (Class<?>) type).toArray(Class<?>[]::new);
+            assertArrayEquals(expected[i], ActivityStartGateHook.canceledResultArgs(types, "caller", 42));
+        }
+    }
+
     static class FlymeInterceptorContract {
         boolean intercept(Intent intent, android.content.pm.ResolveInfo resolveInfo,
                 android.content.pm.ActivityInfo activityInfo, String resolvedType, Object task,
