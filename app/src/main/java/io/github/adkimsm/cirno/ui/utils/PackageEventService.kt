@@ -3,7 +3,6 @@ package io.github.adkimsm.cirno.ui.utils
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.IntentFilter
-import android.content.pm.ApplicationInfo
 import android.os.Binder
 import android.os.Build
 import android.os.Bundle
@@ -36,23 +35,6 @@ class PackageEventService : RootService() {
     private val service = object : IRootPackageService.Stub() {
         override fun getEventMessenger(): IBinder = messenger.binder
 
-        override fun getApplicationInfo(packageName: String, userId: Int): ApplicationInfo? {
-            // Incoming Binder calls otherwise retain the ui side identity during nested IPC.
-            val identity = Binder.clearCallingIdentity()
-            return try {
-                val pm = Class.forName("android.app.AppGlobals").getMethod("getPackageManager").invoke(null)
-                val api = Class.forName("android.content.pm.IPackageManager")
-                val flagsType = if (Build.VERSION.SDK_INT >= 33) Long::class.javaPrimitiveType else Int::class.javaPrimitiveType
-                val flags: Any = if (Build.VERSION.SDK_INT >= 33) 0L else 0
-                api.getMethod("getApplicationInfo", String::class.java, flagsType, Int::class.javaPrimitiveType)
-                    .invoke(pm, packageName, flags, userId) as ApplicationInfo?
-            } catch (e: ReflectiveOperationException) {
-                Log.w(TAG, "ApplicationInfo unavailable: $packageName#$userId", e)
-                null
-            } finally {
-                Binder.restoreCallingIdentity(identity)
-            }
-        }
     }
     private val messenger = Messenger(Handler(Looper.getMainLooper()) { message ->
         if (message.what == REGISTER) {

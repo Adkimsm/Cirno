@@ -11,6 +11,7 @@ import android.util.LruCache
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import io.github.adkimsm.cirno.GlobalVars
+import io.github.adkimsm.cirno.binder.BinderService
 import io.github.adkimsm.cirno.configs.checkers.AppConfigs
 import io.github.adkimsm.cirno.configs.settings.GlobalSettings
 import io.github.adkimsm.cirno.entity.AppItem
@@ -95,7 +96,7 @@ object AppListRepository {
         }
         metadata.keys.removeAll { it in dirty || it.substringBeforeLast('#') in packages }
         val keys = try {
-            if (enumerate) RootPackageRepository.loadManagedAppKeySet().also { installedKeys = it }
+            if (enumerate) BinderService.getInstalledPackageKeys().toSet().also { installedKeys = it }
             else installedKeys.orEmpty()
         } catch (e: Exception) {
             synchronized(lock) { inventoryDirty = true }
@@ -155,7 +156,7 @@ object AppListRepository {
     }
 
     private fun loadMetadata(pm: PackageManager, packageName: String, userId: Int): Metadata {
-        val info = PackageEventMonitor.loadApplicationInfo(pm, packageName, userId)
+        val info = BinderService.getApplicationInfo(packageName, userId)
         val suffix = if (userId == 0) "" else "#$userId"
         val name = try { info?.loadLabel(pm)?.toString() ?: packageName } catch (_: RuntimeException) { packageName }
         return Metadata(name + suffix, info, info?.let(PKGUtils::isSystemApp) ?: false,
