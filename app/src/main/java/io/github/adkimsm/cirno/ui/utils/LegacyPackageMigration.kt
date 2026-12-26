@@ -1,7 +1,6 @@
 package io.github.adkimsm.cirno.ui.utils
 
 import android.content.Context
-import android.content.pm.PackageManager
 import com.topjohnwu.superuser.Shell
 import io.github.adkimsm.cirno.log.Diagnostics
 
@@ -89,17 +88,6 @@ object LegacyPackageMigration {
     }
 
     private fun isMatchingLegacyInstalled(context: Context): Boolean {
-        val installed = try {
-            context.packageManager.getPackageInfo(LEGACY_PACKAGE_NAME, 0)
-            true
-        } catch (_: PackageManager.NameNotFoundException) {
-            false
-        } catch (_: Throwable) {
-            false
-        }
-        if (!installed) {
-            return false
-        }
         return ApkSignatureVerifier.hasMatchingSignature(context, LEGACY_PACKAGE_NAME)
     }
 

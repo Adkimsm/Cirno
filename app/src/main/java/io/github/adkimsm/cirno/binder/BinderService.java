@@ -1,5 +1,7 @@
 package io.github.adkimsm.cirno.binder;
 
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageInfo;
 import android.os.Bundle;
 import android.os.IBinder;
 import android.os.Parcel;
@@ -98,6 +100,56 @@ public class BinderService {
             Log.w("BinderService: getMonitorSnapshot failed", e);
             clearHookService();
             return null;
+        }
+    }
+
+    public static List<String> getInstalledPackageKeys() {
+        ICirnoService remote = getRemoteService();
+        if (remote == null) {
+            throw new IllegalStateException("hook service unavailable");
+        }
+        try {
+            List<String> keys = remote.getInstalledPackageKeys();
+            if (keys == null) {
+                throw new IllegalStateException("installed package query returned null");
+            }
+            return keys;
+        } catch (Throwable e) {
+            rememberConnectError("getInstalledPackageKeys failed: " + formatThrowable(e));
+            Log.w("BinderService: getInstalledPackageKeys failed", e);
+            clearHookService();
+            throw new IllegalStateException("getInstalledPackageKeys failed", e);
+        }
+    }
+
+    /** Returns null when the provided package is not installed for the user. */
+    public static ApplicationInfo getApplicationInfo(String packageName, int userId) {
+        ICirnoService remote = getRemoteService();
+        if (remote == null) {
+            throw new IllegalStateException("hook service unavailable");
+        }
+        try {
+            return remote.getApplicationInfo(packageName, userId);
+        } catch (Throwable e) {
+            rememberConnectError("getApplicationInfo failed: " + formatThrowable(e));
+            Log.w("BinderService: getApplicationInfo failed", e);
+            clearHookService();
+            throw new IllegalStateException("getApplicationInfo failed", e);
+        }
+    }
+
+    public static PackageInfo getPackageInfoForSignature(String packageName, int userId) {
+        ICirnoService remote = getRemoteService();
+        if (remote == null) {
+            throw new IllegalStateException("hook service unavailable");
+        }
+        try {
+            return remote.getPackageInfoForSignature(packageName, userId);
+        } catch (Throwable e) {
+            rememberConnectError("getPackageInfoForSignature failed: " + formatThrowable(e));
+            Log.w("BinderService: getPackageInfoForSignature failed", e);
+            clearHookService();
+            throw new IllegalStateException("getPackageInfoForSignature failed", e);
         }
     }
 

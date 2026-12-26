@@ -98,8 +98,11 @@ class AppConfigStateHolder(
     suspend fun loadSystemApp(context: android.content.Context) {
         if (isSystemApp != null) return
         isSystemApp = withContext(Dispatchers.IO) {
-            PackageEventMonitor.loadApplicationInfo(context.packageManager, packageName, userId)
-                ?.let(PKGUtils::isSystemApp)
+            try {
+                BinderService.getApplicationInfo(packageName, userId)?.let(PKGUtils::isSystemApp)
+            } catch (_: IllegalStateException) {
+                null
+            }
         }
     }
 

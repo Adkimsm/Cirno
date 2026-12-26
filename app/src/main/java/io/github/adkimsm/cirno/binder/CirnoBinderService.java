@@ -1,5 +1,7 @@
 package io.github.adkimsm.cirno.binder;
 
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageInfo;
 import android.os.Binder;
 import android.os.Bundle;
 
@@ -62,6 +64,48 @@ public final class CirnoBinderService {
             } catch (Exception e) {
                 Log.w("CirnoBinderService getHookVersion failed", e);
                 return null;
+            }
+        }
+
+        @Override
+        public List<String> getInstalledPackageKeys() {
+            enforceUiCaller();
+            long identity = Binder.clearCallingIdentity();
+            try {
+                return new ArrayList<>(ActivityManagerService.getInstalledPackageKeys());
+            } catch (Throwable e) {
+                Log.w("CirnoBinderService getInstalledPackageKeys failed", e);
+                throw new IllegalStateException("getInstalledPackageKeys failed", e);
+            } finally {
+                Binder.restoreCallingIdentity(identity);
+            }
+        }
+
+        @Override
+        public ApplicationInfo getApplicationInfo(String packageName, int userId) {
+            enforceUiCaller();
+            long identity = Binder.clearCallingIdentity();
+            try {
+                return ActivityManagerService.getApplicationInfoForList(packageName, userId);
+            } catch (Throwable e) {
+                Log.w("CirnoBinderService getApplicationInfo failed: " + packageName + "#" + userId, e);
+                throw new IllegalStateException("getApplicationInfo failed", e);
+            } finally {
+                Binder.restoreCallingIdentity(identity);
+            }
+        }
+
+        @Override
+        public PackageInfo getPackageInfoForSignature(String packageName, int userId) {
+            enforceUiCaller();
+            long identity = Binder.clearCallingIdentity();
+            try {
+                return ActivityManagerService.getPackageInfoForSignature(packageName, userId);
+            } catch (Throwable e) {
+                Log.w("CirnoBinderService getPackageInfoForSignature failed: " + packageName + "#" + userId, e);
+                throw new IllegalStateException("getPackageInfoForSignature failed", e);
+            } finally {
+                Binder.restoreCallingIdentity(identity);
             }
         }
 

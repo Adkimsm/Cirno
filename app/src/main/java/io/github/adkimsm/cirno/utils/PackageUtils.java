@@ -2,9 +2,7 @@ package io.github.adkimsm.cirno.utils;
 
 import android.content.Context;
 import android.content.pm.ApplicationInfo;
-import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
-import android.os.Process;
 import android.os.SystemClock;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
@@ -21,24 +19,16 @@ import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
-import java.lang.reflect.Method;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
-import io.github.adkimsm.cirno.GlobalVars;
 import io.github.adkimsm.cirno.binder.BinderService;
 import io.github.adkimsm.cirno.configs.checkers.AppConfigs;
-import io.github.adkimsm.cirno.configs.settings.GlobalSettings;
 import io.github.adkimsm.cirno.entity.AppItem;
 import io.github.adkimsm.cirno.log.Log;
 import io.github.adkimsm.cirno.provide.ApplicationBinder;
-import io.github.adkimsm.cirno.provide.BatteryOptimizationBinder;
-import io.github.adkimsm.cirno.provide.BatteryOptimizationBinderFacade;
 import io.github.adkimsm.cirno.provide.ApplicationBinderFacade;
 import io.github.adkimsm.cirno.provide.FrozenStateBinder;
 import io.github.adkimsm.cirno.provide.FrozenStateBinderFacade;
 import io.github.adkimsm.cirno.ui.utils.PackageEventMonitor;
-import io.github.adkimsm.cirno.ui.utils.RootPackageRepository;
 
 public class PackageUtils {
     private static final LruCache<String, MonitorMetadata> monitorMetadata = new LruCache<>(256);
@@ -60,10 +50,12 @@ public class PackageUtils {
 
         ApplicationInfo info = cached == null ? null : cached.info();
         if (info == null) {
-            if (userId != Process.myUserHandle().hashCode() && !PackageEventMonitor.INSTANCE.isMetadataAvailable()) {
-                return null;
+            try {
+                info = BinderService.getApplicationInfo(packageName, userId);
+            } catch (IllegalStateException e) {
+                metadataRetryAfter.put(key, SystemClock.uptimeMillis() + 10_000L);
+                return cached;
             }
-            info = PackageEventMonitor.INSTANCE.loadApplicationInfo(pm, packageName, userId);
         }
         if (info == null) {
             metadataRetryAfter.put(key, SystemClock.uptimeMillis() + 10_000L);
@@ -89,146 +81,6 @@ public class PackageUtils {
         return result;
     }
 
-    public static List<AppItem> filter(int type) {
-        List<AppItem> list = new ArrayList<>();
-        Context context = io.github.adkimsm.cirno.ui.utils.AppContext.INSTANCE.getContext();
-        PackageManager pm = context.getPackageManager();
-        LinkedHashSet<String> seen = new LinkedHashSet<>();
-        LinkedHashSet<String> managedKeys = new LinkedHashSet<>(RootPackageRepository.INSTANCE.getManagedAppKeySet());
-        if (managedKeys.isEmpty()) {
-            List<Integer> userIds = getInstalledUserIdsByPm();
-            for (int userId : userIds) {
-                for (String pkg : getInstalledPackagesForUserByPm(userId)) {
-                    managedKeys.add(pkg + "#" + userId);
-                }
-            }
-        }
-
-        for (String key : managedKeys) {
-            int split = key.lastIndexOf('#');
-            if (split <= 0 || split >= key.length() - 1) {
-                continue;
-            }
-            String pkg = key.substring(0, split);
-            int userId;
-            try {
-                userId = Integer.parseInt(key.substring(split + 1));
-            } catch (NumberFormatException ignored) {
-                continue;
-            }
-            if (pkg.isEmpty()) {
-                continue;
-            }
-            ApplicationInfo info = getApplicationInfoAsUser(pm, pkg, userId);
-            boolean system = PKGUtils.isSystemApp(info);
-            if ((type == 1 && system) || (type == 2 && !system)) {
-                continue;
-            }
-            String appKey = pkg + "#" + userId;
-            if (!seen.add(appKey)) {
-                continue;
-            }
-
-            AppItem item = new AppItem();
-            item.packageName = pkg;
-            item.userId = userId;
-            try {
-                item.appName = formatDisplayName(String.valueOf(info.loadLabel(pm)), userId);
-                item.appIcon = info.loadIcon(pm);
-            } catch (Throwable ignored) {
-                item.appName = formatDisplayName(pkg, userId);
-                item.appIcon = new ColorDrawable(0x00000000);
-            }
-            try {
-                item.packageInfo = pm.getPackageInfo(pkg, PackageManager.GET_META_DATA);
-            } catch (Throwable ignored) {
-                item.packageInfo = new PackageInfo();
-                item.packageInfo.packageName = pkg;
-            }
-                item.white = AppConfigs.isWhiteApp(pkg, item.userId);
-                item.black = AppConfigs.isBlackApp(pkg, item.userId);
-                item.backgroundPlay = AppConfigs.isBackgroundPlayAllowed(pkg, item.userId);
-                item.locationCheck = AppConfigs.isLocationUseAllowed(pkg, item.userId) ? 1 : 0;
-                item.networkCheck = AppConfigs.isNetworkMessageAllowed(pkg, item.userId);
-                item.networkSpeedEnabled = AppConfigs.isNetworkSpeedAllowed(pkg, item.userId);
-                item.blockAutostart = AppConfigs.isAutostartBlocked(pkg, item.userId);
-                item.backgroundOomAdj = AppConfigs.getBackgroundOomAdj(pkg, item.userId);
-            item.processConfig = !AppConfigs.getExcludedProcesses(pkg, item.userId).isEmpty()
-                    || !AppConfigs.getKilledProcesses(pkg, item.userId).isEmpty();
-            boolean takeoverEnabled = !system && GlobalVars.globalSettings != null
-                    && GlobalSettings.BATTERY_OPT_MODE_APP.equals(GlobalVars.globalSettings.batteryOptimizationMode);
-            BatteryOptimizationBinderFacade batteryBinder = takeoverEnabled ? BatteryOptimizationBinder.getInstance() : null;
-            int batteryOptimizationState = batteryBinder == null
-                    ? BatteryOptimizationBinderFacade.BATTERY_OPTIMIZATION_UNKNOWN
-                    : batteryBinder.getBatteryOptimizationState(pkg, item.userId);
-            item.idle = batteryOptimizationState
-                    == BatteryOptimizationBinderFacade.BATTERY_OPTIMIZATION_DISABLED;
-            list.add(item);
-        }
-
-        list.sort(
-            Comparator
-                .comparingInt(PackageUtils::getAppListPriority)
-                .thenComparing(item -> item.appName == null ? "" : item.appName.toLowerCase(Locale.ROOT))
-        );
-
-        return list;
-    }
-
-    private static int getAppListPriority(AppItem item) {
-        if (item.white) {
-            return 0;
-        }
-        if (item.backgroundPlay || item.locationCheck != 0 || item.networkCheck
-                || item.networkSpeedEnabled || item.processConfig || item.blockAutostart
-                || AppConfigs.isValidBackgroundOomAdj(item.backgroundOomAdj)) {
-            return 1;
-        }
-        if (item.black) {
-            return 2;
-        }
-        return 3;
-    }
-
-    private static List<Integer> getInstalledUserIdsByPm() {
-        LinkedHashSet<Integer> userIds = new LinkedHashSet<>();
-        Pattern userPattern = Pattern.compile("UserInfo\\{(\\d+):");
-        List<String> lines = runRootCommand("pm list users");
-        if (lines.isEmpty()) {
-            lines = runRootCommand("cmd user list");
-        }
-        for (String line : lines) {
-            Matcher matcher = userPattern.matcher(line);
-            if (matcher.find()) {
-                userIds.add(Integer.parseInt(matcher.group(1)));
-            }
-        }
-        if (userIds.isEmpty()) {
-            userIds.add(0);
-        }
-        return new ArrayList<>(userIds);
-    }
-
-    private static List<String> getInstalledPackagesForUserByPm(int userId) {
-        LinkedHashSet<String> packages = new LinkedHashSet<>();
-        List<String> lines = runRootCommand("pm list packages --user " + userId);
-        if (lines.isEmpty()) {
-            lines = runRootCommand("cmd package list packages --user " + userId);
-        }
-        for (String line : lines) {
-            if (line == null || line.isEmpty()) {
-                continue;
-            }
-            if (line.startsWith("package:")) {
-                String pkg = line.substring("package:".length()).trim();
-                if (!pkg.isEmpty()) {
-                    packages.add(pkg);
-                }
-            }
-        }
-        return new ArrayList<>(packages);
-    }
-
     private static List<String> runRootCommand(String command) {
         try {
             Shell.Result result = Shell.cmd(command).exec();
@@ -239,27 +91,6 @@ public class PackageUtils {
             Log.e("Root command failed: " + command, e);
         }
         return new ArrayList<>();
-    }
-
-    private static ApplicationInfo getApplicationInfoAsUser(PackageManager pm, String packageName, int userId) {
-        try {
-            Method method = pm.getClass().getMethod("getApplicationInfoAsUser", String.class, int.class, int.class);
-            return (ApplicationInfo) method.invoke(pm, packageName, PackageManager.GET_META_DATA, userId);
-        } catch (Throwable e) {
-            Log.e("Failed to get application info as user " + userId, e);
-        }
-
-        try {
-            return pm.getApplicationInfo(packageName, PackageManager.GET_META_DATA);
-        } catch (Throwable e) {
-            Log.w("Failed to get application info", e);
-        }
-
-        ApplicationInfo info = new ApplicationInfo();
-        info.packageName = packageName;
-        info.enabled = true;
-        info.uid = Process.FIRST_APPLICATION_UID;
-        return info;
     }
 
     public static List<AppItem> getFrozenApplication(Context context) {

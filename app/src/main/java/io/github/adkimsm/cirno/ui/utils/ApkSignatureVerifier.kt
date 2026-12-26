@@ -3,6 +3,8 @@ package io.github.adkimsm.cirno.ui.utils
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Process
+import io.github.adkimsm.cirno.binder.BinderService
 import java.io.File
 import java.security.MessageDigest
 
@@ -21,18 +23,26 @@ object ApkSignatureVerifier {
 
     private fun getInstalledCertSha256(context: Context, packageName: String = context.packageName): String? {
         return try {
-            val packageInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                context.packageManager.getPackageInfo(
-                    packageName,
-                    PackageManager.GET_SIGNING_CERTIFICATES
-                )
+            val packageInfo = if (packageName == context.packageName) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    context.packageManager.getPackageInfo(
+                        packageName,
+                        PackageManager.GET_SIGNING_CERTIFICATES
+                    )
+                } else {
+                    @Suppress("DEPRECATION")
+                    context.packageManager.getPackageInfo(
+                        packageName,
+                        PackageManager.GET_SIGNATURES
+                    )
+                }
             } else {
-                @Suppress("DEPRECATION")
-                context.packageManager.getPackageInfo(
-                    packageName,
-                    PackageManager.GET_SIGNATURES
-                )
-            }
+                try {
+                    BinderService.getPackageInfoForSignature(packageName, Process.myUserHandle().hashCode())
+                } catch (_: IllegalStateException) {
+                    null
+                }
+            } ?: return null
             val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 packageInfo.signingInfo?.apkContentsSigners
             } else {

@@ -1,6 +1,8 @@
 package io.github.adkimsm.cirno.binder;
 
 import android.os.Bundle;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageInfo;
 
 interface ICirnoService {
     String getSignal(String key);
@@ -25,4 +27,8 @@ interface ICirnoService {
     void clearBatteryOptimizationPendingSync();
 
     int[] getBatteryOptimizationStates(in List<String> packageNames, in int[] userIds);
+
+    List<String> getInstalledPackageKeys();
+    ApplicationInfo getApplicationInfo(String packageName, int userId);
+    PackageInfo getPackageInfoForSignature(String packageName, int userId);
 }
