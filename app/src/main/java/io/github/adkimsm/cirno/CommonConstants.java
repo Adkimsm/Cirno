@@ -31,6 +31,15 @@ public interface CommonConstants {
             "com.miui.gallery", /* 小米相册 */
             "com.miui.mediaeditor", /* 小米相册 - 编辑 */
             "com.android.deskclock", /* 时钟 */
+            "com.android.alarmclock", /* 时钟 */
+            "com.google.android.deskclock", /* Google 时钟 */
+            "com.android.BBKClock", /* vivo 时钟 */
+            "com.hihonor.deskclock", /* 荣耀时钟 */
+            "com.huawei.deskclock", /* 华为时钟 */
+            "com.sec.android.app.clockpackage", /* 三星时钟 */
+            "com.oneplus.deskclock", /* 一加时钟 */
+            "com.oplus.alarmclock", /* OPPO 时钟 */
+            "cn.nubia.deskclock.preset", /* 努比亚时钟 */
             "com.android.soundrecorder", /* 录音机 */
             "com.android.calendar", /* 日历 */
             "com.miui.screenrecorder", /* 小米屏幕录制 */

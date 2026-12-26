@@ -202,6 +202,7 @@ public class HookInit extends XposedModule {
             NetworkSpeedMonitor.init();
             NetworkStateMonitor.init();
             thawCurrentInputMethod();
+            FreezerService.thawExemptFrozenRecords("热重载豁免解冻");
             if (processesRecovered && stateRecovered) AndroidHooks.completeComponentStartRecovery();
             MonitorBinderHub.refreshForHotReload();
             return;

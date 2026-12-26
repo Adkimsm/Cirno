@@ -19,6 +19,13 @@ public class FreezeExemptionChecker {
         if (appRecord == null || appRecord.isFrozen()) {
             return null;
         }
+        return checkIgnoringFrozen(appRecord);
+    }
+
+    public static FreezeExemption checkIgnoringFrozen(AppRecord appRecord) {
+        if (appRecord == null) {
+            return null;
+        }
 
         AppState appState = appRecord.getAppState();
         String pkg = appRecord.getPackageName();

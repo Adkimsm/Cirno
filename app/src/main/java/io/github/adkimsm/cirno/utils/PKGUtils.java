@@ -13,6 +13,11 @@ public class PKGUtils {
         if (applicationInfo == null)
             return true;
 
-        return applicationInfo.uid < Process.FIRST_APPLICATION_UID || (applicationInfo.flags & (ApplicationInfo.FLAG_SYSTEM | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0;
+        return isSystemApp(applicationInfo.uid, applicationInfo.flags);
+    }
+
+    static boolean isSystemApp(int uid, int flags) {
+        return uid % 100_000 < Process.FIRST_APPLICATION_UID
+                || (flags & (ApplicationInfo.FLAG_SYSTEM | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0;
     }
 }

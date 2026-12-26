@@ -207,12 +207,19 @@ public class FreezerService {
                     continue;
                 }
 
-                if (processRecord.isFrozen()) {
-                    hasFrozenProcess = true;
+                if (behavior == AppConfigs.PROCESS_BEHAVIOR_NONE) {
+                    if (processRecord.isFrozen()) {
+                        if (FrozenRW.thaw(processRecord.getRunningUid(), processRecord.getPid())) {
+                            processRecord.setFrozen(false);
+                        } else {
+                            hasFrozenProcess = true;
+                        }
+                    }
                     continue;
                 }
 
-                if (behavior == AppConfigs.PROCESS_BEHAVIOR_NONE) {
+                if (processRecord.isFrozen()) {
+                    hasFrozenProcess = true;
                     continue;
                 }
 
@@ -304,9 +311,9 @@ public class FreezerService {
     private static int thawProcessesInternal(AppRecord appRecord) {
         synchronized (appRecord) {
             appRecord.setServiceFreezeDeferred(false);
-            if (!appRecord.isFrozen())
-                return 0;
             boolean hadFrozenProcess = hasFrozenProcess(appRecord);
+            if (!appRecord.isFrozen() && !hadFrozenProcess)
+                return 0;
 
             if (AppConfigs.isNetworkMessageAllowed(appRecord.getPackageName(), appRecord.getUserId())) {
                 if (XiaomiHooks.isAvailable())
@@ -354,6 +361,55 @@ public class FreezerService {
         }
     }
 
+    public static void thawExemptFrozenRecords(String reason) {
+        String displayReason = normalizeReason(reason, DEFAULT_THAW_REASON);
+        for (AppRecord appRecord : getFrozenRecordsSnapshot()) {
+            if (appRecord == null)
+                continue;
+            if (FreezeExemptionChecker.checkIgnoringFrozen(appRecord) != null) {
+                thaw(appRecord, displayReason);
+                continue;
+            }
+            thawExcludedProcesses(appRecord, displayReason);
+        }
+    }
+
+    private static void thawExcludedProcesses(AppRecord appRecord, String reason) {
+        int thawedCount = 0;
+        synchronized (appRecord) {
+            boolean hadFrozenProcess = hasFrozenProcess(appRecord);
+            for (ProcessRecord processRecord : appRecord.getProcessRecords()) {
+                if (processRecord == null || processRecord.isDeathProcess() || !processRecord.isFrozen())
+                    continue;
+                int behavior = AppConfigs.getProcessBehavior(
+                        appRecord.getPackageName(), appRecord.getUserId(), processRecord.getProcessName());
+                if (behavior != AppConfigs.PROCESS_BEHAVIOR_NONE)
+                    continue;
+                if (FrozenRW.thaw(processRecord.getRunningUid(), processRecord.getPid())) {
+                    processRecord.setFrozen(false);
+                    thawedCount++;
+                }
+            }
+            if (thawedCount > 0) {
+                appRecord.setFrozen(hasFrozenProcess(appRecord));
+                if (hadFrozenProcess && !appRecord.isFrozen()) {
+                    if (AppConfigs.isNetworkMessageAllowed(appRecord.getPackageName(), appRecord.getUserId())) {
+                        if (XiaomiHooks.isAvailable())
+                            GreezeManagerServiceWrapper.clearMonitorNet(appRecord.getUid());
+                        else if (VivoHooks.isAvailable())
+                            VivoFreezeNetCtrlWrapper.stopTrackerUid(appRecord.getUid());
+                    }
+                    AudioPlaybackDiagnostics.count(AudioPlaybackDiagnostics.Counter.THAW_ACTUAL);
+                }
+                NetworkSpeedMonitor.onProcessesChanged(appRecord);
+            }
+        }
+        if (thawedCount > 0 && shouldLogApp(appRecord)) {
+            Log.i("解冻 " + appRecord.getPackageNameWithUser()
+                    + " (" + reason + ", 豁免进程" + thawedCount + "个)");
+        }
+    }
+
     public static void freezeRecords(List<AppRecord> appRecords) {
         freezeRecords(appRecords, DEFAULT_FREEZE_REASON);
     }
@@ -387,8 +443,12 @@ public class FreezerService {
             return;
 
         boolean blacklisted = AppConfigs.isBlackApp(appRecord.getPackageName(), appRecord.getUserId());
-        if (!blacklisted && appRecord.isSystem())
+        if (!blacklisted && appRecord.isSystem()) {
+            if (appRecord.isFrozen() || hasFrozenProcess(appRecord)) {
+                thaw(appRecord, normalizeReason(reason, DEFAULT_THAW_REASON));
+            }
             return;
+        }
 
         AppState state = appRecord.getAppState();
         boolean push = Objects.equals(reason, REASON_MESSAGE_PUSH) || Objects.equals(reason, "MESSAGE PUSH");
