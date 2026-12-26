@@ -56,9 +56,14 @@ public class ProcessService {
         if (oldRecord != null && oldRecord.getSystemRecord() != record)
             InteractionBroadcastHook.onProcessRemoved(oldRecord.getSystemRecord());
         if (oldRecord != null && oldRecord.isFrozen()) {
-            int oldPid = oldRecord.getPid();
+            int oldPid = oldRecord.getLastKnownPid();
             if (oldPid > 0 && oldPid != processRecord.getPid())
-                FrozenRW.thawQuietly(oldRecord.getRunningUid(), oldPid);
+                FrozenRW.thawQuietly(
+                        oldRecord.getRunningUid(),
+                        oldPid,
+                        oldRecord.getStartTime(),
+                        oldRecord.getFrozenMode(),
+                        oldRecord.getFrozenPath());
         }
 
         if (scheduleFreeze)
@@ -77,6 +82,7 @@ public class ProcessService {
     public static void onPidMapped(Object record) {
         ProcessRecord process = getProcessRecord(record);
         if (process != null && process.getSystemRecord() == record) {
+            process.ensureStartTime();
             attachStartProtection(process);
             NetworkSpeedMonitor.onProcessesChanged(process.peekAppRecord());
         }
@@ -129,12 +135,22 @@ public class ProcessService {
 
                 rebuiltProcesses++;
                 int pid = processRecord.getPid();
-                if (WCHAN_V2_FROZEN.equals(ProcUtils.readWchan(pid))) {
-                    processRecord.setFrozen(true);
-                    AppRecord appRecord = processRecord.getAppRecord();
-                    if (appRecord != null)
-                        appRecord.setFrozen(true);
-                    frozenProcesses++;
+                if (pid > 0) {
+                    processRecord.ensureStartTime();
+                    FrozenRW.ObservedFrozen observed = FrozenRW.observeFrozen(processRecord.getRunningUid(), pid);
+                    if (observed.frozen()) {
+                        processRecord.markFrozen(observed.mode(), observed.path());
+                        AppRecord appRecord = processRecord.getAppRecord();
+                        if (appRecord != null)
+                            appRecord.setFrozen(true);
+                        frozenProcesses++;
+                    } else if (WCHAN_V2_FROZEN.equals(ProcUtils.readWchan(pid))) {
+                        processRecord.setFrozen(true);
+                        AppRecord appRecord = processRecord.getAppRecord();
+                        if (appRecord != null)
+                            appRecord.setFrozen(true);
+                        frozenProcesses++;
+                    }
                 }
             }
 
@@ -173,6 +189,9 @@ public class ProcessService {
         boolean shouldThaw;
         int thawUid;
         int thawPid;
+        long thawStartTime;
+        FrozenRW.Mode thawMode;
+        String thawPath;
         String processName;
         synchronized (lock) {
             Map<Integer, ProcessRecord> records = PROCESS_NAME_MAP.get(name);
@@ -189,7 +208,10 @@ public class ProcessService {
                 PROCESS_NAME_MAP.remove(name, records);
             shouldThaw = processRecord.isFrozen();
             thawUid = processRecord.getRunningUid();
-            thawPid = processRecord.getPid();
+            thawPid = processRecord.getLastKnownPid();
+            thawStartTime = processRecord.getStartTime();
+            thawMode = processRecord.getFrozenMode();
+            thawPath = processRecord.getFrozenPath();
             processName = processRecord.getProcessName();
             appRecord = processRecord.getAppRecord();
             if (appRecord != null) {
@@ -215,9 +237,11 @@ public class ProcessService {
         NetworkSpeedMonitor.onProcessesChanged(appRecord);
         InteractionBroadcastHook.onProcessRemoved(processRecord.getSystemRecord());
         if (thawOnRemove && shouldThaw)
-            FrozenRW.thaw(thawUid, thawPid);
+            FrozenRW.thaw(thawUid, thawPid, thawStartTime, thawMode, thawPath);
         else if (!thawOnRemove && thawPid > 0)
-            FrozenRW.thawQuietly(thawUid, thawPid);
+            FrozenRW.thawQuietly(thawUid, thawPid, thawStartTime, thawMode, thawPath);
+        else if (thawPid > 0)
+            FrozenRW.forgetFrozenMove(thawPid, thawStartTime);
         if (!thawOnRemove && (appRecord == null || FreezerService.shouldLogApp(appRecord))) {
             String packageName = appRecord == null ? processRecord.getPackageName() : appRecord.getPackageNameWithUser();
             Log.d(packageName + " 进程 " + processName + "(pid=" + thawPid + ") 被取消管理，路径: " + path);

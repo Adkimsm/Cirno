@@ -209,9 +209,7 @@ public class FreezerService {
 
                 if (behavior == AppConfigs.PROCESS_BEHAVIOR_NONE) {
                     if (processRecord.isFrozen()) {
-                        if (FrozenRW.thaw(processRecord.getRunningUid(), processRecord.getPid())) {
-                            processRecord.setFrozen(false);
-                        } else {
+                        if (!thawProcess(processRecord)) {
                             hasFrozenProcess = true;
                         }
                     }
@@ -223,8 +221,11 @@ public class FreezerService {
                     continue;
                 }
 
-                if (FrozenRW.frozen(processRecord.getRunningUid(), processRecord.getPid())) {
-                    processRecord.setFrozen(true);
+                long startTime = processRecord.ensureStartTime();
+                FrozenRW.FreezeResult freezeResult = FrozenRW.frozenWithResult(
+                        processRecord.getRunningUid(), processRecord.getPid(), startTime);
+                if (freezeResult.succeeded()) {
+                    processRecord.markFrozen(freezeResult.mode(), freezeResult.path());
                     hasFrozenProcess = true;
                     newlyFrozenCount++;
                 }
@@ -324,11 +325,15 @@ public class FreezerService {
 
             int thawedCount = 0;
             for (ProcessRecord processRecord : appRecord.getProcessRecords()) {
-                if (processRecord.isDeathProcess() || !processRecord.isFrozen())
+                if (!processRecord.isFrozen())
                     continue;
+                if (processRecord.isDeathProcess()) {
+                    FrozenRW.forgetFrozenMove(processRecord.getLastKnownPid(), processRecord.getStartTime());
+                    processRecord.clearFrozen();
+                    continue;
+                }
 
-                if (FrozenRW.thaw(processRecord.getRunningUid(), processRecord.getPid())) {
-                    processRecord.setFrozen(false);
+                if (thawProcess(processRecord)) {
                     thawedCount++;
                 }
             }
@@ -379,14 +384,18 @@ public class FreezerService {
         synchronized (appRecord) {
             boolean hadFrozenProcess = hasFrozenProcess(appRecord);
             for (ProcessRecord processRecord : appRecord.getProcessRecords()) {
-                if (processRecord == null || processRecord.isDeathProcess() || !processRecord.isFrozen())
+                if (processRecord == null || !processRecord.isFrozen())
                     continue;
+                if (processRecord.isDeathProcess()) {
+                    FrozenRW.forgetFrozenMove(processRecord.getLastKnownPid(), processRecord.getStartTime());
+                    processRecord.clearFrozen();
+                    continue;
+                }
                 int behavior = AppConfigs.getProcessBehavior(
                         appRecord.getPackageName(), appRecord.getUserId(), processRecord.getProcessName());
                 if (behavior != AppConfigs.PROCESS_BEHAVIOR_NONE)
                     continue;
-                if (FrozenRW.thaw(processRecord.getRunningUid(), processRecord.getPid())) {
-                    processRecord.setFrozen(false);
+                if (thawProcess(processRecord)) {
                     thawedCount++;
                 }
             }
@@ -511,6 +520,24 @@ public class FreezerService {
 
     private static String normalizeReason(String reason, String fallback) {
         return (reason == null || reason.isEmpty()) ? fallback : reason;
+    }
+
+    private static boolean thawProcess(ProcessRecord processRecord) {
+        int pid = processRecord.getLastKnownPid();
+        if (pid <= 0) {
+            processRecord.clearFrozen();
+            return true;
+        }
+        if (FrozenRW.thaw(
+                processRecord.getRunningUid(),
+                pid,
+                processRecord.getStartTime(),
+                processRecord.getFrozenMode(),
+                processRecord.getFrozenPath())) {
+            processRecord.clearFrozen();
+            return true;
+        }
+        return false;
     }
 
     private static boolean hasFrozenProcess(AppRecord appRecord) {

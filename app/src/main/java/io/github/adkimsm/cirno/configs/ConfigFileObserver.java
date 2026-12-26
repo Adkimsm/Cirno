@@ -7,6 +7,7 @@ import java.io.File;
 import java.util.List;
 
 import io.github.adkimsm.cirno.GlobalVars;
+import io.github.adkimsm.cirno.configs.settings.GlobalSettings;
 import io.github.adkimsm.cirno.entity.AppRecord;
 import io.github.adkimsm.cirno.handlers.NotificationExemptionHandler;
 import io.github.adkimsm.cirno.services.FreezerService;
@@ -17,6 +18,7 @@ import io.github.adkimsm.cirno.services.NetworkSpeedMonitor;
 import io.github.adkimsm.cirno.threads.FreezerHandler;
 import io.github.adkimsm.cirno.threads.Handlers;
 import io.github.adkimsm.cirno.log.Log;
+import io.github.adkimsm.cirno.utils.FrozenRW;
 
 public class ConfigFileObserver extends FileObserver {
     private static final String GLOBAL_SETTINGS_FILE = "GlobalSettings.json";
@@ -70,11 +72,13 @@ public class ConfigFileObserver extends FileObserver {
                     if (GlobalVars.globalSettings == null || !newMode.equals(GlobalVars.globalSettings.freezerMode))
                         return;
 
-                    // 两种冻结模式写入的是不同 cgroup 路径，先用旧模式解冻，再用新模式重冻。
+                    if (GlobalSettings.FREEZER_MODE_FROZEN.equals(newMode)) {
+                        FrozenRW.ensureFrozenCgroups();
+                    }
+                    // 各进程已记录自身被冻结的模式与路径，先按原记录解冻（Frozen 模式会优先迁回原 cgroup），
+                    // 再按新模式重冻，不再临时篡改 globalSettings.freezerMode。
                     String switchReason = "切换冻结模式(" + oldMode + "->" + newMode + ")";
-                    GlobalVars.globalSettings.freezerMode = oldMode;
                     FreezerService.thawRecords(frozenRecords, switchReason);
-                    GlobalVars.globalSettings.freezerMode = newMode;
                     FreezerService.freezeRecords(frozenRecords, switchReason);
                 });
             }

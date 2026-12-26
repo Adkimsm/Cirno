@@ -57,6 +57,16 @@ public class RWUtils {
         }
     }
 
+    public static String readText(String path) {
+        if (path == null)
+            return null;
+        try {
+            return FileUtils.readFileToString(new File(path), StandardCharsets.UTF_8).trim();
+        } catch (IOException | SecurityException ignored) {
+            return null;
+        }
+    }
+
     public static boolean writeFrozen(String path, int value) {
         return writeFrozen(path, value, true);
     }
@@ -68,7 +78,7 @@ public class RWUtils {
             outputStream.write(Integer.toString(value).getBytes(StandardCharsets.UTF_8));
             outputStream.flush();
             return true;
-        } catch (IOException e) {
+        } catch (IOException | SecurityException e) {
             if (!logFailure)
                 return false;
 

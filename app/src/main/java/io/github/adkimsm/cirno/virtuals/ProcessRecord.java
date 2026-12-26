@@ -5,6 +5,8 @@ import android.content.pm.ApplicationInfo;
 import io.github.adkimsm.cirno.reflect.CakeReflection;
 import io.github.adkimsm.cirno.entity.AppRecord;
 import io.github.adkimsm.cirno.services.AppService;
+import io.github.adkimsm.cirno.utils.FrozenRW;
+import io.github.adkimsm.cirno.utils.ProcUtils;
 
 public class ProcessRecord {
     private final Object instance;
@@ -16,6 +18,10 @@ public class ProcessRecord {
     private final String processName;
     private AppRecord appRecord;
     private volatile boolean frozen;
+    private volatile int lastKnownPid;
+    private volatile long startTime = ProcUtils.UNKNOWN_START_TIME;
+    private volatile FrozenRW.Mode frozenMode;
+    private volatile String frozenPath;
 
     public ProcessRecord(Object instance) {
         this.instance = instance;
@@ -26,10 +32,42 @@ public class ProcessRecord {
         this.packageName = applicationInfo.packageName;
         this.processName = (String) CakeReflection.getObjectField(instance, "processName");
         this.appRecord = AppService.get(packageName, userId);
+        ensureStartTime();
     }
 
     public int getPid() {
         return (int) CakeReflection.getObjectField(instance, "mPid");
+    }
+
+    public int getLastKnownPid() {
+        int pid = getPid();
+        return pid > 0 ? pid : lastKnownPid;
+    }
+
+    public long ensureStartTime() {
+        int pid = getPid();
+        if (pid <= 0)
+            return startTime;
+        if (pid != lastKnownPid || startTime == ProcUtils.UNKNOWN_START_TIME) {
+            long observed = ProcUtils.readStartTime(pid);
+            lastKnownPid = pid;
+            if (observed != ProcUtils.UNKNOWN_START_TIME) {
+                startTime = observed;
+            }
+        }
+        return startTime;
+    }
+
+    public long getStartTime() {
+        return startTime;
+    }
+
+    public FrozenRW.Mode getFrozenMode() {
+        return frozenMode;
+    }
+
+    public String getFrozenPath() {
+        return frozenPath;
     }
 
     public boolean isDeathProcess() {
@@ -65,7 +103,23 @@ public class ProcessRecord {
         return frozen;
     }
 
+    public void markFrozen(FrozenRW.Mode mode, String path) {
+        this.frozenMode = mode;
+        this.frozenPath = path;
+        this.frozen = true;
+    }
+
+    public void clearFrozen() {
+        this.frozen = false;
+        this.frozenMode = null;
+        this.frozenPath = null;
+    }
+
     public void setFrozen(boolean frozen) {
         this.frozen = frozen;
+        if (!frozen) {
+            this.frozenMode = null;
+            this.frozenPath = null;
+        }
     }
 }
