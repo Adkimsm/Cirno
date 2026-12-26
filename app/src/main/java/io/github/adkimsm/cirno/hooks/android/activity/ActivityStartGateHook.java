@@ -219,6 +219,10 @@ public final class ActivityStartGateHook extends ComponentGateHook {
     }
 
     static Object[][] redirectCandidates(int sdk) {
+        if (sdk <= 33) {
+            Object[] flyme11 = append(redirectArgs(sdk), boolean.class, IBinder.class, int.class);
+            return new Object[][]{flyme11, redirectArgs(sdk)};
+        }
         // Flyme calls the extended entry directly; its ten-argument overload is only a wrapper.
         Object[] flyme = append(redirectArgs(37), IBinder.class, int.class, RECORD);
         if (sdk == 34) return new Object[][]{flyme, redirectArgs(34), redirectArgs(35)};

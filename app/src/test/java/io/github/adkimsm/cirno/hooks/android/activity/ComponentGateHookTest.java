@@ -180,6 +180,23 @@ public class ComponentGateHookTest {
                 boolean componentSpecified) { return false; }
     }
 
+    static class Flyme11ArgInterceptorContract {
+        boolean intercept(Intent intent, android.content.pm.ResolveInfo resolveInfo,
+                android.content.pm.ActivityInfo activityInfo, String resolvedType, Object task,
+                int pid, int uid, ActivityOptions options) { return false; }
+
+        boolean intercept(Intent intent, android.content.pm.ResolveInfo resolveInfo,
+                android.content.pm.ActivityInfo activityInfo, String resolvedType, Object task,
+                int pid, int uid, ActivityOptions options, boolean appSwitch, IBinder resultTo,
+                int requestCode) { return false; }
+    }
+
+    static class LegacyInterceptorContract {
+        boolean intercept(Intent intent, android.content.pm.ResolveInfo resolveInfo,
+                android.content.pm.ActivityInfo activityInfo, String resolvedType, Object task,
+                int pid, int uid, ActivityOptions options) { return false; }
+    }
+
     @Test public void activityInterceptorFallbackSelectsActualFlymeEntryInsteadOfUnusedWrapper() {
         var hook = new ComponentGateHook(getClass().getClassLoader()) {
             @Override protected HookTarget[] getTargets() { return new HookTarget[0]; }
@@ -202,6 +219,26 @@ public class ComponentGateHookTest {
                 assertEquals("com.android.server.wm.ActivityRecord", ActivityStartGateHook.redirectCandidates(sdk)[1][13]);
             }
             assertEquals(11, hook.methodWithFallback(StandardInterceptorContract.class.getName(),
+                    "intercept", boolean.class, candidates).getParameterCount());
+        }
+    }
+
+    @Test public void activityInterceptorFallbackSupportsLegacyFlymeElevenArgEntry() {
+        var hook = new ComponentGateHook(getClass().getClassLoader()) {
+            @Override protected HookTarget[] getTargets() { return new HookTarget[0]; }
+        };
+        for (int sdk = 31; sdk <= 33; sdk++) {
+            var candidates = java.util.Arrays.stream(ActivityStartGateHook.redirectCandidates(sdk))
+                    .map(args -> java.util.Arrays.stream(args)
+                            .map(arg -> arg instanceof String ? Object.class : arg).toArray())
+                    .toArray(Object[][]::new);
+            var flyme11 = hook.methodWithFallback(Flyme11ArgInterceptorContract.class.getName(),
+                    "intercept", boolean.class, candidates);
+            assertEquals(11, flyme11.getParameterCount());
+            assertSame(boolean.class, flyme11.getParameterTypes()[8]);
+            assertSame(IBinder.class, flyme11.getParameterTypes()[9]);
+            assertSame(int.class, flyme11.getParameterTypes()[10]);
+            assertEquals(8, hook.methodWithFallback(LegacyInterceptorContract.class.getName(),
                     "intercept", boolean.class, candidates).getParameterCount());
         }
     }
