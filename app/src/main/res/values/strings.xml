@@ -93,6 +93,7 @@
   <string name="system_not_flagged_but_frozen">Cirno has executed the freeze operation correctly, but the system has not processed it</string>
   <string name="about">About</string>
   <string name="home_about_freezer">About Cirno</string>
+  <string name="about_docs">View documentation</string>
   <string name="about_github_source">View source on GitHub</string>
   <string name="about_telegram_channel">Join our Telegram channel</string>
   <string name="about_qq_group">Join our QQ group</string>
@@ -230,4 +231,8 @@
   <string name="legacy_migration_acknowledge">Got it</string>
   <string name="legacy_migration_retry_uninstall">Retry uninstall</string>
   <string name="legacy_migration_retrying">Uninstalling…</string>
+  <string name="welcome_doc_title">Read the documentation first</string>
+  <string name="welcome_doc_message">Welcome to Cirno. Before getting started, please read the online documentation (cirno.bot.cd) to learn about setup and common questions.</string>
+  <string name="welcome_doc_open">Open documentation</string>
+  <string name="welcome_doc_open_failed">Unable to open browser. Please visit %1$s manually.</string>
 </resources>

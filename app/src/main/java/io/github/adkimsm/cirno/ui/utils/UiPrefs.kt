@@ -4,6 +4,8 @@ import android.content.Context
 import top.yukonga.miuix.kmp.blur.isRenderEffectSupported
 
 object UiPrefs {
+    const val DOCS_URL = "https://cirno.bot.cd"
+
     private const val PREFS_NAME = "cirno_ui"
     private const val KEY_UI_STYLE = "ui_style"
     private const val KEY_NAVIGATION_STYLE = "navigation_style"
@@ -12,6 +14,7 @@ object UiPrefs {
     private const val KEY_THEME_COLOR_SPEC = "theme_color_spec"
     private const val KEY_THEME_PALETTE_STYLE = "theme_palette_style"
     private const val KEY_BLUR = "blur"
+    private const val KEY_WELCOME_DOC_OPENED = "welcome_doc_opened"
 
     data class UiState(
         val uiStyle: Int = 0,
@@ -91,5 +94,39 @@ object UiPrefs {
     fun setBlur(context: Context, value: Boolean) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit().putBoolean(KEY_BLUR, value).apply()
+    }
+
+    fun hasOpenedWelcomeDoc(context: Context): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_WELCOME_DOC_OPENED, false)
+
+    fun setWelcomeDocOpened(context: Context, opened: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit().putBoolean(KEY_WELCOME_DOC_OPENED, opened).apply()
+    }
+
+    internal fun shouldPromptWelcomeDoc(
+        hasRoot: Boolean,
+        dismissedThisSession: Boolean,
+        hasOpenedDoc: Boolean,
+    ): Boolean = hasRoot && !dismissedThisSession && !hasOpenedDoc
+
+    internal fun shouldShowWelcomeDocDialog(
+        pending: Boolean,
+        hasMigrationDialog: Boolean,
+        hasXposedCheckDialog: Boolean,
+    ): Boolean = pending && !hasMigrationDialog && !hasXposedCheckDialog
+
+    internal fun openWelcomeDoc(
+        openUri: (String) -> Unit,
+        markOpened: () -> Unit,
+    ): Boolean {
+        return try {
+            openUri(DOCS_URL)
+            markOpened()
+            true
+        } catch (_: Throwable) {
+            false
+        }
     }
 }

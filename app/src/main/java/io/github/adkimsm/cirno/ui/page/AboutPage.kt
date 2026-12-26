@@ -40,6 +40,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
@@ -61,6 +62,7 @@ import io.github.adkimsm.cirno.ui.app.isInDarkTheme
 import io.github.adkimsm.cirno.ui.custom.BackNavigationIcon
 import io.github.adkimsm.cirno.ui.custom.blend.ColorBlendToken
 import io.github.adkimsm.cirno.ui.custom.blur.BgEffectBackground
+import io.github.adkimsm.cirno.ui.dialog.openDocsUrl
 import io.github.adkimsm.cirno.ui.utils.pageContentPadding
 import io.github.adkimsm.cirno.ui.utils.pageScrollModifiers
 import top.yukonga.miuix.kmp.basic.BasicComponent
@@ -153,6 +155,7 @@ private fun AboutContent(
 ) {
     val appState = LocalAppState.current
     val isWideScreen = LocalIsWideScreen.current
+    val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
 
     val backdrop = rememberLayerBackdrop()
@@ -432,6 +435,10 @@ private fun AboutContent(
                             Color.Transparent,
                         ),
                     ) {
+                        ArrowPreference(
+                            title = stringResource(R.string.about_docs),
+                            onClick = { openDocsUrl(context, uriHandler) },
+                        )
                         ArrowPreference(
                             title = stringResource(R.string.about_qq_group),
                             onClick = { uriHandler.openUri("https://qm.qq.com/q/jPqwiLpHs6") },

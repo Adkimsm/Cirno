@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Code
@@ -30,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -38,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import io.github.adkimsm.cirno.BuildConfig
 import io.github.adkimsm.cirno.R
 import io.github.adkimsm.cirno.ui.app.LocalNavigator
+import io.github.adkimsm.cirno.ui.dialog.openDocsUrl
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -45,8 +48,10 @@ fun MaterialAboutPage(
     padding: PaddingValues,
 ) {
     val navigator = LocalNavigator.current
+    val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
 
+    val docsLabel = stringResource(R.string.about_docs)
     val qqGroupLabel = stringResource(R.string.about_qq_group)
     val telegramLabel = stringResource(R.string.about_telegram_channel)
     val coolapkLabel = stringResource(R.string.about_coolapk)
@@ -112,6 +117,12 @@ fun MaterialAboutPage(
 
         item(key = "links") {
             MaterialSettingsSection {
+                MaterialActionItem(
+                    icon = Icons.AutoMirrored.Rounded.MenuBook,
+                    title = docsLabel,
+                    trailingIcon = Icons.AutoMirrored.Rounded.OpenInNew,
+                    onClick = { openDocsUrl(context, uriHandler) },
+                )
                 MaterialActionItem(
                     icon = Icons.Rounded.Forum,
                     title = qqGroupLabel,

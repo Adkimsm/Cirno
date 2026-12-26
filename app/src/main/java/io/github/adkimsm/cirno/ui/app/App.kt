@@ -15,6 +15,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -24,8 +25,11 @@ import kotlinx.coroutines.withContext
 import io.github.adkimsm.cirno.R
 import io.github.adkimsm.cirno.ui.dialog.LegacyMigrationDialogState
 import io.github.adkimsm.cirno.ui.dialog.LegacyPackageMigrationDialog
+import io.github.adkimsm.cirno.ui.dialog.WelcomeDocDialog
 import io.github.adkimsm.cirno.ui.dialog.XposedCheckDialog
+import io.github.adkimsm.cirno.ui.dialog.openDocsUrl
 import io.github.adkimsm.cirno.ui.utils.LegacyPackageMigration
+import io.github.adkimsm.cirno.ui.utils.UiPrefs
 import io.github.adkimsm.cirno.ui.utils.XposedServiceStatus
 import io.github.adkimsm.cirno.ui.viewModel.AppUiStateViewModel
 import io.github.adkimsm.cirno.utils.EnvUtils
@@ -37,12 +41,15 @@ fun App(
     appUiStateViewModel: AppUiStateViewModel,
 ) {
     val context = LocalContext.current
+    val uriHandler = LocalUriHandler.current
     val coroutineScope = rememberCoroutineScope()
     val appState by appUiStateViewModel.state.collectAsStateWithLifecycle()
     val xposedServiceState by derivedStateOf { XposedServiceStatus.state.value }
     val xposedCheckMessage = rememberSaveable { mutableStateOf<String?>(null) }
     val legacyMigrationState = remember { mutableStateOf<LegacyMigrationDialogState?>(null) }
     val legacyMigrationDismissed = rememberSaveable { mutableStateOf(false) }
+    val showWelcomeDocDialog = rememberSaveable { mutableStateOf(false) }
+    val welcomeDocDismissedThisSession = rememberSaveable { mutableStateOf(false) }
 
     val xposedCheckFailureMessage = when {
         xposedServiceState.active && !xposedServiceState.supportsXposedApi -> stringResource(R.string.xposed_api_unsupported)
@@ -56,8 +63,9 @@ fun App(
     }
 
     LaunchedEffect(Unit) {
+        val hasRoot = withContext(Dispatchers.IO) { EnvUtils.checkRoot() }
         val migrationOutcome = withContext(Dispatchers.IO) {
-            if (!EnvUtils.checkRoot() || legacyMigrationDismissed.value) {
+            if (!hasRoot || legacyMigrationDismissed.value) {
                 LegacyPackageMigration.Outcome.None
             } else {
                 LegacyPackageMigration.runIfNeeded(context)
@@ -67,6 +75,14 @@ fun App(
             is LegacyPackageMigration.Outcome.None -> null
             is LegacyPackageMigration.Outcome.Uninstalled -> LegacyMigrationDialogState.Uninstalled
             is LegacyPackageMigration.Outcome.Failed -> LegacyMigrationDialogState.Failed(migrationOutcome.error)
+        }
+        if (UiPrefs.shouldPromptWelcomeDoc(
+                hasRoot = hasRoot,
+                dismissedThisSession = welcomeDocDismissedThisSession.value,
+                hasOpenedDoc = UiPrefs.hasOpenedWelcomeDoc(context),
+            )
+        ) {
+            showWelcomeDocDialog.value = true
         }
     }
 
@@ -117,6 +133,18 @@ fun App(
                     },
                 )
                 XposedCheckDialog(xposedCheckMessage)
+                WelcomeDocDialog(
+                    show = UiPrefs.shouldShowWelcomeDocDialog(
+                        pending = showWelcomeDocDialog.value,
+                        hasMigrationDialog = legacyMigrationState.value != null,
+                        hasXposedCheckDialog = xposedCheckMessage.value != null,
+                    ),
+                    onOpenDoc = {
+                        openDocsUrl(context, uriHandler)
+                        welcomeDocDismissedThisSession.value = true
+                        showWelcomeDocDialog.value = false
+                    },
+                )
             }
         }
     }
