@@ -39,7 +39,7 @@ jobs:
         run: chmod +x gradlew
 
       - name: Run unit tests
-        run: ./gradlew :app:testDebugUnitTest
+        run: ./gradlew :app:testDebugUnitTest :librekernel:testDebugUnitTest
 
       - name: Build with Gradle
         run: ./gradlew :app:assembleRelease
