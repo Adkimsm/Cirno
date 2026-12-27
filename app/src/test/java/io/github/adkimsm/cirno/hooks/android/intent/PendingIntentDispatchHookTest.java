@@ -6,32 +6,24 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class PendingIntentDispatchHookTest {
-    @Test public void automaticProxyEvidenceBelongsOnlyToTheCurrentActualDispatch() throws Exception {
-        var dispatches = PendingIntentDispatchHook.class.getDeclaredField("DISPATCHES");
-        var automatic = PendingIntentDispatchHook.class.getDeclaredField("AUTOMATIC");
-        dispatches.setAccessible(true);
-        automatic.setAccessible(true);
-        @SuppressWarnings("unchecked") var current = (ThreadLocal<PendingIntentDispatchHook.Dispatch>) dispatches.get(null);
-        @SuppressWarnings("unchecked") var flag = (ThreadLocal<Boolean>) automatic.get(null);
+    @Test public void automaticProxyEvidenceBelongsOnlyToTheCurrentActualDispatch() {
         long epoch = BackgroundStartRuntime.beginInstallation();
         var dispatch = new PendingIntentDispatchHook.Dispatch(new Object(), new Object(), 1000, 42, null,
                 epoch, 10001, "creator", false, false, false);
         try {
-            current.set(dispatch);
-            flag.set(true);
+            PendingIntentDispatchHook.setDispatchForTest(dispatch, true);
             assertTrue(PendingIntentDispatchHook.automatic(dispatch));
             assertFalse(PendingIntentDispatchHook.automatic(null));
             var other = new PendingIntentDispatchHook.Dispatch(dispatch.original(), dispatch.actual(), 1000, 42, null,
                     epoch, 10001, "creator", false, false, false);
             assertFalse(PendingIntentDispatchHook.automatic(other));
-            flag.set(false);
+            PendingIntentDispatchHook.setAutomaticForTest(false);
             assertFalse(PendingIntentDispatchHook.automatic(dispatch));
-            flag.set(true);
+            PendingIntentDispatchHook.setAutomaticForTest(true);
             BackgroundStartRuntime.beginInstallation();
             assertFalse(PendingIntentDispatchHook.automatic(dispatch));
         } finally {
-            current.remove();
-            flag.remove();
+            PendingIntentDispatchHook.clearDispatchForTest();
             BackgroundStartRuntime.markStopped(BackgroundStartRuntime.beginStopping());
         }
     }

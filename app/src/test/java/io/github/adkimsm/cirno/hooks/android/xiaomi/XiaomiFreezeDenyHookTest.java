@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Map;
 
 import io.github.adkimsm.cirno.framework.HookTarget;
+import io.github.adkimsm.cirno.framework.HookTargetTestAccess;
 import io.github.adkimsm.cirno.hooks.android.binder.MilletBinderTransHook;
 import io.github.adkimsm.cirno.reflect.CakeHooker;
 import io.github.libxposed.api.XposedInterface;
@@ -150,26 +151,18 @@ public class XiaomiFreezeDenyHookTest {
         return list.get(0);
     }
 
-    @SuppressWarnings("unchecked")
     private static List<Executable> resolveExecutables(HookTarget target, ClassLoader cl) throws Exception {
-        Method resolve = HookTarget.class.getDeclaredMethod("resolve", ClassLoader.class);
-        resolve.setAccessible(true);
-        return (List<Executable>) resolve.invoke(target, cl);
+        return HookTargetTestAccess.resolve(target, cl);
     }
 
     private static Map<String, ResolvedTarget> resolveAll(HookTarget[] targets, ClassLoader cl) throws Exception {
-        Method labelMethod = HookTarget.class.getDeclaredMethod("label");
-        labelMethod.setAccessible(true);
-        Method cbMethod = HookTarget.class.getDeclaredMethod("callbackFor", Executable.class);
-        cbMethod.setAccessible(true);
-
         Map<String, ResolvedTarget> out = new HashMap<>();
         for (HookTarget target : targets) {
             List<Executable> execs = resolveExecutables(target, cl);
             if (execs.isEmpty()) continue;
-            String label = (String) labelMethod.invoke(target);
+            String label = HookTargetTestAccess.label(target);
             Executable exec = execs.get(0);
-            CakeHooker.Callback cb = (CakeHooker.Callback) cbMethod.invoke(target, exec);
+            CakeHooker.Callback cb = HookTargetTestAccess.callbackFor(target, exec);
             out.put(label, new ResolvedTarget(label, exec, cb));
         }
         return out;

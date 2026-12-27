@@ -47,6 +47,20 @@ public final class PendingIntentDispatchHook extends MethodHook {
     private static final ThreadLocal<MediaBatch> MEDIA_BATCH = new ThreadLocal<>();
     private static final ThreadLocal<Continuation> CONTINUATION = new ThreadLocal<>();
     private static final ThreadLocal<Boolean> AUTOMATIC = new ThreadLocal<>();
+
+    static void setDispatchForTest(Dispatch dispatch, boolean automatic) {
+        DISPATCHES.set(dispatch);
+        AUTOMATIC.set(automatic);
+    }
+
+    static void setAutomaticForTest(boolean automatic) {
+        AUTOMATIC.set(automatic);
+    }
+
+    static void clearDispatchForTest() {
+        DISPATCHES.remove();
+        AUTOMATIC.remove();
+    }
     private volatile boolean observing;
     private int activityType, serviceType, foregroundServiceType, broadcastType;
 

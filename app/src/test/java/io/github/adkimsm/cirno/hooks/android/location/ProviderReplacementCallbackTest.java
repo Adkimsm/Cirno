@@ -22,9 +22,7 @@ public class ProviderReplacementCallbackTest {
         try { ProviderRegistrationHook.replacement(34).call(chain(calls, null, error)); fail(); }
         catch (RuntimeException actual) { assertSame(error, actual); }
         assertEquals(1, calls[0]);
-        var field = ProviderRegistrationHook.class.getDeclaredField("REPLACING");
-        field.setAccessible(true);
-        assertTrue(((java.util.ArrayDeque<?>) ((ThreadLocal<?>) field.get(null)).get()).isEmpty());
+        assertTrue(ProviderRegistrationHook.isReplacingStackEmptyForTest());
     }
 
     private XposedInterface.Chain chain(int[] calls, Object result, Throwable error) {

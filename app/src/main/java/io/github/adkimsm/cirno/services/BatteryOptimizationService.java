@@ -41,6 +41,18 @@ public final class BatteryOptimizationService {
         return controller;
     }
 
+    static void setControllerForTest(Object value) {
+        controller = value;
+    }
+
+    static void setSyncingForTest(boolean value) {
+        syncing = value;
+    }
+
+    static Object lockForTest() {
+        return LOCK;
+    }
+
     public static Set<String> saveManagedPackages() {
         synchronized (LOCK) {
             return new HashSet<>(managedPackages);

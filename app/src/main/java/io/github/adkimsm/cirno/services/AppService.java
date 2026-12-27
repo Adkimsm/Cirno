@@ -19,6 +19,10 @@ public class AppService {
     private static final Map<Integer, Map<String, AppRecord>> APP_RECORD_MAP = new ConcurrentHashMap<>();
     private static final Map<Integer, List<AppRecord>> UID_RECORD_MAP = new ConcurrentHashMap<>();
 
+    static void putRecordForTest(int userId, String packageName, AppRecord record) {
+        APP_RECORD_MAP.computeIfAbsent(userId, ignored -> new ConcurrentHashMap<>()).put(packageName, record);
+    }
+
     public static AppRecord get(String packageName, int userId) {
         if (packageName == null || packageName.equals("android"))
             return null;

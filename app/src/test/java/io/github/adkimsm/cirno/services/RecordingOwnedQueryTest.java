@@ -171,12 +171,7 @@ public class RecordingOwnedQueryTest {
                 new CopyOnWriteArrayList<ProcessRecord>());
         putObject(record, offset(AppRecord.class, "recordingEvidenceSnapshot"),
                 RecordingEvidenceSnapshot.inactive());
-        Field mapField = AppService.class.getDeclaredField("APP_RECORD_MAP");
-        mapField.setAccessible(true);
-        @SuppressWarnings("unchecked")
-        Map<Integer, Map<String, AppRecord>> map =
-                (Map<Integer, Map<String, AppRecord>>) mapField.get(null);
-        map.computeIfAbsent(userId, ignored -> new ConcurrentHashMap<>()).put(pkg, record);
+        AppService.putRecordForTest(userId, pkg, record);
         return record;
     }
 
@@ -191,10 +186,8 @@ public class RecordingOwnedQueryTest {
         return process;
     }
 
-    private RecordingIndex index() throws Exception {
-        Field field = RecordingEvidence.class.getDeclaredField("index");
-        field.setAccessible(true);
-        return (RecordingIndex) field.get(null);
+    private RecordingIndex index() {
+        return RecordingEvidence.indexForTest();
     }
 
     private static RecordingIndex.Row row(Object identity, int uid) {
@@ -621,25 +614,15 @@ public class RecordingOwnedQueryTest {
         assertEquals(256, index().size());
     }
 
-    private static Set<Object> deadSet() throws Exception {
-        Field field = RecordingEvidence.class.getDeclaredField("DEAD");
-        field.setAccessible(true);
-        @SuppressWarnings("unchecked")
-        Set<Object> set = (Set<Object>) field.get(null);
-        return set;
+    private static Set<Object> deadSet() {
+        return RecordingEvidence.deadSetForTest();
     }
 
-    private static void allUnknown(boolean value) throws Exception {
-        Field field = RecordingEvidence.class.getDeclaredField("allUnknown");
-        field.setAccessible(true);
-        field.setBoolean(null, value);
+    private static void allUnknown(boolean value) {
+        RecordingEvidence.setAllUnknownForTest(value);
     }
 
-    private static Set<Integer> unknownUids() throws Exception {
-        Field field = RecordingEvidence.class.getDeclaredField("UNKNOWN_UIDS");
-        field.setAccessible(true);
-        @SuppressWarnings("unchecked")
-        Set<Integer> set = (Set<Integer>) field.get(null);
-        return set;
+    private static Set<Integer> unknownUids() {
+        return RecordingEvidence.unknownUidsForTest();
     }
 }

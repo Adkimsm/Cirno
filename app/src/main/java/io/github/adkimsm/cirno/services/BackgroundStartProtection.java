@@ -63,10 +63,16 @@ public final class BackgroundStartProtection {
         return acquireAt(packageName, userId, record == null ? -1 : record.getUid(), record, appState, epoch, kind, now, false);
     }
 
-    private static Lease acquireAt(String packageName, int userId, int expectedUid, AppRecord record,
+    static Lease acquireAt(String packageName, int userId, int expectedUid, AppRecord record,
             AppState appState, long epoch, Kind kind, long now, boolean independent) {
         return acquireAt(packageName, userId, expectedUid, record, appState, epoch, kind, now, independent,
                 kind == null ? now : now + kind.durationMs);
+    }
+
+    static int entryCountForTest() {
+        synchronized (LOCK) {
+            return ENTRIES.size();
+        }
     }
 
     private static Lease acquireAt(String packageName, int userId, int expectedUid, AppRecord record,

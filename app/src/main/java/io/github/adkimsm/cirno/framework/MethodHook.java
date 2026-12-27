@@ -139,6 +139,12 @@ public abstract class MethodHook {
         }
     }
 
+    void addHandleForTest(XposedInterface.HookHandle handle) {
+        synchronized (stateLock) {
+            handles.add(handle);
+        }
+    }
+
     public final boolean isOperational() {
         return isHooked() && isReady();
     }

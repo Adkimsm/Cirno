@@ -248,7 +248,7 @@ public class SendMediaButtonHook extends MethodHook {
         return methods;
     }
 
-    private static CakeHooker.ReplacementCallback controlCallback(String ownerField) {
+    static CakeHooker.ReplacementCallback controlCallback(String ownerField) {
         return chain -> {
             MediaDispatchScope scope = null;
             try {

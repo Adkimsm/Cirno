@@ -3,9 +3,6 @@ package io.github.adkimsm.cirno.services;
 import org.junit.After;
 import org.junit.Test;
 
-import java.lang.reflect.Field;
-import java.util.Map;
-
 import static org.junit.Assert.*;
 
 public class MediaProtectionLeaseTest {
@@ -18,10 +15,8 @@ public class MediaProtectionLeaseTest {
                 BackgroundStartProtection.Kind.MEDIA, now);
     }
 
-    private int size() throws Exception {
-        Field entries = BackgroundStartProtection.class.getDeclaredField("ENTRIES");
-        entries.setAccessible(true);
-        return ((Map<?, ?>) entries.get(null)).size();
+    private int size() {
+        return BackgroundStartProtection.entryCountForTest();
     }
 
     @Test public void oldFailureCannotCancelNewControlProtection() throws Exception {
@@ -72,12 +67,8 @@ public class MediaProtectionLeaseTest {
         assertTrue(BackgroundStartProtection.cancel(otherPackage));
     }
 
-    private BackgroundStartProtection.Lease operation(String pkg, long epoch, long now) throws Exception {
-        var method = BackgroundStartProtection.class.getDeclaredMethod("acquireAt", String.class, int.class, int.class,
-                io.github.adkimsm.cirno.entity.AppRecord.class, io.github.adkimsm.cirno.entity.AppState.class, long.class,
-                BackgroundStartProtection.Kind.class, long.class, boolean.class);
-        method.setAccessible(true);
-        return (BackgroundStartProtection.Lease) method.invoke(null, pkg, 0, 10001, null, null, epoch,
+    private BackgroundStartProtection.Lease operation(String pkg, long epoch, long now) {
+        return BackgroundStartProtection.acquireAt(pkg, 0, 10001, null, null, epoch,
                 BackgroundStartProtection.Kind.SERVICE, now, true);
     }
 

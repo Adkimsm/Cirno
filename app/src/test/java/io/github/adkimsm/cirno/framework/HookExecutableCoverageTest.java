@@ -2,7 +2,6 @@ package io.github.adkimsm.cirno.framework;
 
 import java.lang.reflect.Executable;
 import java.lang.reflect.Proxy;
-import java.util.List;
 
 import io.github.libxposed.api.XposedInterface.HookHandle;
 import org.junit.Test;
@@ -21,16 +20,13 @@ public class HookExecutableCoverageTest {
         @Override protected HookTarget[] getTargets() { return new HookTarget[0]; }
     }
 
-    @SuppressWarnings("unchecked")
-    private void attach(Hook hook, Executable executable) throws Exception {
-        var field = MethodHook.class.getDeclaredField("handles");
-        field.setAccessible(true);
+    private void attach(Hook hook, Executable executable) {
         var handle = (HookHandle) Proxy.newProxyInstance(getClass().getClassLoader(),
                 new Class<?>[]{HookHandle.class}, (proxy, method, args) -> {
                     if (method.getName().equals("getExecutable")) return executable;
                     throw new AssertionError("Unexpected handle call: " + method);
                 });
-        ((List<HookHandle>) field.get(hook)).add(handle);
+        hook.addHandleForTest(handle);
     }
 
     @Test public void unrelatedSuccessfulControlsCannotCoverMissingDispatch() throws Exception {

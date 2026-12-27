@@ -3,7 +3,6 @@ package io.github.adkimsm.cirno.services;
 import org.junit.After;
 import org.junit.Test;
 
-import java.lang.reflect.Field;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -188,23 +187,17 @@ public class BatteryOptimizationServiceTest {
                 GlobalSettings.ensureInitialized(unknownMode).batteryOptimizationMode);
     }
 
-    private static void setController(Object value) throws Exception {
+    private static void setController(Object value) {
         // Avoid the real setter's system_server scheduling side effects in this unit test.
-        Field field = BatteryOptimizationService.class.getDeclaredField("controller");
-        field.setAccessible(true);
-        field.set(null, value);
+        BatteryOptimizationService.setControllerForTest(value);
     }
 
-    private static void setSyncing(boolean value) throws Exception {
-        Field field = BatteryOptimizationService.class.getDeclaredField("syncing");
-        field.setAccessible(true);
-        field.setBoolean(null, value);
+    private static void setSyncing(boolean value) {
+        BatteryOptimizationService.setSyncingForTest(value);
     }
 
-    private static Object getLock() throws Exception {
-        Field field = BatteryOptimizationService.class.getDeclaredField("LOCK");
-        field.setAccessible(true);
-        return field.get(null);
+    private static Object getLock() {
+        return BatteryOptimizationService.lockForTest();
     }
 
     public static class Controller {

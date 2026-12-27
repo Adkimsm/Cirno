@@ -22,6 +22,10 @@ import io.github.adkimsm.cirno.services.LocationRegistrationAdapter;
 public final class ProviderRegistrationHook extends MethodHook {
     private static final ThreadLocal<java.util.ArrayDeque<Object>> REPLACING =
             ThreadLocal.withInitial(java.util.ArrayDeque::new);
+
+    static boolean isReplacingStackEmptyForTest() {
+        return REPLACING.get().isEmpty();
+    }
     public ProviderRegistrationHook(ClassLoader loader) { super(loader); }
 
     @Override protected HookTarget[] getTargets() throws Throwable {

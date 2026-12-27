@@ -5,7 +5,6 @@ import io.github.adkimsm.cirno.reflect.CakeHooker;
 import io.github.adkimsm.cirno.services.MediaDispatchScope;
 import org.junit.Test;
 
-import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 
 import static org.junit.Assert.*;
@@ -18,10 +17,8 @@ public class MediaControlCallbackTest {
         int mOwnerPid = 123;
     }
 
-    private CakeHooker.ReplacementCallback callback(String field) throws Exception {
-        Method factory = SendMediaButtonHook.class.getDeclaredMethod("controlCallback", String.class);
-        factory.setAccessible(true);
-        return (CakeHooker.ReplacementCallback) factory.invoke(null, field);
+    private CakeHooker.ReplacementCallback callback(String field) {
+        return SendMediaButtonHook.controlCallback(field);
     }
 
     private XposedInterface.Chain chain(Object owner, int[] calls, Object result, Throwable error) {

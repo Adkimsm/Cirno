@@ -50,6 +50,22 @@ public final class RecordingEvidence {
 
     static QueryScheduler scheduler = new QueryScheduler();
 
+    static RecordingIndex indexForTest() {
+        return index;
+    }
+
+    static Set<Object> deadSetForTest() {
+        return DEAD;
+    }
+
+    static void setAllUnknownForTest(boolean value) {
+        allUnknown = value;
+    }
+
+    static Set<Integer> unknownUidsForTest() {
+        return UNKNOWN_UIDS;
+    }
+
     private RecordingEvidence() {}
 
     public static void start() {

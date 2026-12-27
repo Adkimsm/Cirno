@@ -42,10 +42,8 @@ public class AudioSessionSubscriptionsTest {
     }
 
     @Test
-    public void startupAndReloadAcceptSubscriptionsWithTheLiveListenerGeneration() throws Exception {
-        var field = AudioPlaybackEvidence.class.getDeclaredField("SESSION_SUBSCRIPTIONS");
-        field.setAccessible(true);
-        var live = (AudioSessionSubscriptions) field.get(null);
+    public void startupAndReloadAcceptSubscriptionsWithTheLiveListenerGeneration() {
+        var live = AudioPlaybackEvidence.sessionSubscriptionsForTest();
         var key = new AudioSessionSubscriptions.Key(0, "usb");
         long previous = -1;
         for (int i = 0; i < 2; i++) {

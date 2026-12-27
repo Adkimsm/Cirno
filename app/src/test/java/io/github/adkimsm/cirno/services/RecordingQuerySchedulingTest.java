@@ -66,14 +66,11 @@ public class RecordingQuerySchedulingTest {
         RecordingEvidence.scheduler = original;
     }
 
-    @Test public void blockedPlaybackWorkerRecoversOnceAfterLastEvidenceExpiresWithoutTicks()
-            throws ReflectiveOperationException {
+    @Test public void blockedPlaybackWorkerRecoversOnceAfterLastEvidenceExpiresWithoutTicks() {
         RecordingEvidence.monitorAvailable(monitor);
         queue.workers.remove().run();
         queue.idle();
-        var field = RecordingEvidence.class.getDeclaredField("index");
-        field.setAccessible(true);
-        RecordingIndex.Entry entry = ((RecordingIndex) field.get(null)).get(monitor);
+        RecordingIndex.Entry entry = RecordingEvidence.indexForTest().get(monitor);
         assertEquals(5_000L, entry.deadline());
 
         queue.time = 750;
