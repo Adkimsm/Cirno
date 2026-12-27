@@ -73,7 +73,9 @@ public final class ServiceStartGateHook extends ComponentGateHook {
                 THREAD, IBinder.class, Intent.class, String.class, CONNECTION,
                 sdk < 34 ? int.class : long.class, String.class, String.class, int.class));
         Method start = method(SERVICES, "startServiceLocked", ComponentName.class, startArgs(sdk));
-        Method bind = method(SERVICES, "bindServiceLocked", int.class, bindArgs(sdk));
+        // Android 17 QPR2 appends callingUid and callingPid.
+        Method bind = methodWithFallback(SERVICES, "bindServiceLocked", int.class, bindArgs(sdk),
+                append(bindArgs(sdk), int.class, int.class));
         Method retrieve = methodWithFallback(SERVICES, "retrieveServiceLocked", LOOKUP, retrieveCandidates(sdk));
         hasExtraRetrieveFlag = hasExtraRetrieveFlag(retrieve.getParameterTypes());
         Object[] piArgs = sdk < 34 ? new Object[]{int.class, Intent.class, String.class, boolean.class, String.class,

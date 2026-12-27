@@ -153,6 +153,11 @@ public final class ServiceExecutionAdapter {
                 if (spec.arguments().get(1).equals("int")) result.add(append(spec, "android.content.Intent"));
             }
         }
+        // Android 17 QPR2 passes the caller UID and PID into these private methods.
+        if (sdk >= 37) switch (spec.name()) {
+            case "bringDownServiceLocked", "removeConnectionLocked", "publishServiceLocked" ->
+                    result.add(append(append(spec, "int"), "int"));
+        }
         // Some Android 16 builds use binding tokens and omit the completion Intent.
         if (sdk == 36) {
             String binder = "android.os.IBinder", binding = AM + "IntentBindRecord";
