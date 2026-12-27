@@ -5,29 +5,14 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.lifecycle.ViewModelProvider
-import io.github.adkimsm.cirno.ui.utils.AppContext
-import io.github.adkimsm.cirno.ui.utils.BackgroundManager
-import io.github.adkimsm.cirno.ui.utils.PackageEventMonitor
-import io.github.adkimsm.cirno.ui.utils.XposedServiceStatus
-import io.github.adkimsm.cirno.ui.viewModel.AppListViewModel
-import io.github.adkimsm.cirno.ui.viewModel.AppUiStateViewModel
-import io.github.adkimsm.cirno.ui.viewModel.LogViewModel
-import io.github.adkimsm.cirno.ui.viewModel.MonitorViewModel
 import io.github.adkimsm.cirno.ui.app.App
+import io.github.adkimsm.cirno.ui.core.utils.AppContext
+import io.github.adkimsm.cirno.ui.core.utils.BackgroundManager
+import io.github.adkimsm.cirno.ui.core.utils.PackageEventMonitor
+import io.github.adkimsm.cirno.ui.core.utils.XposedServiceStatus
+import io.github.adkimsm.cirno.ui.core.viewmodel.AppUiStateViewModel
 
 class MainActivity : ComponentActivity() {
-    object AppListViewModelSingleton {
-        val appListViewModel: AppListViewModel by lazy { AppListViewModel() }
-    }
-
-    object MonitorViewModelSingleton {
-        val monitorViewModel: MonitorViewModel by lazy { MonitorViewModel() }
-    }
-
-    object LogViewModelSingleton {
-        val logViewModel: LogViewModel by lazy { LogViewModel() }
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         AppContext.init(this)
@@ -36,6 +21,7 @@ class MainActivity : ComponentActivity() {
         BackgroundManager.init(this)
         enableEdgeToEdge()
         val appUiStateViewModel = ViewModelProvider(this)[AppUiStateViewModel::class.java]
+        appUiStateViewModel.loadFromUiPrefs(this)
         setContent {
             App(active = true, appUiStateViewModel = appUiStateViewModel)
         }

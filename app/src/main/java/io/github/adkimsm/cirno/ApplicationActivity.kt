@@ -5,17 +5,17 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.LaunchedEffect
+import io.github.adkimsm.cirno.ui.app.StyleRegistry
+import io.github.adkimsm.cirno.ui.core.feature.AppConfigTarget
+import io.github.adkimsm.cirno.ui.core.style.AppTheme
+import io.github.adkimsm.cirno.ui.core.style.LocalUiStyleKit
+import io.github.adkimsm.cirno.ui.core.style.keyColorFor
+import io.github.adkimsm.cirno.ui.core.utils.AppContext
+import io.github.adkimsm.cirno.ui.core.utils.BackgroundManager
+import io.github.adkimsm.cirno.ui.core.utils.RootConfigRepository
+import io.github.adkimsm.cirno.ui.core.utils.UiPrefs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import io.github.adkimsm.cirno.ui.app.AppTheme
-import io.github.adkimsm.cirno.ui.app.UI_STYLE_MATERIAL
-import io.github.adkimsm.cirno.ui.app.keyColorFor
-import io.github.adkimsm.cirno.ui.ApplicationHome
-import io.github.adkimsm.cirno.ui.page.material.MaterialApplicationHome
-import io.github.adkimsm.cirno.ui.utils.AppContext
-import io.github.adkimsm.cirno.ui.utils.BackgroundManager
-import io.github.adkimsm.cirno.ui.utils.RootConfigRepository
-import io.github.adkimsm.cirno.ui.utils.UiPrefs
 
 class ApplicationActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -23,6 +23,12 @@ class ApplicationActivity : ComponentActivity() {
         AppContext.init(this)
         BackgroundManager.init(this)
         enableEdgeToEdge()
+        val target = AppConfigTarget.fromIntent(intent)
+        if (target == null) {
+            finish()
+            return
+        }
+        val styleKit = StyleRegistry.kitFor(UiPrefs.getUiStyle(this))
         setContent {
             LaunchedEffect(Unit) {
                 withContext(Dispatchers.IO) {
@@ -30,17 +36,16 @@ class ApplicationActivity : ComponentActivity() {
                 }
             }
             AppTheme(
-                uiStyle = UiPrefs.getUiStyle(this),
+                styleKit = styleKit,
                 colorMode = UiPrefs.getColorMode(this),
                 keyColor = keyColorFor(UiPrefs.getThemeKeyColor(this)),
                 paletteStyle = UiPrefs.getThemePaletteStyle(this),
                 colorSpec = UiPrefs.getThemeColorSpec(this),
             ) {
-                if (UiPrefs.getUiStyle(this) == UI_STYLE_MATERIAL) {
-                    MaterialApplicationHome(this)
-                } else {
-                    ApplicationHome(this)
-                }
+                LocalUiStyleKit.current.ApplicationConfigScreen(
+                    target = target,
+                    onBack = ::finish,
+                )
             }
         }
     }

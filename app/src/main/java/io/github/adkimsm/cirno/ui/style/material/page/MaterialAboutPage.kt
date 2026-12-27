@@ -1,0 +1,135 @@
+package io.github.adkimsm.cirno.ui.style.material.page
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.Forum
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Storefront
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialShapes
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.toShape
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import io.github.adkimsm.cirno.R
+import io.github.adkimsm.cirno.ui.core.feature.AboutLinkKind
+import io.github.adkimsm.cirno.ui.core.feature.AboutLinks
+import io.github.adkimsm.cirno.ui.core.navigation.LocalNavigator
+import io.github.adkimsm.cirno.ui.style.material.component.MaterialActionItem
+import io.github.adkimsm.cirno.ui.style.material.component.MaterialPageScaffold
+import io.github.adkimsm.cirno.ui.style.material.component.MaterialSettingsSection
+import io.github.adkimsm.cirno.ui.style.material.component.MaterialSurfaceCard
+import io.github.adkimsm.cirno.ui.style.material.component.MaterialTonalPill
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun MaterialAboutPage(
+    padding: PaddingValues,
+) {
+    val navigator = LocalNavigator.current
+    val context = LocalContext.current
+    val uriHandler = LocalUriHandler.current
+    val linkLabels = AboutLinks.all.map { it to stringResource(it.labelRes) }
+
+    MaterialPageScaffold(
+        title = stringResource(R.string.about),
+        padding = padding,
+        navigationIcon = {
+            IconButton(onClick = { navigator.pop() }) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = stringResource(R.string.back),
+                )
+            }
+        },
+        verticalArrangement = Arrangement.spacedBy(20.dp),
+    ) {
+        item(key = "brand_hero") {
+            MaterialSurfaceCard(
+                shape = MaterialTheme.shapes.extraLarge,
+                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 28.dp),
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(104.dp)
+                            .clip(MaterialShapes.Cookie9Sided.toShape())
+                            .background(MaterialTheme.colorScheme.primaryContainer),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.moon),
+                            contentDescription = null,
+                            modifier = Modifier.size(52.dp),
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Text(
+                        text = stringResource(R.string.app_name),
+                        style = MaterialTheme.typography.headlineMediumEmphasized,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    MaterialTonalPill(text = AboutLinks.versionBadge())
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(
+                        text = stringResource(R.string.app_description),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            }
+        }
+
+        item(key = "links") {
+            MaterialSettingsSection {
+                linkLabels.forEach { (link, label) ->
+                    val icon = when (link.kind) {
+                        AboutLinkKind.Docs -> Icons.AutoMirrored.Rounded.MenuBook
+                        AboutLinkKind.QqGroup -> Icons.Rounded.Forum
+                        AboutLinkKind.TelegramChannel -> Icons.AutoMirrored.Rounded.Send
+                        AboutLinkKind.Coolapk -> Icons.Rounded.Storefront
+                        AboutLinkKind.GithubSource -> Icons.Rounded.Code
+                        AboutLinkKind.OriginalProject -> Icons.Rounded.Info
+                    }
+                    MaterialActionItem(
+                        icon = icon,
+                        title = label,
+                        trailingIcon = Icons.AutoMirrored.Rounded.OpenInNew,
+                        onClick = { link.open(context, uriHandler) },
+                    )
+                }
+            }
+        }
+    }
+}

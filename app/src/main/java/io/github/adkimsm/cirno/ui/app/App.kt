@@ -1,8 +1,8 @@
 package io.github.adkimsm.cirno.ui.app
 
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -19,20 +19,27 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.adkimsm.cirno.R
+import io.github.adkimsm.cirno.ui.core.dialog.LegacyMigrationDialogState
+import io.github.adkimsm.cirno.ui.core.dialog.LegacyPackageMigrationDialog
+import io.github.adkimsm.cirno.ui.core.dialog.RootDialog
+import io.github.adkimsm.cirno.ui.core.dialog.WelcomeDocDialog
+import io.github.adkimsm.cirno.ui.core.dialog.XposedCheckDialog
+import io.github.adkimsm.cirno.ui.core.dialog.openDocsUrl
+import io.github.adkimsm.cirno.ui.core.style.AppTheme
+import io.github.adkimsm.cirno.ui.core.style.LocalAppState
+import io.github.adkimsm.cirno.ui.core.style.LocalUiStyleKit
+import io.github.adkimsm.cirno.ui.core.style.LocalUpdateAppState
+import io.github.adkimsm.cirno.ui.core.style.keyColorFor
+import io.github.adkimsm.cirno.ui.core.utils.LegacyPackageMigration
+import io.github.adkimsm.cirno.ui.core.utils.RootConfigRepository
+import io.github.adkimsm.cirno.ui.core.utils.UiPrefs
+import io.github.adkimsm.cirno.ui.core.utils.XposedServiceStatus
+import io.github.adkimsm.cirno.ui.core.viewmodel.AppUiStateViewModel
+import io.github.adkimsm.cirno.utils.EnvUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import io.github.adkimsm.cirno.R
-import io.github.adkimsm.cirno.ui.dialog.LegacyMigrationDialogState
-import io.github.adkimsm.cirno.ui.dialog.LegacyPackageMigrationDialog
-import io.github.adkimsm.cirno.ui.dialog.WelcomeDocDialog
-import io.github.adkimsm.cirno.ui.dialog.XposedCheckDialog
-import io.github.adkimsm.cirno.ui.dialog.openDocsUrl
-import io.github.adkimsm.cirno.ui.utils.LegacyPackageMigration
-import io.github.adkimsm.cirno.ui.utils.UiPrefs
-import io.github.adkimsm.cirno.ui.utils.XposedServiceStatus
-import io.github.adkimsm.cirno.ui.viewModel.AppUiStateViewModel
-import io.github.adkimsm.cirno.utils.EnvUtils
 
 @Composable
 fun App(
@@ -44,7 +51,8 @@ fun App(
     val uriHandler = LocalUriHandler.current
     val coroutineScope = rememberCoroutineScope()
     val appState by appUiStateViewModel.state.collectAsStateWithLifecycle()
-    val xposedServiceState by derivedStateOf { XposedServiceStatus.state.value }
+    val xposedServiceState by remember { derivedStateOf { XposedServiceStatus.state.value } }
+    val showRootDialog = rememberSaveable { mutableStateOf(false) }
     val xposedCheckMessage = rememberSaveable { mutableStateOf<String?>(null) }
     val legacyMigrationState = remember { mutableStateOf<LegacyMigrationDialogState?>(null) }
     val legacyMigrationDismissed = rememberSaveable { mutableStateOf(false) }
@@ -63,9 +71,17 @@ fun App(
     }
 
     LaunchedEffect(Unit) {
+        appUiStateViewModel.loadFromUiPrefs(context)
         val hasRoot = withContext(Dispatchers.IO) { EnvUtils.checkRoot() }
+        if (!hasRoot) {
+            showRootDialog.value = true
+            return@LaunchedEffect
+        }
+        withContext(Dispatchers.IO) {
+            RootConfigRepository.ensureLoadedIntoMemory()
+        }
         val migrationOutcome = withContext(Dispatchers.IO) {
-            if (!hasRoot || legacyMigrationDismissed.value) {
+            if (legacyMigrationDismissed.value) {
                 LegacyPackageMigration.Outcome.None
             } else {
                 LegacyPackageMigration.runIfNeeded(context)
@@ -77,7 +93,7 @@ fun App(
             is LegacyPackageMigration.Outcome.Failed -> LegacyMigrationDialogState.Failed(migrationOutcome.error)
         }
         if (UiPrefs.shouldPromptWelcomeDoc(
-                hasRoot = hasRoot,
+                hasRoot = true,
                 dismissedThisSession = welcomeDocDismissedThisSession.value,
                 hasOpenedDoc = UiPrefs.hasOpenedWelcomeDoc(context),
             )
@@ -86,8 +102,10 @@ fun App(
         }
     }
 
+    val styleKit = StyleRegistry.kitFor(appState.uiStyle)
+
     AppTheme(
-        uiStyle = appState.uiStyle,
+        styleKit = styleKit,
         colorMode = appState.colorMode,
         keyColor = keyColorFor(appState.themeKeyColor),
         paletteStyle = appState.themePaletteStyle,
@@ -98,14 +116,12 @@ fun App(
             LocalAppState provides appState,
             LocalUpdateAppState provides appUiStateViewModel::update,
         ) {
+            val currentStyleKit = LocalUiStyleKit.current
             Box(modifier = Modifier.fillMaxSize()) {
                 key(appState.uiStyle) {
-                    if (appState.uiStyle == UI_STYLE_MATERIAL) {
-                        MaterialAppContent(active, padding)
-                    } else {
-                        AppContent(active, padding)
-                    }
+                    currentStyleKit.MainShell(active = active, padding = padding)
                 }
+                RootDialog(showDialog = showRootDialog)
                 LegacyPackageMigrationDialog(
                     state = legacyMigrationState.value,
                     onAcknowledge = {
@@ -113,7 +129,8 @@ fun App(
                         legacyMigrationState.value = null
                     },
                     onRetryUninstall = {
-                        val current = legacyMigrationState.value as? LegacyMigrationDialogState.Failed ?: return@LegacyPackageMigrationDialog
+                        val current = legacyMigrationState.value as? LegacyMigrationDialogState.Failed
+                            ?: return@LegacyPackageMigrationDialog
                         if (current.retrying) return@LegacyPackageMigrationDialog
                         legacyMigrationState.value = current.copy(retrying = true)
                         coroutineScope.launch {
