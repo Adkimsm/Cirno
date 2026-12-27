@@ -58,6 +58,10 @@ public class FrozenRW {
         Arrays.setAll(V2_THAW_LOCKS, index -> new Object());
     }
 
+    public static boolean isFrozenModeEnabled() {
+        return useFrozenMode();
+    }
+
     private static boolean useFrozenMode() {
         GlobalSettings settings = GlobalVars.globalSettings;
         return settings != null && GlobalSettings.FREEZER_MODE_FROZEN.equals(settings.freezerMode);
@@ -119,7 +123,7 @@ public class FrozenRW {
 
     public static FreezeResult frozenWithResult(int uid, int pid, long startTime) {
         if (useFrozenMode()) {
-            return freezeMembership(
+            FreezeResult result = freezeMembership(
                     pid,
                     startTime,
                     true,
@@ -130,6 +134,10 @@ public class FrozenRW {
                     RWUtils::readText,
                     RWUtils::writeFrozen
             );
+            if (result.succeeded()) {
+                FrozenChildReaper.markUidTouched(uid);
+            }
+            return result;
         }
         return freezeUid(
                 uid,
@@ -143,33 +151,50 @@ public class FrozenRW {
     }
 
     public static boolean thaw(int uid, int pid) {
-        return thaw(uid, pid, ProcUtils.UNKNOWN_START_TIME, null, null, true);
+        return thaw(uid, pid, ProcUtils.UNKNOWN_START_TIME, null, null, true, false);
     }
 
     public static boolean thawQuietly(int uid, int pid) {
-        return thaw(uid, pid, ProcUtils.UNKNOWN_START_TIME, null, null, false);
+        return thaw(uid, pid, ProcUtils.UNKNOWN_START_TIME, null, null, false, false);
     }
 
     public static boolean thaw(int uid, int pid, long startTime, Mode recordedMode, String recordedPath) {
-        return thaw(uid, pid, startTime, recordedMode, recordedPath, true);
+        return thaw(uid, pid, startTime, recordedMode, recordedPath, true, false);
     }
 
     public static boolean thawQuietly(int uid, int pid, long startTime, Mode recordedMode, String recordedPath) {
-        return thaw(uid, pid, startTime, recordedMode, recordedPath, false);
+        return thaw(uid, pid, startTime, recordedMode, recordedPath, false, false);
     }
 
-    private static boolean thaw(int uid, int pid, long startTime, Mode recordedMode, String recordedPath, boolean logFailure) {
+    public static boolean thawForRemoval(int uid, int pid, long startTime, Mode recordedMode, String recordedPath, boolean logFailure) {
+        return thaw(uid, pid, startTime, recordedMode, recordedPath, logFailure, true);
+    }
+
+    private static boolean thaw(
+            int uid,
+            int pid,
+            long startTime,
+            Mode recordedMode,
+            String recordedPath,
+            boolean logFailure,
+            boolean leaderRemoved
+    ) {
         Mode targetMode = recordedMode;
+        boolean observedFrozen = false;
         if (targetMode == null) {
             String currentGroup = ProcUtils.readCgroupV2Path(pid);
             if (isFrozenMembership(currentGroup)) {
+                observedFrozen = true;
                 targetMode = Mode.FROZEN;
             } else {
                 targetMode = useFrozenMode() ? Mode.FROZEN : Mode.UID;
             }
         }
         if (targetMode == Mode.FROZEN) {
-            return thawMembership(
+            if (recordedMode == Mode.FROZEN || observedFrozen) {
+                FrozenChildReaper.markUidTouched(uid);
+            }
+            boolean thawed = thawMembership(
                     uid,
                     pid,
                     startTime,
@@ -181,6 +206,10 @@ public class FrozenRW {
                     RWUtils::readText,
                     RWUtils::writeFrozen
             );
+            if (thawed || leaderRemoved) {
+                FrozenChildReaper.rescueFrozenChildrenAsync(uid, pid, leaderRemoved);
+            }
+            return thawed;
         }
         return thawUid(
                 uid,
@@ -204,11 +233,38 @@ public class FrozenRW {
         forgetFrozenMove(FROZEN_MOVES, pid, startTime);
     }
 
+    static FrozenMove peekFrozenMove(int pid) {
+        return pid > 0 ? FROZEN_MOVES.get(pid) : null;
+    }
+
+    static boolean hasRecordedMove(int pid) {
+        return pid > 0 && FROZEN_MOVES.containsKey(pid);
+    }
+
+    static void forgetFrozenMove(int pid, FrozenMove expected) {
+        if (pid > 0 && expected != null) {
+            FROZEN_MOVES.remove(pid, expected);
+        }
+    }
+
     static void forgetFrozenMove(ConcurrentHashMap<Integer, FrozenMove> moves, int pid, long startTime) {
         FrozenMove move = moves.get(pid);
         if (move != null && (startTime < 0L || move.startTime() == startTime)) {
             moves.remove(pid, move);
         }
+    }
+
+    static List<String> cgroupV2UidDirs(int uid) {
+        List<String> dirs = new ArrayList<>(3);
+        if (uid < Process.FIRST_APPLICATION_UID) {
+            dirs.add(cgroupV2 + "/system/uid_" + uid);
+            dirs.add(cgroupV2 + "/apps/uid_" + uid);
+        } else {
+            dirs.add(cgroupV2 + "/apps/uid_" + uid);
+            dirs.add(cgroupV2 + "/system/uid_" + uid);
+        }
+        dirs.add(cgroupV2 + "/uid_" + uid);
+        return dirs;
     }
 
     static List<String> cgroupV2PidDirs(int uid, int pid) {
@@ -235,6 +291,10 @@ public class FrozenRW {
 
     static boolean isFrozenMembership(String cgroupPath) {
         return cgroupPath != null && ("/frozen".equals(cgroupPath) || cgroupPath.startsWith("/frozen/"));
+    }
+
+    static boolean isUnfrozenMembership(String cgroupPath) {
+        return cgroupPath != null && ("/unfrozen".equals(cgroupPath) || cgroupPath.startsWith("/unfrozen/"));
     }
 
     static boolean isSafeOriginalGroup(String group) {
@@ -523,6 +583,14 @@ public class FrozenRW {
             }
         }
         return new ObservedFrozen(null, null);
+    }
+
+    public static void rescueFrozenChildrenAsync(int uid, int leaderPid, boolean leaderRemoved) {
+        FrozenChildReaper.rescueFrozenChildrenAsync(uid, leaderPid, leaderRemoved);
+    }
+
+    public static void restoreProcessGroupBeforeKill(int uid, int pid) {
+        FrozenChildReaper.restoreProcessGroupBeforeKill(uid, pid);
     }
 
     private static boolean isRecordedInstanceGone(

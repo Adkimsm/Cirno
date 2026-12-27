@@ -3,6 +3,7 @@ package io.github.adkimsm.cirno.services;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
+import io.github.adkimsm.cirno.GlobalVars;
 import io.github.adkimsm.cirno.entity.AppRecord;
 import io.github.adkimsm.cirno.hooks.android.broadcast.InteractionBroadcastHook;
 import io.github.adkimsm.cirno.log.Log;
@@ -193,6 +194,7 @@ public class ProcessService {
         FrozenRW.Mode thawMode;
         String thawPath;
         String processName;
+        boolean cancelManagerPublish = false;
         synchronized (lock) {
             Map<Integer, ProcessRecord> records = PROCESS_NAME_MAP.get(name);
             if (records == null)
@@ -221,6 +223,9 @@ public class ProcessService {
                 RecordingEvidence.onProcessRemoved(processRecord);
                 ServiceExecutionEvidence.onProcessRemoved(processRecord);
                 if (appRecord.getProcessRecords().isEmpty()) {
+                    if (appRecord.getUserId() == 0 && GlobalVars.PACKAGE_NAME.equals(appRecord.getPackageName())) {
+                        cancelManagerPublish = true;
+                    }
                     BackgroundStartProtection.onLastProcessRemoved(appRecord, appRecord.getAppState());
                     // The queue token survives reset. Serialize with old-state posts, not the AppRecord lock.
                     synchronized (appRecord.getAppState()) {
@@ -236,12 +241,19 @@ public class ProcessService {
         }
         NetworkSpeedMonitor.onProcessesChanged(appRecord);
         InteractionBroadcastHook.onProcessRemoved(processRecord.getSystemRecord());
-        if (thawOnRemove && shouldThaw)
-            FrozenRW.thaw(thawUid, thawPid, thawStartTime, thawMode, thawPath);
-        else if (!thawOnRemove && thawPid > 0)
-            FrozenRW.thawQuietly(thawUid, thawPid, thawStartTime, thawMode, thawPath);
-        else if (thawPid > 0)
+        if (cancelManagerPublish) {
+            MonitorBinderHub.cancelPendingManagerPublish();
+        }
+        if (thawOnRemove && shouldThaw) {
+            FrozenRW.thawForRemoval(thawUid, thawPid, thawStartTime, thawMode, thawPath, true);
+        } else if (!thawOnRemove && thawPid > 0) {
+            FrozenRW.thawForRemoval(thawUid, thawPid, thawStartTime, thawMode, thawPath, false);
+        } else if (thawPid > 0) {
             FrozenRW.forgetFrozenMove(thawPid, thawStartTime);
+            if (FrozenRW.isFrozenModeEnabled()) {
+                FrozenRW.rescueFrozenChildrenAsync(thawUid, thawPid, true);
+            }
+        }
         if (!thawOnRemove && (appRecord == null || FreezerService.shouldLogApp(appRecord))) {
             String packageName = appRecord == null ? processRecord.getPackageName() : appRecord.getPackageNameWithUser();
             Log.d(packageName + " 进程 " + processName + "(pid=" + thawPid + ") 被取消管理，路径: " + path);

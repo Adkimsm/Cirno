@@ -2,6 +2,7 @@ package io.github.adkimsm.cirno.hooks.android.process;
 
 import android.os.Build;
 
+import io.github.adkimsm.cirno.GlobalVars;
 import io.github.adkimsm.cirno.configs.checkers.AppConfigs;
 import io.github.adkimsm.cirno.framework.HookTarget;
 import io.github.adkimsm.cirno.framework.MethodHook;
@@ -10,7 +11,6 @@ import io.github.adkimsm.cirno.services.MonitorBinderHub;
 import io.github.adkimsm.cirno.services.NetworkSpeedMonitor;
 import io.github.adkimsm.cirno.services.OomAdjService;
 import io.github.adkimsm.cirno.services.ProcessService;
-import io.github.adkimsm.cirno.threads.Handlers;
 import io.github.adkimsm.cirno.virtuals.ProcessRecord;
 
 public class ProcessAddHook extends MethodHook {
@@ -28,20 +28,15 @@ public class ProcessAddHook extends MethodHook {
                     return;
                 ProcessRecord processRecord = ProcessService.addProcessRecord(record);
                 MonitorBinderHub.onProcessAdded(record);
-                MonitorBinderHub.ensureBinderRegistered("ProcessList.addProcessNameLocked");
+                if (!MonitorBinderHub.hasPublishedOnce()) {
+                    MonitorBinderHub.ensureInitialBinderRegistered();
+                }
                 // addProcessRecord 对无法解析 AppRecord 的进程（如 "android" 系统进程）返回 null
                 if (processRecord == null)
                     return;
                 OomAdjService.applyForProcessAsync(processRecord);
-                if ("io.github.adkimsm.cirno".equals(processRecord.getPackageName())) {
-                    Handlers.binder.postDelayed(() ->
-                        MonitorBinderHub.ensureBinderRegistered("manager process started"), 300L);
-                    Handlers.binder.postDelayed(() ->
-                        MonitorBinderHub.ensureBinderRegistered("manager process started"), 1000L);
-                    Handlers.binder.postDelayed(() ->
-                        MonitorBinderHub.ensureBinderRegistered("manager process started"), 2000L);
-                    Handlers.binder.postDelayed(() ->
-                        MonitorBinderHub.ensureBinderRegistered("manager process started"), 3000L);
+                if (processRecord.getUserId() == 0 && GlobalVars.PACKAGE_NAME.equals(processRecord.getPackageName())) {
+                    MonitorBinderHub.onManagerProcessStarted();
                 }
             }
         });

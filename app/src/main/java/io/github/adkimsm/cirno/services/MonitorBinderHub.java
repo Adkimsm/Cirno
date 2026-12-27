@@ -20,6 +20,7 @@ import java.util.Map;
 
 import com.google.gson.Gson;
 
+import io.github.adkimsm.cirno.GlobalVars;
 import io.github.adkimsm.cirno.configs.policy.FreezeExemption;
 import io.github.adkimsm.cirno.binder.CirnoBinderService;
 import io.github.adkimsm.cirno.binder.HookInteractionService;
@@ -696,6 +697,48 @@ public final class MonitorBinderHub {
     }
 
     private static final String PROVIDER_AUTHORITY = "io.github.adkimsm.cirno.binder";
+    private static final Object INITIAL_PUBLISH_TOKEN = new Object();
+    private static final Object MANAGER_PUBLISH_TOKEN = new Object();
+    private static final long[] MANAGER_PUBLISH_DELAYS_MS = new long[]{300L, 1000L, 2500L};
+
+    public static boolean hasPublishedOnce() {
+        return loggedBinderPublished;
+    }
+
+    public static void ensureInitialBinderRegistered() {
+        if (!bootCompleted || loggedBinderPublished) {
+            return;
+        }
+        Handlers.binder.removeCallbacksAndMessages(INITIAL_PUBLISH_TOKEN);
+        Handlers.binder.postDelayed(() -> {
+            if (!loggedBinderPublished) {
+                publishToProvider("initial publish");
+            }
+        }, INITIAL_PUBLISH_TOKEN, 0L);
+    }
+
+    public static void onManagerProcessStarted() {
+        if (!bootCompleted) {
+            return;
+        }
+        Handlers.binder.removeCallbacksAndMessages(MANAGER_PUBLISH_TOKEN);
+        for (long delayMs : MANAGER_PUBLISH_DELAYS_MS) {
+            Handlers.binder.postDelayed(() -> {
+                if (isManagerProcessTracked()) {
+                    publishToProvider("manager process started");
+                }
+            }, MANAGER_PUBLISH_TOKEN, delayMs);
+        }
+    }
+
+    public static void cancelPendingManagerPublish() {
+        Handlers.binder.removeCallbacksAndMessages(MANAGER_PUBLISH_TOKEN);
+    }
+
+    private static boolean isManagerProcessTracked() {
+        AppRecord manager = AppService.peek(GlobalVars.PACKAGE_NAME, 0);
+        return manager != null && !manager.getProcessRecords().isEmpty();
+    }
 
     public static void ensureBinderRegistered(String reason) {
         if (!bootCompleted) {

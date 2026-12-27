@@ -68,6 +68,7 @@ import io.github.adkimsm.cirno.hooks.android.process.ProcessAddHook;
 import io.github.adkimsm.cirno.hooks.android.process.ProcessRemoveHook;
 import io.github.adkimsm.cirno.hooks.android.recorder.RecorderEventHook;
 import io.github.adkimsm.cirno.hooks.android.recorder.ReleaseRecorderHook;
+import io.github.adkimsm.cirno.hooks.android.signal.KillProcessGroupHook;
 import io.github.adkimsm.cirno.hooks.android.signal.SendSignalHook;
 import io.github.adkimsm.cirno.hooks.android.signal.SendSignalQuietHook;
 import io.github.adkimsm.cirno.hooks.android.vpn.VpnStateHook;
@@ -168,6 +169,7 @@ public class AndroidHooks {
         // Signal
         new SendSignalHook(classLoader).install();
         new SendSignalQuietHook(classLoader).install();
+        new KillProcessGroupHook(classLoader).install();
         // Audio
         new AudioStateHook(classLoader).install();
         new PlayerBanHook(classLoader).install();

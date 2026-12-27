@@ -4,6 +4,7 @@ import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileReader;
 import java.io.IOException;
+import java.io.StringReader;
 
 import io.github.adkimsm.cirno.log.Log;
 
@@ -46,6 +47,91 @@ public class ProcUtils {
             return value >= 0L ? value : UNKNOWN_START_TIME;
         } catch (NumberFormatException ignored) {
             return UNKNOWN_START_TIME;
+        }
+    }
+
+    public static boolean isProcessDeadOrZombie(int pid) {
+        if (pid <= 0)
+            return true;
+
+        try (BufferedReader reader = new BufferedReader(new FileReader("/proc/" + pid + "/stat"))) {
+            char state = parseStatState(reader.readLine());
+            return state == '\0' || state == 'Z' || state == 'X' || state == 'x';
+        } catch (IOException | SecurityException ignored) {
+            return true;
+        }
+    }
+
+    static char parseStatState(String statLine) {
+        if (statLine == null || statLine.isEmpty())
+            return '\0';
+
+        int close = statLine.lastIndexOf(')');
+        if (close < 0)
+            return '\0';
+
+        int idx = close + 1;
+        while (idx < statLine.length() && Character.isWhitespace(statLine.charAt(idx))) {
+            idx++;
+        }
+        return idx < statLine.length() ? statLine.charAt(idx) : '\0';
+    }
+
+    public static int[] readUidAndPpid(int pid) {
+        if (pid <= 0)
+            return null;
+
+        try (BufferedReader reader = new BufferedReader(new FileReader("/proc/" + pid + "/status"))) {
+            return parseStatusUidAndPpid(reader);
+        } catch (IOException | SecurityException ignored) {
+            return null;
+        }
+    }
+
+    static int[] parseStatusUidAndPpid(String statusContent) {
+        if (statusContent == null || statusContent.isEmpty())
+            return null;
+
+        try (BufferedReader reader = new BufferedReader(new StringReader(statusContent))) {
+            return parseStatusUidAndPpid(reader);
+        } catch (IOException ignored) {
+            return null;
+        }
+    }
+
+    private static int[] parseStatusUidAndPpid(BufferedReader reader) throws IOException {
+        int uid = -1;
+        int ppid = -1;
+        String line;
+        while ((line = reader.readLine()) != null) {
+            if (uid < 0 && line.startsWith("Uid:")) {
+                uid = parseFirstIntAfterColon(line);
+            } else if (ppid < 0 && line.startsWith("PPid:")) {
+                ppid = parseFirstIntAfterColon(line);
+            }
+            if (uid >= 0 && ppid >= 0) {
+                return new int[]{uid, ppid};
+            }
+        }
+        return null;
+    }
+
+    private static int parseFirstIntAfterColon(String line) {
+        int colon = line.indexOf(':');
+        if (colon < 0 || colon + 1 >= line.length())
+            return -1;
+        String rest = line.substring(colon + 1).trim();
+        if (rest.isEmpty())
+            return -1;
+        int end = 0;
+        while (end < rest.length() && !Character.isWhitespace(rest.charAt(end))) {
+            end++;
+        }
+        try {
+            int value = Integer.parseInt(rest.substring(0, end));
+            return value >= 0 ? value : -1;
+        } catch (NumberFormatException ignored) {
+            return -1;
         }
     }
 
