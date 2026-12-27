@@ -24,22 +24,6 @@ public class OplusFreezeDenyHookTest {
         public boolean isFastFreezerEnable() { return true; }
     }
 
-    static class LegacyHansCGroup1ArgStub {
-        public void forceUnfreezeAllAppsByCgroupV2(String reason) {}
-    }
-
-    static class MidHansCGroup2ArgStub {
-        public void forceUnfreezeAllAppsByCgroupV2(String reason, boolean resetSm) {}
-    }
-
-    static class ModernHansCGroup3ArgStub {
-        public void forceUnfreezeAllAppsByCgroupV2(String reason, boolean resetSm, boolean log) {}
-    }
-
-    static class FutureHansCGroupFallbackStub {
-        public void forceUnfreezeAllAppsByCgroupV2(String reason, boolean resetSm, boolean log, int extra) {}
-    }
-
     static class HansProcessFreezeStub {
         public void notifyMindfulGameSceneChange(boolean enter) {}
     }
@@ -53,66 +37,39 @@ public class OplusFreezeDenyHookTest {
     }
 
     @Test
-    public void legacyColorOsResolvesFourTargetsAndReturnsSafeDefaults() throws Throwable {
+    public void legacyColorOsResolvesThreeTargetsAndReturnsSafeDefaults() throws Throwable {
         ClassLoader cl = getClass().getClassLoader();
         String manager = HansManagerStub.class.getName();
         String dbConfig = HansDbConfigStub.class.getName();
-        String cgroup1 = LegacyHansCGroup1ArgStub.class.getName();
-        String cgroup2 = MidHansCGroup2ArgStub.class.getName();
         String missingProcessFreeze = "com.android.server.am.NonExistentOplusHansProcessFreeze";
 
-        Map<String, ResolvedTarget> resolved1 = resolveAll(
-                OplusFreezeDenyHook.targetsFor(manager, dbConfig, cgroup1, missingProcessFreeze), cl);
-        assertEquals(4, resolved1.size());
-        assertEquals(1, resolved1.get(cgroup1 + "#forceUnfreezeAllAppsByCgroupV2").executable.getParameterCount());
-        assertFalse(resolved1.containsKey(missingProcessFreeze + "#notifyMindfulGameSceneChange"));
-        verifyCallbacks(resolved1, manager, dbConfig, cgroup1, missingProcessFreeze);
-
-        Map<String, ResolvedTarget> resolved2 = resolveAll(
-                OplusFreezeDenyHook.targetsFor(manager, dbConfig, cgroup2, missingProcessFreeze), cl);
-        assertEquals(4, resolved2.size());
-        assertEquals(2, resolved2.get(cgroup2 + "#forceUnfreezeAllAppsByCgroupV2").executable.getParameterCount());
-        verifyCallbacks(resolved2, manager, dbConfig, cgroup2, missingProcessFreeze);
+        Map<String, ResolvedTarget> resolved = resolveAll(
+                OplusFreezeDenyHook.targetsFor(manager, dbConfig, missingProcessFreeze), cl);
+        assertEquals(3, resolved.size());
+        assertFalse(resolved.containsKey(missingProcessFreeze + "#notifyMindfulGameSceneChange"));
+        verifyCallbacks(resolved, manager, dbConfig, missingProcessFreeze);
     }
 
     @Test
-    public void modernColorOsResolvesAllFiveTargets() throws Throwable {
+    public void modernColorOsResolvesAllFourTargets() throws Throwable {
         ClassLoader cl = getClass().getClassLoader();
         String manager = HansManagerStub.class.getName();
         String dbConfig = HansDbConfigStub.class.getName();
-        String cgroup = ModernHansCGroup3ArgStub.class.getName();
         String procFreeze = HansProcessFreezeStub.class.getName();
 
         Map<String, ResolvedTarget> resolved = resolveAll(
-                OplusFreezeDenyHook.targetsFor(manager, dbConfig, cgroup, procFreeze), cl);
-        assertEquals(5, resolved.size());
-        assertEquals(3, resolved.get(cgroup + "#forceUnfreezeAllAppsByCgroupV2").executable.getParameterCount());
+                OplusFreezeDenyHook.targetsFor(manager, dbConfig, procFreeze), cl);
+        assertEquals(4, resolved.size());
         assertTrue(resolved.containsKey(procFreeze + "#notifyMindfulGameSceneChange"));
-        verifyCallbacks(resolved, manager, dbConfig, cgroup, procFreeze);
-    }
-
-    @Test
-    public void futureForceUnfreezeOverloadMatchesFallbackFilter() throws Throwable {
-        ClassLoader cl = getClass().getClassLoader();
-        String manager = HansManagerStub.class.getName();
-        String dbConfig = HansDbConfigStub.class.getName();
-        String cgroup = FutureHansCGroupFallbackStub.class.getName();
-        String procFreeze = HansProcessFreezeStub.class.getName();
-
-        Map<String, ResolvedTarget> resolved = resolveAll(
-                OplusFreezeDenyHook.targetsFor(manager, dbConfig, cgroup, procFreeze), cl);
-        assertEquals(5, resolved.size());
-        assertEquals(4, resolved.get(cgroup + "#forceUnfreezeAllAppsByCgroupV2").executable.getParameterCount());
-        verifyCallbacks(resolved, manager, dbConfig, cgroup, procFreeze);
+        verifyCallbacks(resolved, manager, dbConfig, procFreeze);
     }
 
     private static void verifyCallbacks(Map<String, ResolvedTarget> resolved,
                                         String manager, String dbConfig,
-                                        String cgroup, String procFreeze) {
+                                        String procFreeze) {
         assertEquals(Boolean.FALSE, invokeBefore(resolved.get(manager + "#isReady")));
         assertEquals(Boolean.FALSE, invokeBefore(resolved.get(manager + "#hansEnabled")));
         assertEquals(Boolean.FALSE, invokeBefore(resolved.get(dbConfig + "#isFastFreezerEnable")));
-        assertNull(invokeBefore(resolved.get(cgroup + "#forceUnfreezeAllAppsByCgroupV2")));
         if (resolved.containsKey(procFreeze + "#notifyMindfulGameSceneChange")) {
             assertNull(invokeBefore(resolved.get(procFreeze + "#notifyMindfulGameSceneChange")));
         }
