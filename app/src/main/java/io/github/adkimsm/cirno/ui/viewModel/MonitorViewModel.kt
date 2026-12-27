@@ -11,7 +11,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import io.github.adkimsm.cirno.entity.AppItem
 import io.github.adkimsm.cirno.ui.utils.AppContext
-import io.github.adkimsm.cirno.utils.PackageUtils
+import io.github.adkimsm.cirno.ui.utils.PackageUtils
 
 class MonitorViewModel : ViewModel() {
     private val _filterApps = MutableStateFlow<List<AppItem>>(emptyList())

@@ -1,4 +1,4 @@
-package io.github.adkimsm.cirno.utils;
+package io.github.adkimsm.cirno.ui.utils;
 
 import android.content.Context;
 import android.content.pm.ApplicationInfo;
@@ -37,8 +37,7 @@ import io.github.adkimsm.cirno.provide.BatteryOptimizationBinderFacade;
 import io.github.adkimsm.cirno.provide.ApplicationBinderFacade;
 import io.github.adkimsm.cirno.provide.FrozenStateBinder;
 import io.github.adkimsm.cirno.provide.FrozenStateBinderFacade;
-import io.github.adkimsm.cirno.ui.utils.PackageEventMonitor;
-import io.github.adkimsm.cirno.ui.utils.RootPackageRepository;
+import io.github.adkimsm.cirno.utils.PKGUtils;
 
 public class PackageUtils {
     private static final LruCache<String, MonitorMetadata> monitorMetadata = new LruCache<>(256);
