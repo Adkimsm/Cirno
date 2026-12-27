@@ -23,7 +23,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.Executor;
-import java.util.function.BooleanSupplier;
 
 import io.github.adkimsm.cirno.configs.checkers.AppConfigs;
 import io.github.adkimsm.cirno.entity.AudioEvidenceSnapshot;
@@ -41,13 +40,11 @@ import io.github.adkimsm.cirno.virtuals.AudioPlaybackConfigurationReflect;
 public final class AudioPlaybackEvidence {
     static final int MAX_TRACKED_RECORDS = 256;
     private static final long SNAPSHOT_FRESH_MS = AudioPlaybackEvidencePolicy.SNAPSHOT_FRESH_MS;
-    private static final long START_GRACE_MS = AudioPlaybackEvidencePolicy.START_GRACE_MS;
     private static final long RECHECK_MS = AudioPlaybackEvidencePolicy.RECHECK_MS;
     private static final long QUERY_MAX_MS = AudioPlaybackEvidencePolicy.QUERY_MAX_MS;
-    private static final long DEFER_BUDGET_MS = AudioPlaybackEvidencePolicy.DEFER_BUDGET_MS;
 
-    private static final Object LOCK = new Object();
-    private static final IdentityHashMap<AppRecord, Evidence> EVIDENCE = new IdentityHashMap<>();
+    static final Object LOCK = new Object();
+    private static final IdentityHashMap<AppRecord, AudioPlaybackEvidenceState> EVIDENCE = new IdentityHashMap<>();
     private static final IdentityHashMap<AppRecord, Boolean> PENDING = new IdentityHashMap<>();
     private static boolean queryPosted;
     private static boolean queryInFlight;
@@ -124,6 +121,10 @@ public final class AudioPlaybackEvidence {
         synchronized (LOCK) {
             return lifecycleGeneration;
         }
+    }
+
+    static AudioSessionSubscriptions sessionSubscriptionsForTest() {
+        return SESSION_SUBSCRIPTIONS;
     }
 
     public static void forget(AppRecord record) {
@@ -215,7 +216,7 @@ public final class AudioPlaybackEvidence {
                 && snapshot.appState() == expectedState && record.getAppState() == expectedState;
     }
 
-    private static void publishSnapshot(AppRecord record, Evidence evidence) {
+    private static void publishSnapshot(AppRecord record, AudioPlaybackEvidenceState evidence) {
         record.setAudioEvidenceSnapshot(evidence.snapshot());
     }
 
@@ -251,7 +252,7 @@ public final class AudioPlaybackEvidence {
                 return;
             sourceCoverageProven = proven;
             for (var entry : EVIDENCE.entrySet()) {
-                Evidence evidence = entry.getValue();
+                AudioPlaybackEvidenceState evidence = entry.getValue();
                 evidence.stableSourceProven = proven;
                 // Losing a previously stable listener must restart the stopped recheck chain.
                 if (!proven && evidence.active)
@@ -282,7 +283,7 @@ public final class AudioPlaybackEvidence {
                         state.hasAudioStop(), discovery.activeByUid.keySet(),
                         discovery.activeSessionPackages))
                     continue;
-                Evidence evidence = acquireLocked(record);
+                AudioPlaybackEvidenceState evidence = acquireLocked(record);
                 if (evidence == null) {
                     skipped++;
                     continue;
@@ -308,7 +309,7 @@ public final class AudioPlaybackEvidence {
                 synchronized (LOCK) {
                     if (!active)
                         return;
-                    Evidence evidence = EVIDENCE.get(record);
+                    AudioPlaybackEvidenceState evidence = EVIDENCE.get(record);
                     if (evidence != null) {
                         evidence.cancelDefer();
                         publishSnapshot(record, evidence);
@@ -320,7 +321,7 @@ public final class AudioPlaybackEvidence {
                 boolean hadAudio = record.getAppState().isAudio()
                         || record.getAppState().hasAudioStop();
                 synchronized (LOCK) {
-                    Evidence evidence = EVIDENCE.get(record);
+                    AudioPlaybackEvidenceState evidence = EVIDENCE.get(record);
                     tracked = evidence != null;
                     if (evidence != null) {
                         evidence.cancelDefer();
@@ -350,7 +351,7 @@ public final class AudioPlaybackEvidence {
                     && event != AudioHandler.PLAYER_UPDATE_PORT_ID && !EVIDENCE.containsKey(record)
                     && !record.getAppState().isAudio() && !record.getAppState().hasAudioStop())
                 return;
-            Evidence evidence = acquireLocked(record);
+            AudioPlaybackEvidenceState evidence = acquireLocked(record);
             if (evidence == null) {
                 warnCapacityLocked("播放器事件", 1);
                 return;
@@ -374,7 +375,7 @@ public final class AudioPlaybackEvidence {
         synchronized (LOCK) {
             if (!active || generation != lifecycleGeneration)
                 return;
-            Evidence evidence = EVIDENCE.get(record);
+            AudioPlaybackEvidenceState evidence = EVIDENCE.get(record);
             if (evidence == null)
                 evidence = acquireLocked(record);
             if (evidence == null)
@@ -396,7 +397,7 @@ public final class AudioPlaybackEvidence {
             if (!active)
                 return;
             AppState state = record.getAppState();
-            Evidence evidence = EVIDENCE.get(record);
+            AudioPlaybackEvidenceState evidence = EVIDENCE.get(record);
             if (evidence == null && !state.isAudio() && !state.hasAudioStop())
                 return;
             if (evidence == null)
@@ -439,7 +440,7 @@ public final class AudioPlaybackEvidence {
         synchronized (LOCK) {
             if (!active || generation != lifecycleGeneration)
                 return;
-            Evidence evidence = EVIDENCE.get(record);
+            AudioPlaybackEvidenceState evidence = EVIDENCE.get(record);
             if (evidence == null)
                 evidence = acquireLocked(record);
             if (evidence == null)
@@ -971,8 +972,8 @@ public final class AudioPlaybackEvidence {
             unbindRegistration(registration);
     }
 
-    private static Evidence acquireLocked(AppRecord record) {
-        Evidence evidence = EVIDENCE.get(record);
+    private static AudioPlaybackEvidenceState acquireLocked(AppRecord record) {
+        AudioPlaybackEvidenceState evidence = EVIDENCE.get(record);
         if (evidence != null && evidence.appState == record.getAppState())
             return evidence;
         if (evidence != null) {
@@ -981,25 +982,25 @@ public final class AudioPlaybackEvidence {
         }
         if (!makeRoom(EVIDENCE.values()))
             return null;
-        evidence = new Evidence(record.getAppState(), sourceCoverageProven);
+        evidence = new AudioPlaybackEvidenceState(record.getAppState(), sourceCoverageProven);
         EVIDENCE.put(record, evidence);
         return evidence;
     }
 
     // A temporary thaw or foreground transition can cancel the stop callback externally.
-    static boolean makeRoom(Collection<Evidence> tracked) {
+    static boolean makeRoom(Collection<AudioPlaybackEvidenceState> tracked) {
         if (tracked.size() >= MAX_TRACKED_RECORDS)
-            tracked.removeIf(Evidence::canRelease);
+            tracked.removeIf(AudioPlaybackEvidenceState::canRelease);
         return tracked.size() < MAX_TRACKED_RECORDS;
     }
 
-    private static void releaseIdleLocked(AppRecord record, Evidence evidence) {
+    private static void releaseIdleLocked(AppRecord record, AudioPlaybackEvidenceState evidence) {
         // Keep the immutable snapshot: a queued expiry freeze still checks its revision.
         if (EVIDENCE.get(record) == evidence && evidence.canRelease())
             EVIDENCE.remove(record);
     }
 
-    private static void runStop(AppRecord record, Evidence evidence, Runnable task) {
+    private static void runStop(AppRecord record, AudioPlaybackEvidenceState evidence, Runnable task) {
         try {
             task.run();
         } finally {
@@ -1073,7 +1074,7 @@ public final class AudioPlaybackEvidence {
     public static long currentPlaybackGeneration(AppRecord record, AppState expectedState,
             long expectedRevision) {
         synchronized (LOCK) {
-            Evidence evidence = EVIDENCE.get(record);
+            AudioPlaybackEvidenceState evidence = EVIDENCE.get(record);
             if (evidence == null || evidence.appState != expectedState
                     || evidence.revision != expectedRevision)
                 return -1;
@@ -1084,7 +1085,7 @@ public final class AudioPlaybackEvidence {
     public static boolean isThawCompleted(AppRecord record, AppState expectedState,
             long expectedRevision, long generation) {
         synchronized (LOCK) {
-            Evidence evidence = EVIDENCE.get(record);
+            AudioPlaybackEvidenceState evidence = EVIDENCE.get(record);
             return evidence != null && evidence.appState == expectedState
                     && evidence.revision == expectedRevision
                     && evidence.playbackGeneration == generation
@@ -1095,7 +1096,7 @@ public final class AudioPlaybackEvidence {
     public static void markThawCompleted(AppRecord record, AppState expectedState,
             long expectedRevision, long generation) {
         synchronized (LOCK) {
-            Evidence evidence = EVIDENCE.get(record);
+            AudioPlaybackEvidenceState evidence = EVIDENCE.get(record);
             if (evidence != null && evidence.appState == expectedState
                     && evidence.revision == expectedRevision
                     && evidence.playbackGeneration == generation)
@@ -1105,7 +1106,7 @@ public final class AudioPlaybackEvidence {
 
     private static void acceptFreezeDefer(AppRecord record, AppState expectedState,
             long firstRequestElapsed) {
-        Evidence evidence;
+        AudioPlaybackEvidenceState evidence;
         long deadline;
         long token;
         long generation;
@@ -1144,7 +1145,7 @@ public final class AudioPlaybackEvidence {
         }
     }
 
-    private static void deferWatchdog(AppRecord record, AppState expectedState, Evidence evidence,
+    private static void deferWatchdog(AppRecord record, AppState expectedState, AudioPlaybackEvidenceState evidence,
             long token, long generation, long deadline) {
         long now = SystemClock.elapsedRealtime();
         if (now < deadline) {
@@ -1157,7 +1158,7 @@ public final class AudioPlaybackEvidence {
         expireDeferred(record, expectedState, evidence, token, generation, now, true);
     }
 
-    private static void expireDeferred(AppRecord record, AppState expectedState, Evidence evidence,
+    private static void expireDeferred(AppRecord record, AppState expectedState, AudioPlaybackEvidenceState evidence,
             long token, long generation, long now, boolean evaluate) {
         boolean expired = false;
         synchronized (LOCK) {
@@ -1192,7 +1193,7 @@ public final class AudioPlaybackEvidence {
 
     private static void enqueueLocked(AppRecord record,
             AudioPlaybackDiagnostics.Counter source) {
-        Evidence evidence = EVIDENCE.get(record);
+        AudioPlaybackEvidenceState evidence = EVIDENCE.get(record);
         if (evidence == null)
             return;
         // PENDING is a subset of the bounded evidence table. Protect the slot through the read.
@@ -1238,7 +1239,7 @@ public final class AudioPlaybackEvidence {
             }
             targets = new ArrayList<>(PENDING.keySet());
             for (AppRecord record : targets) {
-                Evidence evidence = EVIDENCE.get(record);
+                AudioPlaybackEvidenceState evidence = EVIDENCE.get(record);
                 if (evidence != null)
                     queryRevisions.put(record, evidence.revision);
             }
@@ -1278,132 +1279,7 @@ public final class AudioPlaybackEvidence {
         for (AppRecord record : targets) {
             if (record == null)
                 continue;
-            long queryRevision = queryRevisions.getOrDefault(record, -1L);
-            Set<Integer> activeIds = snapshot.activeByUid.get(record.getUid());
-            boolean uidHasMultiplePackages = AppService.peekByUid(record.getUid()).size() > 1;
-            String snapshotPackage = snapshot.packageByUid.get(record.getUid());
-            boolean packageMismatch = snapshotPackage != null
-                    && !snapshotPackage.equals(record.getPackageName());
-            boolean attributionTrusted = snapshot.trusted
-                    && !snapshot.unknownAttributionUids.contains(record.getUid())
-                    && !uidHasMultiplePackages && !packageMismatch;
-            boolean playerActive = activeIds != null && !activeIds.isEmpty();
-            boolean playerRouteUnknown = snapshot.unknownRouteUids.contains(record.getUid());
-            SessionState session = snapshot.sessions.get(record.getUserId());
-            boolean sessionPlaying = session != null
-                    && session.playingPackages.contains(record.getPackageName());
-            boolean sessionTransitioning = session != null
-                    && session.transitioningPackages.contains(record.getPackageName());
-            boolean sessionComplete = session != null && session.complete
-                    && !sessionTransitioning;
-            AudioPlaybackEvidencePolicy.Decision decision = AudioPlaybackEvidencePolicy.decide(
-                    attributionTrusted, playerActive, playerRouteUnknown, sessionPlaying,
-                    sessionTransitioning, sessionComplete, snapshot.trusted);
-            boolean allowed = decision != AudioPlaybackEvidencePolicy.Decision.UNKNOWN
-                    && audioAllowed(record);
-            Evidence evidence;
-            boolean shouldThaw = false;
-            boolean stopped = false;
-            boolean deferExpired = false;
-            boolean expiredUnknown = false;
-            boolean deferExpiryHandled = false;
-            final long expectedPlaybackGeneration;
-            final boolean stopDue;
-            final boolean candidateExpired;
-            final long stopDeadlineUptime;
-            synchronized (LOCK) {
-                evidence = EVIDENCE.get(record);
-                if (evidence == null)
-                    continue;
-                if (record.getAppState() != evidence.appState) {
-                    EVIDENCE.remove(record);
-                    PENDING.remove(record);
-                    continue;
-                }
-                if (evidence.revision != queryRevision) {
-                    enqueueLocked(record, AudioPlaybackDiagnostics.Counter.ENQUEUE_EVENT);
-                    continue;
-                }
-                if (evidence.deferActive
-                        && AudioPlaybackEvidencePolicy.deferDeadlineReached(
-                                evidence.deferDeadlineElapsed, now)) {
-                    // The deadline is authoritative even if the audio watchdog has not run yet.
-                    deferExpired = evidence.expireDefer(now);
-                    if (deferExpired) {
-                        publishSnapshot(record, evidence);
-                        AudioPlaybackDiagnostics.count(
-                                AudioPlaybackDiagnostics.Counter.STALE_RESULT_DROPPED);
-                    }
-                }
-                if (!deferExpired) {
-                    evidence.awaitingSnapshot = PENDING.containsKey(record);
-                    stopDue = evidence.stopDue;
-                    deferExpiryHandled = evidence.deferExpiryHandled;
-                    if (decision == AudioPlaybackEvidencePolicy.Decision.UNKNOWN) {
-                        expiredUnknown = evidence.applyUnknown(now,
-                                snapshot.trusted ? now : 0, evidence.unknownAnchor(now));
-                        AudioPlaybackDiagnostics.count(
-                                AudioPlaybackDiagnostics.Counter.DECISION_UNKNOWN);
-                    } else {
-                        expiredUnknown = false;
-                        Set<Integer> ids = activeIds == null ? Collections.emptySet() : activeIds;
-                        stopped = evidence.applyTrustedSnapshot(new HashSet<>(ids), sessionPlaying, now);
-                        shouldThaw = allowed && evidence.active;
-                        AudioPlaybackDiagnostics.count(evidence.active
-                                ? AudioPlaybackDiagnostics.Counter.DECISION_ACTIVE
-                                : AudioPlaybackDiagnostics.Counter.DECISION_INACTIVE);
-                        if (stopped && !allowed) {
-                            evidence.appState.setAudioStopPending(false);
-                        }
-                    }
-                    // A START can arrive before the freezer worker runs the confirmed stop.
-                    expectedPlaybackGeneration = evidence.playbackGeneration;
-                    candidateExpired = evidence.candidateExpired;
-                    if (stopped && allowed) {
-                        long delay = stopDue || candidateExpired ? 0L
-                                : FreezerHandler.getFreezeDelayMs();
-                        stopDeadlineUptime = SystemClock.uptimeMillis() + Math.max(0L, delay);
-                        evidence.appState.setAudioStopDeadline(stopDeadlineUptime);
-                        AudioPlaybackDiagnostics.count(
-                                AudioPlaybackDiagnostics.Counter.STOP_DEADLINE_SET);
-                    } else {
-                        stopDeadlineUptime = 0;
-                    }
-                    publishSnapshot(record, evidence);
-                    evidence.scheduleRecheck(Handlers.audio::postDelayed,
-                            () -> active && EVIDENCE.get(record) == evidence
-                                    && record.getAppState() == evidence.appState && audioAllowed(record),
-                            () -> enqueueLocked(record,
-                                    AudioPlaybackDiagnostics.Counter.ENQUEUE_TIMER));
-                    releaseIdleLocked(record, evidence);
-                } else {
-                    expectedPlaybackGeneration = evidence.playbackGeneration;
-                    stopDue = false;
-                    candidateExpired = false;
-                    stopDeadlineUptime = 0;
-                }
-            }
-
-            if (deferExpired) {
-                retryFreezeEvaluation(record, evidence.appState);
-            } else if (expiredUnknown) {
-                if (!deferExpiryHandled)
-                    FreezerHandler.sendAudioFreezeTask(record, evidence.appState, queryRevision, "音频豁免结束");
-            } else if (shouldThaw) {
-                FreezerHandler.sendAudioThawTask(record, evidence.appState, queryRevision);
-            } else if (stopped && allowed) {
-                // Serialize with a thaw already running on the freezer worker. A RELEASE can
-                // invalidate the query revision, but does not undo a confirmed stop.
-                final long expectedStopDeadline = stopDeadlineUptime;
-                FreezerHandler.handler.post(() -> runStop(record, evidence, () -> evidence.scheduleStop(
-                        (task, delay) -> FreezerHandler.postAudioStop(record, evidence.appState,
-                                () -> runStop(record, evidence, task), delay),
-                        expectedPlaybackGeneration,
-                        candidateExpired ? 0 : (stopDue ? 0 : FreezerHandler.getFreezeDelayMs()),
-                        () -> active && EVIDENCE.get(record) == evidence
-                                && record.getAppState() == evidence.appState,
-                        () -> audioAllowed(record), () -> FreezerService.freezer(record, "音频停播"))));
-            }
+            applyQueryResultForRecord(record, snapshot, queryRevisions.getOrDefault(record, -1L), now);
         }
         synchronized (LOCK) {
             if (active && !PENDING.isEmpty() && !queryPosted && !queryInFlight) {
@@ -1412,6 +1288,130 @@ public final class AudioPlaybackEvidence {
                     AudioPlaybackDiagnostics.count(
                             AudioPlaybackDiagnostics.Counter.POST_REJECTED);
             }
+        }
+    }
+
+    private static void applyQueryResultForRecord(AppRecord record, Snapshot snapshot,
+            long queryRevision, long now) {
+        Set<Integer> activeIds = snapshot.activeByUid.get(record.getUid());
+        boolean uidHasMultiplePackages = AppService.peekByUid(record.getUid()).size() > 1;
+        String snapshotPackage = snapshot.packageByUid.get(record.getUid());
+        boolean packageMismatch = snapshotPackage != null
+                && !snapshotPackage.equals(record.getPackageName());
+        boolean attributionTrusted = snapshot.trusted
+                && !snapshot.unknownAttributionUids.contains(record.getUid())
+                && !uidHasMultiplePackages && !packageMismatch;
+        boolean playerActive = activeIds != null && !activeIds.isEmpty();
+        boolean playerRouteUnknown = snapshot.unknownRouteUids.contains(record.getUid());
+        SessionState session = snapshot.sessions.get(record.getUserId());
+        boolean sessionPlaying = session != null
+                && session.playingPackages.contains(record.getPackageName());
+        boolean sessionTransitioning = session != null
+                && session.transitioningPackages.contains(record.getPackageName());
+        boolean sessionComplete = session != null && session.complete
+                && !sessionTransitioning;
+        AudioPlaybackEvidencePolicy.Decision decision = AudioPlaybackEvidencePolicy.decide(
+                attributionTrusted, playerActive, playerRouteUnknown, sessionPlaying,
+                sessionTransitioning, sessionComplete, snapshot.trusted);
+        boolean allowed = decision != AudioPlaybackEvidencePolicy.Decision.UNKNOWN
+                && audioAllowed(record);
+        AudioPlaybackEvidenceState evidence;
+        boolean shouldThaw = false;
+        boolean stopped = false;
+        boolean deferExpired = false;
+        boolean expiredUnknown = false;
+        boolean deferExpiryHandled = false;
+        final long expectedPlaybackGeneration;
+        final boolean stopDue;
+        final boolean candidateExpired;
+        synchronized (LOCK) {
+            evidence = EVIDENCE.get(record);
+            if (evidence == null)
+                return;
+            if (record.getAppState() != evidence.appState) {
+                EVIDENCE.remove(record);
+                PENDING.remove(record);
+                return;
+            }
+            if (evidence.revision != queryRevision) {
+                enqueueLocked(record, AudioPlaybackDiagnostics.Counter.ENQUEUE_EVENT);
+                return;
+            }
+            if (evidence.deferActive
+                    && AudioPlaybackEvidencePolicy.deferDeadlineReached(
+                            evidence.deferDeadlineElapsed, now)) {
+                // The deadline is authoritative even if the audio watchdog has not run yet.
+                deferExpired = evidence.expireDefer(now);
+                if (deferExpired) {
+                    publishSnapshot(record, evidence);
+                    AudioPlaybackDiagnostics.count(
+                            AudioPlaybackDiagnostics.Counter.STALE_RESULT_DROPPED);
+                }
+            }
+            if (!deferExpired) {
+                evidence.awaitingSnapshot = PENDING.containsKey(record);
+                stopDue = evidence.stopDue;
+                deferExpiryHandled = evidence.deferExpiryHandled;
+                if (decision == AudioPlaybackEvidencePolicy.Decision.UNKNOWN) {
+                    expiredUnknown = evidence.applyUnknown(now,
+                            snapshot.trusted ? now : 0, evidence.unknownAnchor(now));
+                    AudioPlaybackDiagnostics.count(
+                            AudioPlaybackDiagnostics.Counter.DECISION_UNKNOWN);
+                } else {
+                    expiredUnknown = false;
+                    Set<Integer> ids = activeIds == null ? Collections.emptySet() : activeIds;
+                    stopped = evidence.applyTrustedSnapshot(new HashSet<>(ids), sessionPlaying, now);
+                    shouldThaw = allowed && evidence.active;
+                    AudioPlaybackDiagnostics.count(evidence.active
+                            ? AudioPlaybackDiagnostics.Counter.DECISION_ACTIVE
+                            : AudioPlaybackDiagnostics.Counter.DECISION_INACTIVE);
+                    if (stopped && !allowed) {
+                        evidence.appState.setAudioStopPending(false);
+                    }
+                }
+                // A START can arrive before the freezer worker runs the confirmed stop.
+                expectedPlaybackGeneration = evidence.playbackGeneration;
+                candidateExpired = evidence.candidateExpired;
+                if (stopped && allowed) {
+                    long delay = stopDue || candidateExpired ? 0L
+                            : FreezerHandler.getFreezeDelayMs();
+                    long stopDeadlineUptime = SystemClock.uptimeMillis() + Math.max(0L, delay);
+                    evidence.appState.setAudioStopDeadline(stopDeadlineUptime);
+                    AudioPlaybackDiagnostics.count(
+                            AudioPlaybackDiagnostics.Counter.STOP_DEADLINE_SET);
+                }
+                publishSnapshot(record, evidence);
+                evidence.scheduleRecheck(Handlers.audio::postDelayed,
+                        () -> active && EVIDENCE.get(record) == evidence
+                                && record.getAppState() == evidence.appState && audioAllowed(record),
+                        () -> enqueueLocked(record,
+                                AudioPlaybackDiagnostics.Counter.ENQUEUE_TIMER));
+                releaseIdleLocked(record, evidence);
+            } else {
+                expectedPlaybackGeneration = evidence.playbackGeneration;
+                stopDue = false;
+                candidateExpired = false;
+            }
+        }
+
+        if (deferExpired) {
+            retryFreezeEvaluation(record, evidence.appState);
+        } else if (expiredUnknown) {
+            if (!deferExpiryHandled)
+                FreezerHandler.sendAudioFreezeTask(record, evidence.appState, queryRevision, "音频豁免结束");
+        } else if (shouldThaw) {
+            FreezerHandler.sendAudioThawTask(record, evidence.appState, queryRevision);
+        } else if (stopped && allowed) {
+            // Serialize with a thaw already running on the freezer worker. A RELEASE can
+            // invalidate the query revision, but does not undo a confirmed stop.
+            FreezerHandler.handler.post(() -> runStop(record, evidence, () -> evidence.scheduleStop(
+                    (task, delay) -> FreezerHandler.postAudioStop(record, evidence.appState,
+                            () -> runStop(record, evidence, task), delay),
+                    expectedPlaybackGeneration,
+                    candidateExpired ? 0 : (stopDue ? 0 : FreezerHandler.getFreezeDelayMs()),
+                    () -> active && EVIDENCE.get(record) == evidence
+                            && record.getAppState() == evidence.appState,
+                    () -> audioAllowed(record), () -> FreezerService.freezer(record, "音频停播"))));
         }
     }
 
@@ -1432,7 +1432,7 @@ public final class AudioPlaybackEvidence {
                 Log.w("音频播放快照查询超时，本次目标数=" + targets.size());
             }
             for (AppRecord record : targets) {
-                Evidence evidence = EVIDENCE.get(record);
+                AudioPlaybackEvidenceState evidence = EVIDENCE.get(record);
                 if (evidence == null || evidence.revision != queryRevisions.getOrDefault(record, -1L)
                         || record.getAppState() != evidence.appState)
                     continue;
@@ -1498,107 +1498,122 @@ public final class AudioPlaybackEvidence {
                 }
             }
             readActiveSessions(context, targetUsers, snapshot);
-            Set<Integer> locallyObservedRouteUids = new HashSet<>();
-            for (AudioPlaybackConfiguration configuration : configurations) {
-                if (configuration == null)
-                    continue;
-                AudioPlaybackDiagnostics.count(AudioPlaybackDiagnostics.Counter.QUERY_PLAYER_ROW);
-                AudioPlaybackConfigurationReflect reflect =
-                        new AudioPlaybackConfigurationReflect(configuration);
-                int uid = reflect.getClientUid();
-                int id = reflect.getPlayerInterfaceId();
-                int state = reflect.getPlayerState();
-                if (uid < 0 || id < 0 || state != AudioHandler.PLAYER_STATE_STARTED)
-                    continue;
-                if (!discovery && !targetUids.contains(uid)
-                        && (observedRouteSnapshot.contains(uid)
-                                || locallyObservedRouteUids.contains(uid))) {
-                    // Capability already learned for this UID; skip expensive route parsing.
-                    continue;
-                }
-                Boolean active = reflect.isActive();
-                if (!Boolean.TRUE.equals(active))
-                    continue;
-                if (discovery) {
-                    snapshot.activeByUid.computeIfAbsent(uid, ignored -> new HashSet<>()).add(id);
-                    continue;
-                }
-                AudioPlaybackConfigurationReflect.RouteState route = reflect.routeState();
-                AudioPlaybackDiagnostics.count(
-                        AudioPlaybackDiagnostics.Counter.QUERY_DEVICE_PARSE);
-                if (route == AudioPlaybackConfigurationReflect.RouteState.POSITIVE) {
-                    locallyObservedRouteUids.add(uid);
-                    snapshot.observedRouteUids.add(uid);
-                    snapshot.activeByUid.computeIfAbsent(uid, ignored -> new HashSet<>()).add(id);
-                    int[] attributes = reflect.getUsageAndContentType();
-                    if (attributes == null
-                            || !AudioPlaybackEvidencePolicy.isConfirmableMusicUsage(attributes[0],
-                                    attributes[1]))
-                        snapshot.activePlayerTypes.computeIfAbsent(uid,
-                                ignored -> new HashSet<>()).add(-1);
-                    else
-                        snapshot.activePlayerTypes.computeIfAbsent(uid,
-                                ignored -> new HashSet<>()).add(1);
-                } else if (route == AudioPlaybackConfigurationReflect.RouteState.EMPTY) {
-                    boolean routeSupported = observedRouteSnapshot.contains(uid)
-                            || locallyObservedRouteUids.contains(uid);
-                    if (!routeSupported)
-                        snapshot.unknownRouteUids.add(uid);
-                } else {
-                    snapshot.unknownRouteUids.add(uid);
-                }
-            }
-            for (int uid : targetUids) {
-                String[] packages;
-                AudioPlaybackDiagnostics.count(
-                        AudioPlaybackDiagnostics.Counter.QUERY_UID_LOOKUP);
-                try {
-                    packages = ActivityManagerService.getPackagesForUid(uid);
-                } catch (Throwable error) {
-                    snapshot.unknownAttributionUids.add(uid);
-                    Diagnostics.warn("音频播放 UID 归属查询失败", "uid=" + uid, error);
-                    continue;
-                }
-                if (packages == null || packages.length != 1 || packages[0] == null
-                        || packages[0].contains(":")) {
-                    snapshot.unknownAttributionUids.add(uid);
-                } else {
-                    snapshot.packageByUid.put(uid, packages[0]);
-                }
-            }
+            collectPlaybackConfigurations(configurations, discovery, targetUids,
+                    observedRouteSnapshot, snapshot);
+            populateUidPackages(targetUids, snapshot);
             if (!discovery && needsConflictProbe(targets, snapshot)) {
-                boolean local = false;
-                try {
-                    local = manager.isMusicActive();
-                } catch (Throwable error) {
-                    Diagnostics.warn("本地音乐输出状态读取失败", error);
-                }
-                AudioPlaybackDiagnostics.count(
-                        AudioPlaybackDiagnostics.Counter.QUERY_MUSIC_LOCAL);
-                Boolean remote = null;
-                if (AudioPlaybackEvidencePolicy.shouldReadRemoteMusic(local)) {
-                    try {
-                        java.lang.reflect.Method remoteMethod = CakeReflection.findMethodExactIfExists(
-                                manager.getClass(), "isMusicActiveRemotely");
-                        if (remoteMethod != null) {
-                            Object value = remoteMethod.invoke(manager);
-                            if (value instanceof Boolean)
-                                remote = (Boolean) value;
-                            AudioPlaybackDiagnostics.count(
-                                    AudioPlaybackDiagnostics.Counter.QUERY_MUSIC_REMOTE);
-                        }
-                    } catch (Throwable error) {
-                        Diagnostics.warn("远端音乐输出状态读取失败", error);
-                    }
-                }
-                snapshot.musicProbe = AudioPlaybackEvidencePolicy.weakProbeRequiresReview(
-                        local, Boolean.TRUE.equals(remote));
+                probeConflictMusicState(manager, snapshot);
             }
             return snapshot;
         } catch (Throwable throwable) {
             Diagnostics.warn("Audio playback snapshot unavailable", throwable);
             return Snapshot.unknown();
         }
+    }
+
+    private static void collectPlaybackConfigurations(
+            List<AudioPlaybackConfiguration> configurations, boolean discovery,
+            Set<Integer> targetUids, Set<Integer> observedRouteSnapshot, Snapshot snapshot) {
+        Set<Integer> locallyObservedRouteUids = new HashSet<>();
+        for (AudioPlaybackConfiguration configuration : configurations) {
+            if (configuration == null)
+                continue;
+            AudioPlaybackDiagnostics.count(AudioPlaybackDiagnostics.Counter.QUERY_PLAYER_ROW);
+            AudioPlaybackConfigurationReflect reflect =
+                    new AudioPlaybackConfigurationReflect(configuration);
+            int uid = reflect.getClientUid();
+            int id = reflect.getPlayerInterfaceId();
+            int state = reflect.getPlayerState();
+            if (uid < 0 || id < 0 || state != AudioHandler.PLAYER_STATE_STARTED)
+                continue;
+            if (!discovery && !targetUids.contains(uid)
+                    && (observedRouteSnapshot.contains(uid)
+                            || locallyObservedRouteUids.contains(uid))) {
+                // Capability already learned for this UID; skip expensive route parsing.
+                continue;
+            }
+            Boolean active = reflect.isActive();
+            if (!Boolean.TRUE.equals(active))
+                continue;
+            if (discovery) {
+                snapshot.activeByUid.computeIfAbsent(uid, ignored -> new HashSet<>()).add(id);
+                continue;
+            }
+            AudioPlaybackConfigurationReflect.RouteState route = reflect.routeState();
+            AudioPlaybackDiagnostics.count(
+                    AudioPlaybackDiagnostics.Counter.QUERY_DEVICE_PARSE);
+            if (route == AudioPlaybackConfigurationReflect.RouteState.POSITIVE) {
+                locallyObservedRouteUids.add(uid);
+                snapshot.observedRouteUids.add(uid);
+                snapshot.activeByUid.computeIfAbsent(uid, ignored -> new HashSet<>()).add(id);
+                int[] attributes = reflect.getUsageAndContentType();
+                if (attributes == null
+                        || !AudioPlaybackEvidencePolicy.isConfirmableMusicUsage(attributes[0],
+                                attributes[1]))
+                    snapshot.activePlayerTypes.computeIfAbsent(uid,
+                            ignored -> new HashSet<>()).add(-1);
+                else
+                    snapshot.activePlayerTypes.computeIfAbsent(uid,
+                            ignored -> new HashSet<>()).add(1);
+            } else if (route == AudioPlaybackConfigurationReflect.RouteState.EMPTY) {
+                boolean routeSupported = observedRouteSnapshot.contains(uid)
+                        || locallyObservedRouteUids.contains(uid);
+                if (!routeSupported)
+                    snapshot.unknownRouteUids.add(uid);
+            } else {
+                snapshot.unknownRouteUids.add(uid);
+            }
+        }
+    }
+
+    private static void populateUidPackages(Set<Integer> targetUids, Snapshot snapshot) {
+        for (int uid : targetUids) {
+            String[] packages;
+            AudioPlaybackDiagnostics.count(
+                    AudioPlaybackDiagnostics.Counter.QUERY_UID_LOOKUP);
+            try {
+                packages = ActivityManagerService.getPackagesForUid(uid);
+            } catch (Throwable error) {
+                snapshot.unknownAttributionUids.add(uid);
+                Diagnostics.warn("音频播放 UID 归属查询失败", "uid=" + uid, error);
+                continue;
+            }
+            if (packages == null || packages.length != 1 || packages[0] == null
+                    || packages[0].contains(":")) {
+                snapshot.unknownAttributionUids.add(uid);
+            } else {
+                snapshot.packageByUid.put(uid, packages[0]);
+            }
+        }
+    }
+
+    private static void probeConflictMusicState(AudioManager manager, Snapshot snapshot) {
+        boolean local = false;
+        try {
+            local = manager.isMusicActive();
+        } catch (Throwable error) {
+            Diagnostics.warn("本地音乐输出状态读取失败", error);
+        }
+        AudioPlaybackDiagnostics.count(
+                AudioPlaybackDiagnostics.Counter.QUERY_MUSIC_LOCAL);
+        Boolean remote = null;
+        if (AudioPlaybackEvidencePolicy.shouldReadRemoteMusic(local)) {
+            try {
+                java.lang.reflect.Method remoteMethod = CakeReflection.findMethodExactIfExists(
+                        manager.getClass(), "isMusicActiveRemotely");
+                if (remoteMethod != null) {
+                    Object value = remoteMethod.invoke(manager);
+                    if (value instanceof Boolean)
+                        remote = (Boolean) value;
+                    AudioPlaybackDiagnostics.count(
+                            AudioPlaybackDiagnostics.Counter.QUERY_MUSIC_REMOTE);
+                }
+            } catch (Throwable error) {
+                Diagnostics.warn("远端音乐输出状态读取失败", error);
+            }
+        }
+        snapshot.musicProbe = AudioPlaybackEvidencePolicy.weakProbeRequiresReview(
+                local, Boolean.TRUE.equals(remote));
     }
 
     private static boolean needsConflictProbe(List<AppRecord> targets, Snapshot snapshot) {
@@ -1655,299 +1670,6 @@ public final class AudioPlaybackEvidence {
         private boolean isSessionComplete(int userId) {
             SessionState session = sessions.get(userId);
             return session != null && session.complete;
-        }
-    }
-
-    interface DelayedPost {
-        boolean postDelayed(Runnable task, long delayMs);
-    }
-
-    static final class Evidence {
-        private final AppState appState;
-        private boolean stableSourceProven;
-        private final Set<Integer> candidateIds = new HashSet<>();
-        private final Map<Integer, Integer> lastPlayerEvents = new HashMap<>();
-        private boolean active;
-        private boolean hasAudioEvidence;
-        private long candidateSince;
-        private long lastTrustedActive;
-        private long snapshotAt;
-        private long unknownSince;
-        private long revision;
-        private long playbackGeneration;
-        private long lastThawGeneration = -1;
-        private boolean stopDue;
-        private boolean candidateExpired;
-        private boolean snapshotUnknown;
-        private boolean unknownExpired;
-        private boolean recheckPosted;
-        private boolean awaitingSnapshot;
-        private long deferDeadlineElapsed;
-        private long deferToken;
-        private boolean deferActive;
-        private boolean deferBudgetUsed;
-        private boolean deferExpiryHandled;
-
-        Evidence(AppState appState) {
-            this(appState, false);
-        }
-
-        Evidence(AppState appState, boolean stableSourceProven) {
-            this.appState = appState;
-            this.stableSourceProven = stableSourceProven;
-        }
-
-        AudioEvidenceSnapshot snapshot() {
-            return new AudioEvidenceSnapshot(active, hasAudioEvidence, snapshotUnknown, unknownExpired,
-                    deferActive, deferBudgetUsed, candidateSince, unknownSince, snapshotAt,
-                    revision, appState);
-        }
-
-        boolean canRelease() {
-            boolean failedWithoutHistory = snapshotUnknown && unknownSince == 0
-                    && !hasAudioEvidence;
-            return !awaitingSnapshot && !deferActive
-                    && (snapshotAt != 0 || failedWithoutHistory)
-                    && (!snapshotUnknown || unknownExpired || unknownSince == 0)
-                    && !hasAudioEvidence && !stopDue && !appState.hasAudioStop();
-        }
-
-        long unknownAnchor(long ignoredNow) {
-            if (unknownSince != 0)
-                return unknownSince;
-            if (lastTrustedActive != 0)
-                return lastTrustedActive;
-            return candidateSince;
-        }
-
-        boolean applyUnknown(long now, long observedAt, long anchor) {
-            if (unknownExpired)
-                return false;
-            if (unknownSince == 0 && anchor > 0)
-                unknownSince = anchor;
-            snapshotUnknown = true;
-            snapshotAt = observedAt;
-            if (unknownSince == 0
-                    || !AudioPlaybackEvidencePolicy.unknownExpired(unknownSince, now))
-                return false;
-            active = false;
-            hasAudioEvidence = false;
-            unknownExpired = true;
-            stopDue = false;
-            candidateExpired = false;
-            lastTrustedActive = 0;
-            candidateSince = 0;
-            candidateIds.clear();
-            snapshotAt = now;
-            cancelDefer();
-            appState.replaceAudioSnapshot(Collections.emptySet(), false);
-            appState.setAudioStopPending(false);
-            return true;
-        }
-
-        boolean playerEvent(int event, int interfaceId, long now) {
-            boolean stateEvent = event != AudioHandler.PLAYER_UPDATE_DEVICE_ID
-                    && event != AudioHandler.PLAYER_UPDATE_PORT_ID;
-            if (stateEvent) {
-                Integer previous = lastPlayerEvents.put(interfaceId, event);
-                if (previous != null && previous == event)
-                    return false;
-            }
-            if (event == AudioHandler.PLAYER_STATE_STARTED) {
-                playbackGeneration++;
-                boolean newCandidate = candidateIds.add(interfaceId);
-                if (newCandidate && unknownExpired) {
-                    unknownExpired = false;
-                    unknownSince = 0;
-                    active = false;
-                }
-                hasAudioEvidence = true;
-                if (newCandidate && candidateSince == 0)
-                    candidateSince = now;
-            } else if (event == AudioHandler.PLAYER_STATE_PAUSED
-                    || event == AudioHandler.PLAYER_STATE_STOPPED
-                    || event == AudioHandler.PLAYER_STATE_RELEASED
-                    || event == AudioHandler.PLAYER_STATE_IDLE) {
-                candidateIds.remove(interfaceId);
-                if (candidateIds.isEmpty())
-                    candidateSince = 0;
-            } else if (!stateEvent) {
-                // Route/port updates always invalidate, even for the same state.
-            } else {
-                return false;
-            }
-            invalidateSnapshot();
-            return true;
-        }
-
-        void invalidateSnapshot() {
-            snapshotAt = 0;
-            snapshotUnknown = true;
-            if (!unknownExpired && unknownSince == 0)
-                unknownSince = lastTrustedActive;
-        }
-
-        boolean applyTrustedSnapshot(Set<Integer> ids, boolean sessionActive, long now) {
-            boolean wasPlaying = appState.isAudio();
-            boolean hadCandidate = candidateSince != 0;
-            boolean candidateTimedOut = hadCandidate && now - candidateSince >= START_GRACE_MS;
-            active = !ids.isEmpty() || sessionActive;
-            unknownSince = 0;
-            unknownExpired = false;
-            snapshotAt = now;
-            snapshotUnknown = false;
-            candidateExpired = false;
-            if (active) {
-                // A session-only resume has no AudioTrack START to renew the thaw generation.
-                if (sessionActive && !wasPlaying && !hadCandidate)
-                    playbackGeneration++;
-                lastTrustedActive = now;
-                stopDue = false;
-                deferActive = false;
-                deferDeadlineElapsed = 0;
-                deferToken++;
-                deferBudgetUsed = false;
-                deferExpiryHandled = false;
-                candidateSince = 0;
-                candidateIds.clear();
-                hasAudioEvidence = true;
-                appState.replaceAudioSnapshot(ids, true);
-                return false;
-            }
-            lastTrustedActive = 0;
-            boolean onlyCandidateExpired = false;
-            if (candidateTimedOut) {
-                candidateSince = 0;
-                candidateIds.clear();
-                onlyCandidateExpired = true;
-            }
-            hasAudioEvidence = !candidateIds.isEmpty();
-            // Keep the last confirmed playback through a track gap, but never promote a START alone.
-            appState.replaceAudioSnapshot(ids, wasPlaying && hasAudioEvidence);
-            if (active)
-                stopDue = false;
-            if (hasAudioEvidence) {
-                candidateExpired = false;
-                return false;
-            }
-            if (wasPlaying || stopDue || appState.hasRestoredAudioStop()) {
-                candidateExpired = false;
-                stopDue = false;
-                appState.setAudioStopPending(true);
-                return true;
-            }
-            if (onlyCandidateExpired && !appState.hasAudioStop()) {
-                // START-only candidate expiry restores the already-due freeze evaluation without
-                // inventing a full user delay or a confirmed-stop obligation.
-                candidateExpired = true;
-                return true;
-            }
-            return false;
-        }
-
-        long playbackGeneration() {
-            synchronized (LOCK) {
-                return playbackGeneration;
-            }
-        }
-
-        boolean candidateExpired() {
-            return candidateExpired;
-        }
-
-        boolean canDefer(boolean stableSourceProven, boolean configAllowed) {
-            return AudioPlaybackEvidencePolicy.deferEligible(stableSourceProven, true,
-                    configAllowed, snapshotAt != 0, lastTrustedActive != 0, snapshotUnknown,
-                    unknownExpired, deferBudgetUsed);
-        }
-
-        /** Returns the fixed deadline for this round, or 0 when no budget is available. */
-        long beginDefer(long firstRequestElapsed, long now) {
-            if (deferActive)
-                return deferDeadlineElapsed;
-            if (deferBudgetUsed || firstRequestElapsed <= 0)
-                return 0;
-            deferBudgetUsed = true;
-            deferActive = true;
-            deferDeadlineElapsed = firstRequestElapsed + DEFER_BUDGET_MS;
-            deferExpiryHandled = false;
-            deferToken++;
-            return deferDeadlineElapsed;
-        }
-
-        void cancelDefer() {
-            if (deferActive || deferDeadlineElapsed != 0) {
-                deferActive = false;
-                deferDeadlineElapsed = 0;
-                deferToken++;
-            }
-        }
-
-        boolean expireDefer(long now) {
-            if (!deferActive || now < deferDeadlineElapsed)
-                return false;
-            deferActive = false;
-            deferDeadlineElapsed = 0;
-            deferToken++;
-            deferExpiryHandled = true;
-            return true;
-        }
-
-        boolean deferExpiryHandled() {
-            return deferExpiryHandled;
-        }
-
-        void scheduleStop(DelayedPost queue, long expectedPlaybackGeneration, long delayMs,
-                BooleanSupplier isCurrent, BooleanSupplier allowed, Runnable freeze) {
-            synchronized (LOCK) {
-                if (!isCurrent.getAsBoolean())
-                    return;
-                long effectiveDelay = delayMs;
-                long deadline = appState.getAudioStopDeadline();
-                if (deadline > 0)
-                    effectiveDelay = Math.max(0L, deadline - SystemClock.uptimeMillis());
-                if (appState.isVisible() || (appState.isAudio() && allowed.getAsBoolean())
-                        || !queue.postDelayed(() -> {
-                    synchronized (LOCK) {
-                        if (!isCurrent.getAsBoolean())
-                            return;
-                        if (!appState.isVisible() && allowed.getAsBoolean() && !appState.isAudio()
-                                && playbackGeneration != expectedPlaybackGeneration
-                                && (snapshotUnknown || hasAudioEvidence)) {
-                            // Keep the elapsed deadline until the resumed player is resolved.
-                            stopDue = true;
-                            return;
-                        }
-                        appState.setAudioStopPending(false);
-                        if (appState.isVisible() || (appState.isAudio() && allowed.getAsBoolean()))
-                            return;
-                    }
-                    freeze.run();
-                }, effectiveDelay))
-                    appState.setAudioStopPending(false);
-            }
-        }
-
-        private boolean needsRecheck() {
-            return needsRecheck(stableSourceProven);
-        }
-
-        boolean needsRecheck(boolean stableSourceProven) {
-            return AudioPlaybackEvidencePolicy.needsRecheck(stableSourceProven, active,
-                    snapshotUnknown, candidateSince, unknownSince, unknownExpired);
-        }
-
-        // Under LOCK. Keep the earliest timer; player events still enqueue immediately.
-        void scheduleRecheck(DelayedPost queue, BooleanSupplier isCurrent, Runnable enqueue) {
-            if (recheckPosted || !needsRecheck())
-                return;
-            recheckPosted = queue.postDelayed(() -> {
-                synchronized (LOCK) {
-                    recheckPosted = false;
-                    if (needsRecheck() && isCurrent.getAsBoolean())
-                        enqueue.run();
-                }
-            }, RECHECK_MS);
         }
     }
 

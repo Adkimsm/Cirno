@@ -10,7 +10,6 @@ import java.util.Set;
 
 import io.github.adkimsm.cirno.entity.AppState;
 import io.github.adkimsm.cirno.handlers.AudioHandler;
-import io.github.adkimsm.cirno.services.AudioPlaybackEvidence.Evidence;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -19,7 +18,7 @@ import static org.junit.Assert.assertTrue;
 
 public class AudioPlaybackSchedulingTest {
     private final ArrayDeque<Runnable> timers = new ArrayDeque<>();
-    private final List<Evidence> queries = new ArrayList<>();
+    private final List<AudioPlaybackEvidenceState> queries = new ArrayList<>();
     private boolean allowed = true;
 
     private boolean post(Runnable task, long delayMs) {
@@ -27,16 +26,16 @@ public class AudioPlaybackSchedulingTest {
         return timers.add(task);
     }
 
-    private void schedule(Evidence evidence) {
+    private void schedule(AudioPlaybackEvidenceState evidence) {
         evidence.scheduleRecheck(this::post, () -> allowed, () -> queries.add(evidence));
     }
 
     @Test
     public void fullTableReclaimsCancelledStopsButKeepsLivePlayersAndPendingStops() {
-        IdentityHashMap<AppState, Evidence> tracked = new IdentityHashMap<>();
+        IdentityHashMap<AppState, AudioPlaybackEvidenceState> tracked = new IdentityHashMap<>();
         for (int i = 0; i < AudioPlaybackEvidence.MAX_TRACKED_RECORDS; i++) {
             AppState state = new AppState();
-            Evidence evidence = new Evidence(state);
+            AudioPlaybackEvidenceState evidence = new AudioPlaybackEvidenceState(state);
             evidence.applyTrustedSnapshot(Set.of(i), false, 1_000);
             tracked.put(state, evidence);
         }
@@ -50,7 +49,7 @@ public class AudioPlaybackSchedulingTest {
         assertEquals(AudioPlaybackEvidence.MAX_TRACKED_RECORDS - 1, tracked.size());
 
         AppState next = new AppState();
-        Evidence player = new Evidence(next);
+        AudioPlaybackEvidenceState player = new AudioPlaybackEvidenceState(next);
         tracked.put(next, player);
         player.playerEvent(AudioHandler.PLAYER_STATE_STARTED, 42, 1_200);
         player.applyTrustedSnapshot(Set.of(), false, 1_250);
@@ -62,8 +61,8 @@ public class AudioPlaybackSchedulingTest {
 
     @Test
     public void eventsKeepEarliestTimerAndOnlyOneChainPerRecord() {
-        Evidence a = new Evidence(new AppState());
-        Evidence b = new Evidence(new AppState());
+        AudioPlaybackEvidenceState a = new AudioPlaybackEvidenceState(new AppState());
+        AudioPlaybackEvidenceState b = new AudioPlaybackEvidenceState(new AppState());
         a.applyTrustedSnapshot(Set.of(1), false, 1_000);
         schedule(a);
         Runnable first = timers.element();
@@ -89,7 +88,7 @@ public class AudioPlaybackSchedulingTest {
 
     @Test
     public void trustedStopClearsUnknownAndSilencesOutstandingTimer() {
-        Evidence evidence = new Evidence(new AppState());
+        AudioPlaybackEvidenceState evidence = new AudioPlaybackEvidenceState(new AppState());
         evidence.applyTrustedSnapshot(Set.of(1), false, 1_000);
         schedule(evidence);
         evidence.invalidateSnapshot();
@@ -103,9 +102,9 @@ public class AudioPlaybackSchedulingTest {
     @Test
     public void obsoleteCallbackCannotConsumeReplacementTimer() {
         AppState state = new AppState();
-        Evidence old = new Evidence(state);
-        Evidence replacement = new Evidence(state);
-        List<Evidence> live = new ArrayList<>(List.of(old));
+        AudioPlaybackEvidenceState old = new AudioPlaybackEvidenceState(state);
+        AudioPlaybackEvidenceState replacement = new AudioPlaybackEvidenceState(state);
+        List<AudioPlaybackEvidenceState> live = new ArrayList<>(List.of(old));
         old.applyTrustedSnapshot(Set.of(1), false, 1_000);
         old.scheduleRecheck(this::post, () -> live.contains(old), () -> queries.add(old));
         live.set(0, replacement);
@@ -121,7 +120,7 @@ public class AudioPlaybackSchedulingTest {
 
     @Test
     public void rejectedPostAndRevocationLeaveSlotFreeForNextEvent() {
-        Evidence evidence = new Evidence(new AppState());
+        AudioPlaybackEvidenceState evidence = new AudioPlaybackEvidenceState(new AppState());
         evidence.applyTrustedSnapshot(Set.of(1), false, 1_000);
         evidence.scheduleRecheck((task, delay) -> false, () -> true, () -> queries.add(evidence));
         schedule(evidence);
@@ -137,7 +136,7 @@ public class AudioPlaybackSchedulingTest {
     @Test
     public void reloadRechecksPendingStopOnceAfterLiveSnapshot() {
         AppState state = new AppState();
-        Evidence old = new Evidence(state);
+        AudioPlaybackEvidenceState old = new AudioPlaybackEvidenceState(state);
         old.applyTrustedSnapshot(Set.of(1), false, 1_000);
         assertTrue(old.applyTrustedSnapshot(Set.of(), false, 1_100));
         old.scheduleStop(this::post, old.playbackGeneration(), 250, () -> true, () -> allowed,
@@ -145,7 +144,7 @@ public class AudioPlaybackSchedulingTest {
         timers.clear();
         AppState restored = new AppState();
         restored.restoreState(state.saveState());
-        Evidence current = new Evidence(restored);
+        AudioPlaybackEvidenceState current = new AudioPlaybackEvidenceState(restored);
         assertFalse(current.canRelease());
         assertFalse(current.snapshot().retainsExemption(1_200, 750));
         assertFalse(current.applyUnknown(1_200, 0, current.unknownAnchor(1_200)));
@@ -164,7 +163,7 @@ public class AudioPlaybackSchedulingTest {
     @Test
     public void watchdogPublishesOneFreshExpiryAndStopsRetryingUntilNewPlayback() {
         AppState state = new AppState();
-        Evidence evidence = new Evidence(state);
+        AudioPlaybackEvidenceState evidence = new AudioPlaybackEvidenceState(state);
         evidence.applyTrustedSnapshot(Set.of(1), false, 1_000);
         assertFalse(evidence.applyUnknown(30_999, 0, evidence.unknownAnchor(30_999)));
         assertFalse(evidence.canRelease());
@@ -191,7 +190,7 @@ public class AudioPlaybackSchedulingTest {
     @Test
     public void sessionOnlyPlaybackResumesWithoutAudioTrackAndCancelsPreviousStop() {
         AppState state = new AppState();
-        Evidence evidence = new Evidence(state, true);
+        AudioPlaybackEvidenceState evidence = new AudioPlaybackEvidenceState(state, true);
         assertFalse(evidence.applyTrustedSnapshot(Set.of(), true, 1_000));
         long first = evidence.playbackGeneration();
         assertTrue(state.isAudio());
@@ -213,7 +212,7 @@ public class AudioPlaybackSchedulingTest {
 
     @Test
     public void onlyLastPlayerOrSessionEndingStartsCountdown() {
-        Evidence evidence = new Evidence(new AppState());
+        AudioPlaybackEvidenceState evidence = new AudioPlaybackEvidenceState(new AppState());
         assertFalse(evidence.applyTrustedSnapshot(Set.of(), false, 1_000));
         assertFalse(evidence.applyTrustedSnapshot(Set.of(1, 2), false, 1_010));
         assertFalse(evidence.applyTrustedSnapshot(Set.of(2), false, 1_020));
@@ -224,7 +223,7 @@ public class AudioPlaybackSchedulingTest {
 
     @Test
     public void emptyTrackGapWaitsForCandidateAndDoesNotConsumeStop() {
-        Evidence evidence = new Evidence(new AppState());
+        AudioPlaybackEvidenceState evidence = new AudioPlaybackEvidenceState(new AppState());
         evidence.applyTrustedSnapshot(Set.of(1), false, 1_000);
         evidence.playerEvent(AudioHandler.PLAYER_STATE_STARTED, 2, 1_100);
         assertFalse(evidence.applyTrustedSnapshot(Set.of(), false, 1_200));
@@ -241,7 +240,7 @@ public class AudioPlaybackSchedulingTest {
     @Test
     public void stopThenReleaseKeepsOneDeadlineAndNextStopUsesUpdatedDelay() {
         AppState state = new AppState();
-        Evidence evidence = new Evidence(state);
+        AudioPlaybackEvidenceState evidence = new AudioPlaybackEvidenceState(state);
         List<Long> delays = new ArrayList<>();
         List<Long> attempts = new ArrayList<>();
         for (long delay : new long[]{5_000L, 0L, 60_000L}) {
@@ -269,7 +268,7 @@ public class AudioPlaybackSchedulingTest {
     @Test
     public void pauseFollowedByResumeOrReplacementDoesNotFreezeOldPlayback() {
         AppState state = new AppState();
-        Evidence evidence = new Evidence(state);
+        AudioPlaybackEvidenceState evidence = new AudioPlaybackEvidenceState(state);
         evidence.applyTrustedSnapshot(Set.of(1), false, 1_000);
         evidence.playerEvent(AudioHandler.PLAYER_STATE_PAUSED, 1, 1_100);
         assertTrue(evidence.applyTrustedSnapshot(Set.of(), false, 1_100));
@@ -292,7 +291,7 @@ public class AudioPlaybackSchedulingTest {
     @Test
     public void playbackEventBeforeDelayedQueryInvalidatesExpiredStopTask() {
         AppState state = new AppState();
-        Evidence evidence = new Evidence(state);
+        AudioPlaybackEvidenceState evidence = new AudioPlaybackEvidenceState(state);
         evidence.applyTrustedSnapshot(Set.of(1), false, 1_000);
         assertTrue(evidence.applyTrustedSnapshot(Set.of(), false, 1_100));
         List<String> actions = new ArrayList<>();
@@ -314,7 +313,7 @@ public class AudioPlaybackSchedulingTest {
     @Test
     public void startBeforeFreezerWorkerRunsCancelsConfirmedStopWhileQueryIsPending() {
         AppState state = new AppState();
-        Evidence evidence = new Evidence(state);
+        AudioPlaybackEvidenceState evidence = new AudioPlaybackEvidenceState(state);
         evidence.playerEvent(AudioHandler.PLAYER_STATE_STARTED, 1, 1_000);
         assertFalse(evidence.applyTrustedSnapshot(Set.of(1), false, 1_000));
         evidence.playerEvent(AudioHandler.PLAYER_STATE_STOPPED, 1, 1_100);
@@ -341,7 +340,7 @@ public class AudioPlaybackSchedulingTest {
 
     @Test
     public void shortRestartResolvedEmptyAfterDeadlineStillFreezesOnce() {
-        Evidence evidence = new Evidence(new AppState());
+        AudioPlaybackEvidenceState evidence = new AudioPlaybackEvidenceState(new AppState());
         evidence.applyTrustedSnapshot(Set.of(1), false, 1_000);
         assertTrue(evidence.applyTrustedSnapshot(Set.of(), false, 1_100));
         evidence.scheduleStop(this::post, evidence.playbackGeneration(), 250, () -> true,
@@ -357,7 +356,7 @@ public class AudioPlaybackSchedulingTest {
     @Test
     public void foregroundCancelsStopButRevokedPlaybackCannotSuppressFinalCheck() {
         AppState state = new AppState();
-        Evidence evidence = new Evidence(state);
+        AudioPlaybackEvidenceState evidence = new AudioPlaybackEvidenceState(state);
         evidence.applyTrustedSnapshot(Set.of(), true, 1_000);
         assertTrue(evidence.applyTrustedSnapshot(Set.of(), false, 1_050));
         evidence.scheduleStop(this::post, evidence.playbackGeneration(), 250, () -> true,
@@ -378,7 +377,7 @@ public class AudioPlaybackSchedulingTest {
 
     @Test
     public void startCandidateDoesNotSlideWithRepeatedOrNewStartsAndExpiresOnce() {
-        Evidence evidence = new Evidence(new AppState());
+        AudioPlaybackEvidenceState evidence = new AudioPlaybackEvidenceState(new AppState());
         evidence.playerEvent(AudioHandler.PLAYER_STATE_STARTED, 1, 1_000);
         evidence.playerEvent(AudioHandler.PLAYER_STATE_STARTED, 1, 1_500);
         evidence.playerEvent(AudioHandler.PLAYER_STATE_STARTED, 2, 2_500);
@@ -391,7 +390,7 @@ public class AudioPlaybackSchedulingTest {
 
     @Test
     public void unknownWindowExpiresAtFixedAnchorAndNewPlaybackCanRestartIt() {
-        Evidence evidence = new Evidence(new AppState());
+        AudioPlaybackEvidenceState evidence = new AudioPlaybackEvidenceState(new AppState());
         evidence.applyTrustedSnapshot(Set.of(1), false, 1_000);
         assertFalse(evidence.applyUnknown(30_999, 0, evidence.unknownAnchor(30_999)));
         assertTrue(evidence.applyUnknown(31_000, 0, evidence.unknownAnchor(31_000)));
@@ -406,7 +405,7 @@ public class AudioPlaybackSchedulingTest {
 
     @Test
     public void failedUnknownWithoutHistoryCreatesNoProtectionOrDeferral() {
-        Evidence evidence = new Evidence(new AppState(), true);
+        AudioPlaybackEvidenceState evidence = new AudioPlaybackEvidenceState(new AppState(), true);
         assertFalse(evidence.applyUnknown(1_000, 0, evidence.unknownAnchor(1_000)));
         assertFalse(evidence.snapshot().retainsExemption(1_001, 750));
         assertFalse(evidence.canDefer(true, true));
@@ -415,7 +414,7 @@ public class AudioPlaybackSchedulingTest {
 
     @Test
     public void unknownAfterActiveCannotBypassHistoricalDeadlineOrAuthorizeThaw() {
-        Evidence evidence = new Evidence(new AppState());
+        AudioPlaybackEvidenceState evidence = new AudioPlaybackEvidenceState(new AppState());
         evidence.applyTrustedSnapshot(Set.of(1), false, 1_000);
         assertFalse(evidence.applyUnknown(1_200, 1_200, evidence.unknownAnchor(1_200)));
         var snapshot = evidence.snapshot();
@@ -429,7 +428,7 @@ public class AudioPlaybackSchedulingTest {
 
     @Test
     public void stableProvenSourceSkipsOnlyTrustedActiveRecheck() {
-        Evidence stable = new Evidence(new AppState(), true);
+        AudioPlaybackEvidenceState stable = new AudioPlaybackEvidenceState(new AppState(), true);
         stable.applyTrustedSnapshot(Set.of(1), false, 1_000);
         stable.scheduleRecheck(this::post, () -> true, () -> queries.add(stable));
         assertTrue(timers.isEmpty());
@@ -446,7 +445,7 @@ public class AudioPlaybackSchedulingTest {
         assertEquals(1, timers.size());
         timers.clear();
 
-        Evidence fallback = new Evidence(new AppState());
+        AudioPlaybackEvidenceState fallback = new AudioPlaybackEvidenceState(new AppState());
         fallback.applyTrustedSnapshot(Set.of(1), false, 1_000);
         fallback.scheduleRecheck(this::post, () -> true, () -> queries.add(fallback));
         assertEquals(1, timers.size());
@@ -454,7 +453,7 @@ public class AudioPlaybackSchedulingTest {
 
     @Test
     public void stableSourceStillUsesOneBoundedRecheckWhenProofMissing() {
-        Evidence evidence = new Evidence(new AppState());
+        AudioPlaybackEvidenceState evidence = new AudioPlaybackEvidenceState(new AppState());
         evidence.applyTrustedSnapshot(Set.of(1), false, 1_000);
         evidence.scheduleRecheck(this::post, () -> true, () -> queries.add(evidence));
         assertEquals(1, timers.size());
@@ -464,7 +463,7 @@ public class AudioPlaybackSchedulingTest {
 
     @Test
     public void deferralUsesOneFixedDeadlineAndConsumesBudgetUntilNewActive() {
-        Evidence evidence = new Evidence(new AppState(), true);
+        AudioPlaybackEvidenceState evidence = new AudioPlaybackEvidenceState(new AppState(), true);
         evidence.applyTrustedSnapshot(Set.of(1), false, 1_000);
         assertTrue(evidence.canDefer(true, true));
         long deadline = evidence.beginDefer(301_000, 301_000);
@@ -488,13 +487,13 @@ public class AudioPlaybackSchedulingTest {
 
     @Test
     public void expiredUnknownCannotOpenDeferralAndTwoTargetsHaveIndependentDeadlines() {
-        Evidence expired = new Evidence(new AppState(), true);
+        AudioPlaybackEvidenceState expired = new AudioPlaybackEvidenceState(new AppState(), true);
         expired.applyTrustedSnapshot(Set.of(1), false, 1_000);
         expired.applyUnknown(31_000, 0, expired.unknownAnchor(31_000));
         assertFalse(expired.canDefer(true, true));
 
-        Evidence a = new Evidence(new AppState(), true);
-        Evidence b = new Evidence(new AppState(), true);
+        AudioPlaybackEvidenceState a = new AudioPlaybackEvidenceState(new AppState(), true);
+        AudioPlaybackEvidenceState b = new AudioPlaybackEvidenceState(new AppState(), true);
         a.applyTrustedSnapshot(Set.of(1), false, 1_000);
         b.applyTrustedSnapshot(Set.of(2), false, 1_000);
         assertEquals(2_500L, a.beginDefer(1_000, 1_000));
@@ -508,7 +507,7 @@ public class AudioPlaybackSchedulingTest {
     @Test
     public void stopDeadlineSurvivesReleaseAndRepeatedEmptySnapshots() {
         AppState state = new AppState();
-        Evidence evidence = new Evidence(state);
+        AudioPlaybackEvidenceState evidence = new AudioPlaybackEvidenceState(state);
         List<Long> delays = new ArrayList<>();
         List<String> actions = new ArrayList<>();
         evidence.applyTrustedSnapshot(Set.of(1), false, 1_000);

@@ -57,6 +57,11 @@ public class FreezerService {
         freezer(appRecord, expectedState, DEFAULT_FREEZE_REASON);
     }
 
+    private record FreezePassResult(boolean aborted, boolean hasFrozenProcess,
+                                    int newlyFrozenCount, int killedCount) {
+        private static final FreezePassResult ABORTED = new FreezePassResult(true, false, 0, 0);
+    }
+
     public static void freezer(AppRecord appRecord, AppState expectedState, String reason) {
         if (appRecord == null || appRecord.getAppState() != expectedState)
             return;
@@ -68,219 +73,255 @@ public class FreezerService {
             // A dequeued retry can outlive the last process while waiting for this lock.
             if (appRecord.getAppState() != expectedState) return;
             long epoch = BackgroundStartRuntime.currentEpoch();
-            long remainingProtectionMs = BackgroundStartProtection.remainingMs(appRecord.getPackageName(),
-                    appRecord.getUserId(), appRecord, appRecord.getAppState(), epoch);
-            if (remainingProtectionMs > 0) {
+            if (shouldDeferOrSkipFreezeLocked(appRecord, expectedState, epoch))
+                return;
+
+            FreezePassResult pass = freezeProcessesLocked(appRecord, expectedState, epoch);
+            if (pass.aborted())
+                return;
+
+            if (!pass.hasFrozenProcess()) {
+                appRecord.setFrozen(false);
+                if (pass.killedCount() > 0 && shouldLogApp(appRecord)) {
+                    Log.d("杀死进程 " + appRecord.getPackageNameWithUser()
+                            + " (" + freezeReason + ", " + pass.killedCount() + "个进程)");
+                }
+                return;
+            }
+
+            completeFreezeLocked(appRecord, freezeReason, pass.newlyFrozenCount(), pass.killedCount());
+        }
+    }
+
+    private static boolean shouldDeferOrSkipFreezeLocked(AppRecord appRecord, AppState expectedState, long epoch) {
+        long remainingProtectionMs = BackgroundStartProtection.remainingMs(appRecord.getPackageName(),
+                appRecord.getUserId(), appRecord, appRecord.getAppState(), epoch);
+        if (remainingProtectionMs > 0) {
+            logFreezeSkip(appRecord,
+                    "延后冻结 " + appRecord.getPackageNameWithUser()
+                            + " (后台启动保护, 剩余" + remainingProtectionMs + "ms)");
+            FreezerHandler.sendTemporaryFreezeMessage(appRecord, remainingProtectionMs, "后台启动保护到期");
+            return true;
+        }
+
+        long serviceRemaining = ServiceExecutionEvidence.remaining(appRecord);
+        if (serviceRemaining > 0) {
+            appRecord.setServiceFreezeDeferred(true);
+            logFreezeSkip(appRecord,
+                    "延后冻结 " + appRecord.getPackageNameWithUser()
+                            + " (服务执行保护, 剩余" + serviceRemaining + "ms)");
+            FreezerHandler.sendTemporaryFreezeMessage(appRecord, serviceRemaining, "服务执行保护到期");
+            return true;
+        }
+        appRecord.setServiceFreezeDeferred(false);
+
+        FreezeExemption exemption = FreezeExemptionChecker.check(appRecord);
+        if (exemption != null) {
+            handleFreezeExemptionLocked(appRecord, exemption);
+            return true;
+        }
+
+        // A confirmed stop keeps its original absolute deadline even if an old retry or
+        // ordinary freeze message was dequeued before the stop successor was installed.
+        boolean audioStillAllowed = AppConfigs.isBackgroundPlayAllowed(
+                appRecord.getPackageName(), appRecord.getUserId())
+                && !AppConfigs.isBlackApp(appRecord.getPackageName(), appRecord.getUserId());
+        if (appRecord.getAppState() == expectedState && appRecord.getAppState().hasAudioStop()) {
+            if (!audioStillAllowed) {
+                appRecord.getAppState().setAudioStopPending(false);
+            } else {
+                long audioDeadline = appRecord.getAppState().getAudioStopDeadline();
+                if (audioDeadline > 0) {
+                    long nowUptime = android.os.SystemClock.uptimeMillis();
+                    if (AudioPlaybackEvidencePolicy.stopDeadlineReached(audioDeadline, nowUptime)) {
+                        appRecord.getAppState().setAudioStopPending(false);
+                    } else {
+                        long remaining = Math.max(0L, audioDeadline - nowUptime);
+                        logFreezeSkip(appRecord,
+                                "延后冻结 " + appRecord.getPackageNameWithUser()
+                                        + " (音频停播宽限, 剩余" + remaining + "ms)");
+                        FreezerHandler.ensureAudioStopSuccessor(appRecord,
+                                appRecord.getAppState(), audioDeadline, "音频停播");
+                        return true;
+                    }
+                }
+            }
+        }
+
+        if (AudioPlaybackEvidence.requestFreezeDefer(appRecord, expectedState)) {
+            logFreezeSkip(appRecord,
+                    "延后冻结 " + appRecord.getPackageNameWithUser() + " (音频状态复核中)");
+            return true;
+        }
+        return false;
+    }
+
+    private static void handleFreezeExemptionLocked(AppRecord appRecord, FreezeExemption exemption) {
+        if (exemption == FreezeExemption.NETWORK_SPEED) {
+            logFreezeSkip(appRecord,
+                    "延后冻结 " + appRecord.getPackageNameWithUser()
+                            + " (网速传输中, " + TRANSIENT_EXEMPTION_RECHECK_MS + "ms后复检)");
+            FreezerHandler.sendTemporaryFreezeMessage(appRecord, TRANSIENT_EXEMPTION_RECHECK_MS, "网速复检");
+        } else if (exemption == FreezeExemption.AUDIO) {
+            logFreezeSkip(appRecord,
+                    "跳过冻结 " + appRecord.getPackageNameWithUser() + " (播放音频中)");
+            // Trusted playback is refreshed by player/session events and on-demand
+            // P1.4 deferral; candidate/UNKNOWN states retain their bounded recheck chain.
+        } else if (exemption == FreezeExemption.RECORDING) {
+            long remaining = RecordingEvidence.remainingMs(appRecord);
+            logFreezeSkip(appRecord,
+                    "延后冻结 " + appRecord.getPackageNameWithUser()
+                            + " (录音中, " + remaining + "ms后复检)");
+            FreezerHandler.sendTemporaryFreezeMessage(appRecord, remaining, "录音复检");
+        } else if (exemption == FreezeExemption.LOCATION) {
+            if (appRecord.getLocationEvidenceSnapshot().expiresAt() != Long.MAX_VALUE) {
+                long remaining = LocationEvidence.remainingMs(appRecord);
                 logFreezeSkip(appRecord,
                         "延后冻结 " + appRecord.getPackageNameWithUser()
-                                + " (后台启动保护, 剩余" + remainingProtectionMs + "ms)");
-                FreezerHandler.sendTemporaryFreezeMessage(appRecord, remainingProtectionMs, "后台启动保护到期");
-                return;
+                                + " (定位中, " + remaining + "ms后复检)");
+                FreezerHandler.sendLocationFreezeMessage(appRecord, remaining, "定位复检");
+            } else {
+                logFreezeSkip(appRecord,
+                        "跳过冻结 " + appRecord.getPackageNameWithUser() + " (定位中)");
+            }
+        } else {
+            logFreezeSkip(appRecord,
+                    "跳过冻结 " + appRecord.getPackageNameWithUser()
+                            + " (" + exemptionLabel(exemption) + ")");
+        }
+    }
+
+    private static FreezePassResult freezeProcessesLocked(AppRecord appRecord, AppState expectedState, long epoch) {
+        boolean hasFrozenProcess = false;
+        int newlyFrozenCount = 0;
+        int killedCount = 0;
+        for (ProcessRecord processRecord : appRecord.getProcessRecords()) {
+            if (appRecord.getAppState() != expectedState)
+                return FreezePassResult.ABORTED;
+            if (processRecord.isDeathProcess())
+                continue;
+
+            // Media controls can publish protection without waiting for this AppRecord lock.
+            // Recheck before the next process write. Publication after this check cannot
+            // retract that write; recovery follows on the same freezer worker.
+            long protectionRemaining = BackgroundStartProtection.remainingMs(
+                    appRecord.getPackageName(), appRecord.getUserId(), appRecord,
+                    appRecord.getAppState(), epoch);
+            if (protectionRemaining > 0) {
+                appRecord.setFrozen(hasFrozenProcess(appRecord));
+                logFreezeSkip(appRecord,
+                        "延后冻结 " + appRecord.getPackageNameWithUser()
+                                + " (后台启动保护, 剩余" + protectionRemaining + "ms)");
+                FreezerHandler.sendTemporaryFreezeMessage(appRecord, protectionRemaining, "后台启动保护到期");
+                return FreezePassResult.ABORTED;
             }
 
             long serviceRemaining = ServiceExecutionEvidence.remaining(appRecord);
             if (serviceRemaining > 0) {
+                appRecord.setFrozen(hasFrozenProcess(appRecord));
                 appRecord.setServiceFreezeDeferred(true);
                 logFreezeSkip(appRecord,
                         "延后冻结 " + appRecord.getPackageNameWithUser()
                                 + " (服务执行保护, 剩余" + serviceRemaining + "ms)");
                 FreezerHandler.sendTemporaryFreezeMessage(appRecord, serviceRemaining, "服务执行保护到期");
-                return;
-            }
-            appRecord.setServiceFreezeDeferred(false);
-
-            FreezeExemption exemption = FreezeExemptionChecker.check(appRecord);
-            if (exemption != null) {
-                if (exemption == FreezeExemption.NETWORK_SPEED) {
-                    logFreezeSkip(appRecord,
-                            "延后冻结 " + appRecord.getPackageNameWithUser()
-                                    + " (网速传输中, " + TRANSIENT_EXEMPTION_RECHECK_MS + "ms后复检)");
-                    FreezerHandler.sendTemporaryFreezeMessage(appRecord, TRANSIENT_EXEMPTION_RECHECK_MS, "网速复检");
-                } else if (exemption == FreezeExemption.AUDIO) {
-                    logFreezeSkip(appRecord,
-                            "跳过冻结 " + appRecord.getPackageNameWithUser() + " (播放音频中)");
-                    // Trusted playback is refreshed by player/session events and on-demand
-                    // P1.4 deferral; candidate/UNKNOWN states retain their bounded recheck chain.
-                } else if (exemption == FreezeExemption.RECORDING) {
-                    long remaining = RecordingEvidence.remainingMs(appRecord);
-                    logFreezeSkip(appRecord,
-                            "延后冻结 " + appRecord.getPackageNameWithUser()
-                                    + " (录音中, " + remaining + "ms后复检)");
-                    FreezerHandler.sendTemporaryFreezeMessage(appRecord, remaining, "录音复检");
-                } else if (exemption == FreezeExemption.LOCATION) {
-                    if (appRecord.getLocationEvidenceSnapshot().expiresAt() != Long.MAX_VALUE) {
-                        long remaining = LocationEvidence.remainingMs(appRecord);
-                        logFreezeSkip(appRecord,
-                                "延后冻结 " + appRecord.getPackageNameWithUser()
-                                        + " (定位中, " + remaining + "ms后复检)");
-                        FreezerHandler.sendLocationFreezeMessage(appRecord, remaining, "定位复检");
-                    } else {
-                        logFreezeSkip(appRecord,
-                                "跳过冻结 " + appRecord.getPackageNameWithUser() + " (定位中)");
-                    }
-                } else {
-                    logFreezeSkip(appRecord,
-                            "跳过冻结 " + appRecord.getPackageNameWithUser()
-                                    + " (" + exemptionLabel(exemption) + ")");
-                }
-                return;
+                return FreezePassResult.ABORTED;
             }
 
-            // A confirmed stop keeps its original absolute deadline even if an old retry or
-            // ordinary freeze message was dequeued before the stop successor was installed.
-            boolean audioStillAllowed = AppConfigs.isBackgroundPlayAllowed(
-                    appRecord.getPackageName(), appRecord.getUserId())
-                    && !AppConfigs.isBlackApp(appRecord.getPackageName(), appRecord.getUserId());
-            if (appRecord.getAppState() == expectedState && appRecord.getAppState().hasAudioStop()) {
-                if (!audioStillAllowed) {
-                    appRecord.getAppState().setAudioStopPending(false);
-                } else {
-                    long audioDeadline = appRecord.getAppState().getAudioStopDeadline();
-                    if (audioDeadline > 0) {
-                        long nowUptime = android.os.SystemClock.uptimeMillis();
-                        if (AudioPlaybackEvidencePolicy.stopDeadlineReached(audioDeadline, nowUptime)) {
-                            appRecord.getAppState().setAudioStopPending(false);
-                        } else {
-                            long remaining = Math.max(0L, audioDeadline - nowUptime);
-                            logFreezeSkip(appRecord,
-                                    "延后冻结 " + appRecord.getPackageNameWithUser()
-                                            + " (音频停播宽限, 剩余" + remaining + "ms)");
-                            FreezerHandler.ensureAudioStopSuccessor(appRecord,
-                                    appRecord.getAppState(), audioDeadline, "音频停播");
-                            return;
-                        }
-                    }
+            int behavior = AppConfigs.getProcessBehavior(appRecord.getPackageName(), appRecord.getUserId(), processRecord.getProcessName());
+            if (behavior == AppConfigs.PROCESS_BEHAVIOR_KILL) {
+                int pid = processRecord.getPid();
+                try {
+                    Os.kill(pid, OsConstants.SIGKILL);
+                    killedCount++;
+                } catch (Throwable e) {
+                    Log.w("杀死进程失败 " + appRecord.getPackageNameWithUser() + " pid=" + pid, e);
+                } finally {
+                    ProcessService.removeProcessRecordWithoutThawIfCurrent(processRecord, "Cirno process kill");
                 }
+                continue;
             }
 
-            if (AudioPlaybackEvidence.requestFreezeDefer(appRecord, expectedState)) {
-                logFreezeSkip(appRecord,
-                        "延后冻结 " + appRecord.getPackageNameWithUser() + " (音频状态复核中)");
-                return;
-            }
-
-            boolean hasFrozenProcess = false;
-            int newlyFrozenCount = 0;
-            int killedCount = 0;
-            for (ProcessRecord processRecord : appRecord.getProcessRecords()) {
-                if (appRecord.getAppState() != expectedState) return;
-                if (processRecord.isDeathProcess())
-                    continue;
-
-                // Media controls can publish protection without waiting for this AppRecord lock.
-                // Recheck before the next process write. Publication after this check cannot
-                // retract that write; recovery follows on the same freezer worker.
-                long protectionRemaining = BackgroundStartProtection.remainingMs(
-                        appRecord.getPackageName(), appRecord.getUserId(), appRecord,
-                        appRecord.getAppState(), epoch);
-                if (protectionRemaining > 0) {
-                    appRecord.setFrozen(hasFrozenProcess(appRecord));
-                    logFreezeSkip(appRecord,
-                            "延后冻结 " + appRecord.getPackageNameWithUser()
-                                    + " (后台启动保护, 剩余" + protectionRemaining + "ms)");
-                    FreezerHandler.sendTemporaryFreezeMessage(appRecord, protectionRemaining, "后台启动保护到期");
-                    return;
-                }
-
-                serviceRemaining = ServiceExecutionEvidence.remaining(appRecord);
-                if (serviceRemaining > 0) {
-                    appRecord.setFrozen(hasFrozenProcess(appRecord));
-                    appRecord.setServiceFreezeDeferred(true);
-                    logFreezeSkip(appRecord,
-                            "延后冻结 " + appRecord.getPackageNameWithUser()
-                                    + " (服务执行保护, 剩余" + serviceRemaining + "ms)");
-                    FreezerHandler.sendTemporaryFreezeMessage(appRecord, serviceRemaining, "服务执行保护到期");
-                    return;
-                }
-
-                int behavior = AppConfigs.getProcessBehavior(appRecord.getPackageName(), appRecord.getUserId(), processRecord.getProcessName());
-                if (behavior == AppConfigs.PROCESS_BEHAVIOR_KILL) {
-                    int pid = processRecord.getPid();
-                    try {
-                        Os.kill(pid, OsConstants.SIGKILL);
-                        killedCount++;
-                    } catch (Throwable e) {
-                        Log.w("杀死进程失败 " + appRecord.getPackageNameWithUser() + " pid=" + pid, e);
-                    } finally {
-                        ProcessService.removeProcessRecordWithoutThawIfCurrent(processRecord, "Cirno process kill");
-                    }
-                    continue;
-                }
-
-                if (behavior == AppConfigs.PROCESS_BEHAVIOR_NONE) {
-                    if (processRecord.isFrozen()) {
-                        if (!thawProcess(processRecord)) {
-                            hasFrozenProcess = true;
-                        }
-                    }
-                    continue;
-                }
-
+            if (behavior == AppConfigs.PROCESS_BEHAVIOR_NONE) {
                 if (processRecord.isFrozen()) {
-                    hasFrozenProcess = true;
-                    continue;
-                }
-
-                long startTime = processRecord.ensureStartTime();
-                FrozenRW.FreezeResult freezeResult = FrozenRW.frozenWithResult(
-                        processRecord.getRunningUid(), processRecord.getPid(), startTime);
-                if (freezeResult.succeeded()) {
-                    processRecord.markFrozen(freezeResult.mode(), freezeResult.path());
-                    hasFrozenProcess = true;
-                    newlyFrozenCount++;
-                }
-            }
-
-            if (!hasFrozenProcess) {
-                appRecord.setFrozen(false);
-                if (killedCount > 0 && shouldLogApp(appRecord)) {
-                    Log.d("杀死进程 " + appRecord.getPackageNameWithUser()
-                            + " (" + freezeReason + ", " + killedCount + "个进程)");
-                }
-                return;
-            }
-
-            boolean networkMessageAllowed = AppConfigs.isNetworkMessageAllowed(appRecord.getPackageName(), appRecord.getUserId());
-
-            if (!networkMessageAllowed) {
-                Handlers.alarms.post(() -> {
-                    try {
-                        ForceAppStandbyListener.removeAlarmsForUid(appRecord);
-                    } catch (Exception e) {
-                        Log.e("移除警报失败", e);
+                    if (!thawProcess(processRecord)) {
+                        hasFrozenProcess = true;
                     }
-                });
-            }
-
-            appRecord.setFrozen(true);
-            if ((newlyFrozenCount > 0 || killedCount > 0) && shouldLogApp(appRecord)) {
-                if (newlyFrozenCount > 0 && killedCount > 0) {
-                    Log.d("冻结 " + appRecord.getPackageNameWithUser()
-                            + " (" + freezeReason + ", 冻结" + newlyFrozenCount
-                            + "个进程, 杀死" + killedCount + "个进程)");
-                } else if (newlyFrozenCount > 0) {
-                    Log.d("冻结 " + appRecord.getPackageNameWithUser()
-                            + " (" + freezeReason + ", " + newlyFrozenCount + "个进程)");
-                } else {
-                    Log.d("杀死进程 " + appRecord.getPackageNameWithUser()
-                            + " (" + freezeReason + ", " + killedCount + "个进程)");
                 }
+                continue;
             }
-            AudioPlaybackDiagnostics.count(AudioPlaybackDiagnostics.Counter.ACTUAL_FREEZE);
-            NetworkSpeedMonitor.onProcessesChanged(appRecord);
 
-            Handlers.network.post(() -> {
-                // 冻结后毫秒级被解冻的场景下，不再销毁已恢复运行应用的 TCP 连接
-                if (appRecord.isFrozen())
-                    NetworkManagementService.socketDestroy(appRecord);
+            if (processRecord.isFrozen()) {
+                hasFrozenProcess = true;
+                continue;
+            }
+
+            long startTime = processRecord.ensureStartTime();
+            FrozenRW.FreezeResult freezeResult = FrozenRW.frozenWithResult(
+                    processRecord.getRunningUid(), processRecord.getPid(), startTime);
+            if (freezeResult.succeeded()) {
+                processRecord.markFrozen(freezeResult.mode(), freezeResult.path());
+                hasFrozenProcess = true;
+                newlyFrozenCount++;
+            }
+        }
+        return new FreezePassResult(false, hasFrozenProcess, newlyFrozenCount, killedCount);
+    }
+
+    private static void completeFreezeLocked(AppRecord appRecord, String freezeReason,
+                                             int newlyFrozenCount, int killedCount) {
+        boolean networkMessageAllowed = AppConfigs.isNetworkMessageAllowed(appRecord.getPackageName(), appRecord.getUserId());
+
+        if (!networkMessageAllowed) {
+            Handlers.alarms.post(() -> {
+                try {
+                    ForceAppStandbyListener.removeAlarmsForUid(appRecord);
+                } catch (Exception e) {
+                    Log.e("移除警报失败", e);
+                }
             });
+        }
 
-            if (networkMessageAllowed) {
-                if (XiaomiHooks.isAvailable())
-                    GreezeManagerServiceWrapper.monitorNet(appRecord.getUid());
-                else if (VivoHooks.isAvailable())
-                    VivoFreezeNetCtrlWrapper.startTrackerUid(appRecord.getUid());
+        appRecord.setFrozen(true);
+        if ((newlyFrozenCount > 0 || killedCount > 0) && shouldLogApp(appRecord)) {
+            if (newlyFrozenCount > 0 && killedCount > 0) {
+                Log.d("冻结 " + appRecord.getPackageNameWithUser()
+                        + " (" + freezeReason + ", 冻结" + newlyFrozenCount
+                        + "个进程, 杀死" + killedCount + "个进程)");
+            } else if (newlyFrozenCount > 0) {
+                Log.d("冻结 " + appRecord.getPackageNameWithUser()
+                        + " (" + freezeReason + ", " + newlyFrozenCount + "个进程)");
+            } else {
+                Log.d("杀死进程 " + appRecord.getPackageNameWithUser()
+                        + " (" + freezeReason + ", " + killedCount + "个进程)");
             }
+        }
+        AudioPlaybackDiagnostics.count(AudioPlaybackDiagnostics.Counter.ACTUAL_FREEZE);
+        NetworkSpeedMonitor.onProcessesChanged(appRecord);
+
+        Handlers.network.post(() -> {
+            // 冻结后毫秒级被解冻的场景下，不再销毁已恢复运行应用的 TCP 连接
+            if (appRecord.isFrozen())
+                NetworkManagementService.socketDestroy(appRecord);
+        });
+
+        if (networkMessageAllowed) {
+            startVendorNetworkMonitor(appRecord);
+        }
+    }
+
+    private static void startVendorNetworkMonitor(AppRecord appRecord) {
+        if (XiaomiHooks.isAvailable())
+            GreezeManagerServiceWrapper.monitorNet(appRecord.getUid());
+        else if (VivoHooks.isAvailable())
+            VivoFreezeNetCtrlWrapper.startTrackerUid(appRecord.getUid());
+    }
+
+    private static void stopVendorNetworkMonitor(AppRecord appRecord) {
+        if (AppConfigs.isNetworkMessageAllowed(appRecord.getPackageName(), appRecord.getUserId())) {
+            if (XiaomiHooks.isAvailable())
+                GreezeManagerServiceWrapper.clearMonitorNet(appRecord.getUid());
+            else if (VivoHooks.isAvailable())
+                VivoFreezeNetCtrlWrapper.stopTrackerUid(appRecord.getUid());
         }
     }
 
@@ -316,12 +357,7 @@ public class FreezerService {
             if (!appRecord.isFrozen() && !hadFrozenProcess)
                 return 0;
 
-            if (AppConfigs.isNetworkMessageAllowed(appRecord.getPackageName(), appRecord.getUserId())) {
-                if (XiaomiHooks.isAvailable())
-                    GreezeManagerServiceWrapper.clearMonitorNet(appRecord.getUid());
-                else if (VivoHooks.isAvailable())
-                    VivoFreezeNetCtrlWrapper.stopTrackerUid(appRecord.getUid());
-            }
+            stopVendorNetworkMonitor(appRecord);
 
             int thawedCount = 0;
             for (ProcessRecord processRecord : appRecord.getProcessRecords()) {
@@ -402,12 +438,7 @@ public class FreezerService {
             if (thawedCount > 0) {
                 appRecord.setFrozen(hasFrozenProcess(appRecord));
                 if (hadFrozenProcess && !appRecord.isFrozen()) {
-                    if (AppConfigs.isNetworkMessageAllowed(appRecord.getPackageName(), appRecord.getUserId())) {
-                        if (XiaomiHooks.isAvailable())
-                            GreezeManagerServiceWrapper.clearMonitorNet(appRecord.getUid());
-                        else if (VivoHooks.isAvailable())
-                            VivoFreezeNetCtrlWrapper.stopTrackerUid(appRecord.getUid());
-                    }
+                    stopVendorNetworkMonitor(appRecord);
                     AudioPlaybackDiagnostics.count(AudioPlaybackDiagnostics.Counter.THAW_ACTUAL);
                 }
                 NetworkSpeedMonitor.onProcessesChanged(appRecord);
