@@ -10,7 +10,9 @@ import io.github.adkimsm.cirno.entity.AppRecord;
 import io.github.adkimsm.cirno.log.Log;
 import io.github.adkimsm.cirno.services.AppService;
 import io.github.adkimsm.cirno.services.FreezerService;
+import io.github.adkimsm.cirno.services.MonitorBinderHub;
 import io.github.adkimsm.cirno.services.ProcessService;
+import io.github.adkimsm.cirno.services.StatusBinderHub;
 import io.github.adkimsm.cirno.threads.Handlers;
 import io.github.adkimsm.cirno.utils.StringUtils;
 import io.github.adkimsm.cirno.virtuals.ProcessRecord;
@@ -315,6 +317,16 @@ public class ReKernel {
                 : "ReKernel";
     }
 
+    private static String hookTypeLabel(org.sakion.rekernel.ReKernel.Callback.Category category) {
+        if (category == org.sakion.rekernel.ReKernel.Callback.Category.eBPF) {
+            return "Re-Kernel eBPF";
+        }
+        if (category == org.sakion.rekernel.ReKernel.Callback.Category.ReKernelX) {
+            return "ReKernel-X";
+        }
+        return "Re-Kernel Kernel";
+    }
+
     private static class AdapterCallback implements org.sakion.rekernel.ReKernel.Callback {
         @Override
         public void binder(int type, boolean oneway, int fromUid, int fromPid,
@@ -397,7 +409,8 @@ public class ReKernel {
 
         @Override
         public void disconnected(Category category) {
-            if (currentCategory == category) {
+            boolean wasActive = currentCategory == category;
+            if (wasActive) {
                 currentCategory = null;
             }
             Log.w("ReKernel连接已断开, protocol=" + category);
@@ -407,6 +420,13 @@ public class ReKernel {
                 removeAvailableReKernel(REKERNEL_X);
             } else if (category == Category.Generic || category == Category.Legacy) {
                 removeAvailableReKernel(REKERNEL_KERNEL);
+            }
+            if (wasActive) {
+                String label = hookTypeLabel(category);
+                if (label.equals(StatusBinderHub.getSignal(StatusBinderHub.SIGNAL_HOOK_TYPE))) {
+                    StatusBinderHub.setSignal(StatusBinderHub.SIGNAL_HOOK_TYPE, "");
+                }
+                MonitorBinderHub.ensureBinderRegistered("rekernel disconnected");
             }
         }
 

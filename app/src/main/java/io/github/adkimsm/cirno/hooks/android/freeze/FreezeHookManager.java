@@ -93,15 +93,12 @@ public class FreezeHookManager {
                 }
             }
             case GlobalSettings.HOOK_TYPE_REKERNEL -> {
-                StatusBinderHub.setSignal(StatusBinderHub.SIGNAL_HOOK_TYPE, "Re-Kernel Kernel");
                 ReKernel.startKernel(classLoader, onReKernelConnected);
             }
             case GlobalSettings.HOOK_TYPE_REKERNEL_X -> {
-                StatusBinderHub.setSignal(StatusBinderHub.SIGNAL_HOOK_TYPE, "ReKernel-X");
                 ReKernel.startReKernelX(classLoader, onReKernelConnected);
             }
             case GlobalSettings.HOOK_TYPE_REKERNEL_EBPF -> {
-                StatusBinderHub.setSignal(StatusBinderHub.SIGNAL_HOOK_TYPE, "Re-Kernel eBPF");
                 ReKernel.startEbpf(classLoader, onReKernelConnected);
             }
             case GlobalSettings.HOOK_TYPE_NKBINDER -> {
