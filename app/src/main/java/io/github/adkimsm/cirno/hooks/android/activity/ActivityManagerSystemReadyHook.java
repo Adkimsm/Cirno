@@ -3,6 +3,7 @@ package io.github.adkimsm.cirno.hooks.android.activity;
 import android.os.Build;
 
 import io.github.adkimsm.cirno.handlers.NotificationExemptionHandler;
+import io.github.adkimsm.cirno.rekernel.ReKernel;
 import io.github.adkimsm.cirno.reflect.CakeHooker;
 import io.github.adkimsm.cirno.reflect.CakeReflection;
 import io.github.adkimsm.cirno.framework.HookTarget;
@@ -52,6 +53,7 @@ public class ActivityManagerSystemReadyHook extends MethodHook {
                 MonitorBinderHub.ensureBinderRegistered("ActivityManagerService.systemReady");
                 NetworkSpeedMonitor.init();
                 NetworkStateMonitor.init();
+                ReKernel.syncMonitorNetApps();
                 AudioPlaybackEvidence.refreshAll(AppService.getAllRecordsSnapshot());
                 io.github.adkimsm.cirno.services.LocationEvidence.onSystemReady();
                 io.github.adkimsm.cirno.services.RecordingEvidence.onSystemReady();

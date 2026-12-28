@@ -10,6 +10,7 @@ import io.github.adkimsm.cirno.GlobalVars;
 import io.github.adkimsm.cirno.configs.settings.GlobalSettings;
 import io.github.adkimsm.cirno.entity.AppRecord;
 import io.github.adkimsm.cirno.handlers.NotificationExemptionHandler;
+import io.github.adkimsm.cirno.rekernel.ReKernel;
 import io.github.adkimsm.cirno.services.FreezerService;
 import io.github.adkimsm.cirno.services.BatteryOptimizationService;
 import io.github.adkimsm.cirno.services.AppService;
@@ -85,6 +86,7 @@ public class ConfigFileObserver extends FileObserver {
             FreezerHandler.handler.post(() -> FreezerService.thawExemptFrozenRecords("配置变更豁免解冻"));
             BatteryOptimizationService.requestSync(0);
             NetworkSpeedMonitor.onConfigurationChanged();
+            ReKernel.syncMonitorNetApps();
             NotificationExemptionHandler.requestRefresh();
             AudioPlaybackEvidence.onConfigurationChanged(AppService.getAllRecordsSnapshot());
             io.github.adkimsm.cirno.services.LocationEvidence.onConfigurationChanged();

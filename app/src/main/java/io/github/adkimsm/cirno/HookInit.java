@@ -194,6 +194,7 @@ public class HookInit extends XposedModule {
             NotificationExemptionHandler.onSystemReady();
             NetworkSpeedMonitor.init();
             NetworkStateMonitor.init();
+            io.github.adkimsm.cirno.rekernel.ReKernel.syncMonitorNetApps();
             thawCurrentInputMethod();
             FreezerService.thawExemptFrozenRecords("热重载豁免解冻");
             if (processesRecovered && stateRecovered) AndroidHooks.completeComponentStartRecovery();

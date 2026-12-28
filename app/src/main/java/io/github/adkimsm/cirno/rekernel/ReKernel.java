@@ -1,8 +1,12 @@
 package io.github.adkimsm.cirno.rekernel;
 
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.StringJoiner;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.IntPredicate;
 
 import io.github.adkimsm.cirno.GlobalVars;
 import io.github.adkimsm.cirno.configs.checkers.AppConfigs;
@@ -25,6 +29,7 @@ public class ReKernel {
     private static final String REKERNEL_EBPF = "ebpf";
     private static volatile org.sakion.rekernel.ReKernel.Callback.Category currentCategory = null;
     private static volatile int lastNetlinkUnit = -1;
+    private static final Set<Integer> monitoredNetUids = ConcurrentHashMap.newKeySet();
 
     public static int getLastNetlinkUnit() {
         return lastNetlinkUnit;
@@ -54,21 +59,31 @@ public class ReKernel {
     }
 
     public static boolean monitorNet(int uid) {
+        boolean ok;
         if (currentCategory == org.sakion.rekernel.ReKernel.Callback.Category.eBPF)
-            return org.sakion.rekernel.ReKernel.eBPFaddMonitorNet(uid);
-        if (currentCategory == org.sakion.rekernel.ReKernel.Callback.Category.ReKernelX)
-            return org.sakion.rekernel.ReKernel.xAddMonitorNet(uid);
-
-        return org.sakion.rekernel.ReKernel.addMonitorNet(uid);
+            ok = org.sakion.rekernel.ReKernel.eBPFaddMonitorNet(uid);
+        else if (currentCategory == org.sakion.rekernel.ReKernel.Callback.Category.ReKernelX)
+            ok = org.sakion.rekernel.ReKernel.xAddMonitorNet(uid);
+        else
+            ok = org.sakion.rekernel.ReKernel.addMonitorNet(uid);
+        if (ok) {
+            monitoredNetUids.add(uid);
+        }
+        return ok;
     }
 
     public static boolean delMonitorNet(int uid) {
+        boolean ok;
         if (currentCategory == org.sakion.rekernel.ReKernel.Callback.Category.eBPF)
-            return org.sakion.rekernel.ReKernel.eBPFdelMonitorNet(uid);
-        if (currentCategory == org.sakion.rekernel.ReKernel.Callback.Category.ReKernelX)
-            return org.sakion.rekernel.ReKernel.xDelMonitorNet(uid);
-
-        return org.sakion.rekernel.ReKernel.delMonitorNet(uid);
+            ok = org.sakion.rekernel.ReKernel.eBPFdelMonitorNet(uid);
+        else if (currentCategory == org.sakion.rekernel.ReKernel.Callback.Category.ReKernelX)
+            ok = org.sakion.rekernel.ReKernel.xDelMonitorNet(uid);
+        else
+            ok = org.sakion.rekernel.ReKernel.delMonitorNet(uid);
+        if (ok) {
+            monitoredNetUids.remove(uid);
+        }
+        return ok;
     }
 
     public static void stop() {
@@ -85,6 +100,7 @@ public class ReKernel {
         } catch (Throwable ignored) {
         }
         currentCategory = null;
+        monitoredNetUids.clear();
     }
 
     public static void start(ClassLoader classLoader, Runnable onConnected) {
@@ -234,23 +250,55 @@ public class ReKernel {
         io.github.adkimsm.cirno.services.StatusBinderHub.setSignal(AVAILABLE_REKERNEL, value);
     }
 
+    public static void syncMonitorNetApps() {
+        if (!isRunning()) {
+            return;
+        }
+        Handlers.rekernel.post(ReKernel::syncMonitorNetAppsOnHandler);
+    }
+
     private static void restoreMonitorNetApps() {
-        Handlers.rekernel.postDelayed(() -> {
-            Set<String> apps = GlobalVars.applicationSettings != null
-                    ? GlobalVars.applicationSettings.networkMessageApps : null;
-            if (apps != null) {
-                for (String key : apps) {
-                    String[] parts = key.split("#");
-                    if (parts.length < 1) continue;
-                    String pkg = parts[0];
-                    int userId = parts.length > 1 ? StringUtils.StringToInteger(parts[1]) : 0;
-                    AppRecord record = AppService.get(pkg, userId);
-                    if (record != null) {
-                        monitorNet(record.getUid());
-                    }
+        Handlers.rekernel.postDelayed(ReKernel::syncMonitorNetAppsOnHandler, 10_000L);
+    }
+
+    private static void syncMonitorNetAppsOnHandler() {
+        if (!isRunning()) {
+            return;
+        }
+        Set<String> apps = GlobalVars.applicationSettings != null
+                ? GlobalVars.applicationSettings.networkMessageApps : null;
+        Set<Integer> desiredUids = new HashSet<>();
+        if (apps != null) {
+            for (String key : new ArrayList<>(apps)) {
+                if (key == null || key.isEmpty()) continue;
+                String[] parts = key.split("#");
+                if (parts.length < 1 || parts[0].isEmpty()) continue;
+                String pkg = parts[0];
+                int userId = parts.length > 1 ? StringUtils.StringToInteger(parts[1]) : 0;
+                AppRecord record = AppService.get(pkg, userId);
+                if (record != null) {
+                    desiredUids.add(record.getUid());
                 }
             }
-        }, 10_000L);
+        }
+        reconcileMonitoredUids(monitoredNetUids, desiredUids, ReKernel::monitorNet, ReKernel::delMonitorNet);
+    }
+
+    static void reconcileMonitoredUids(
+            Set<Integer> monitored,
+            Set<Integer> desired,
+            IntPredicate addMonitor,
+            IntPredicate delMonitor) {
+        for (int uid : desired) {
+            if (!monitored.contains(uid)) {
+                addMonitor.test(uid);
+            }
+        }
+        for (int uid : new ArrayList<>(monitored)) {
+            if (!desired.contains(uid)) {
+                delMonitor.test(uid);
+            }
+        }
     }
 
     private static void addAvailableReKernel(String type) {
@@ -412,6 +460,7 @@ public class ReKernel {
             boolean wasActive = currentCategory == category;
             if (wasActive) {
                 currentCategory = null;
+                monitoredNetUids.clear();
             }
             Log.w("ReKernel连接已断开, protocol=" + category);
             if (category == Category.eBPF) {
