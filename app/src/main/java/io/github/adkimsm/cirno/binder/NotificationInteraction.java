@@ -74,6 +74,9 @@ final class NotificationInteraction {
         Object[] resolveArgs = Build.VERSION.SDK_INT < 34
                 ? new Object[]{Intent.class, String.class, int.class, int.class, int.class}
                 : new Object[]{Intent.class, String.class, int.class, int.class, int.class, int.class};
+        // Android 17 QPR2 widens flags to long. callMethod widens the int argument.
+        if (Build.VERSION.SDK_INT >= 37 && CakeReflection.findMethodExactIfExists(
+                supervisor.getClass(), "resolveIntent", resolveArgs) == null) resolveArgs[3] = long.class;
         require(supervisor.getClass(), "resolveIntent", ResolveInfo.class, resolveArgs);
         require(amInternal.getClass(), "getActivityInfoForUser", ActivityInfo.class, ActivityInfo.class, int.class);
         Object controller = CakeReflection.getObjectField(ams, "mPendingIntentController");
