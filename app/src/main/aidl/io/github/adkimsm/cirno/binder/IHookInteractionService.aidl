@@ -8,4 +8,5 @@ interface IHookInteractionService {
     void finish(IBinder session, IBinder operation, int outcome);
     Bundle getAttemptResult(IBinder session, IBinder attempt);
     Bundle reportCapabilities(IBinder session, int capabilities);
+    void reportHookAudit(IBinder session, String auditJsonl, boolean append);
 }

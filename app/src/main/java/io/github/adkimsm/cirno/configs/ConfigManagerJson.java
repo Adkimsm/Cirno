@@ -55,6 +55,10 @@ public class ConfigManagerJson {
                 "[ ! -e " + GlobalVars.LOG_DIR + "/current.log ] || chmod 0660 " + GlobalVars.LOG_DIR + "/current.log",
                 "[ ! -e " + GlobalVars.LOG_DIR + "/last.log ] || chown system:system " + GlobalVars.LOG_DIR + "/last.log",
                 "[ ! -e " + GlobalVars.LOG_DIR + "/last.log ] || chmod 0660 " + GlobalVars.LOG_DIR + "/last.log",
+                "[ ! -e " + GlobalVars.LOG_DIR + "/hook_audit_system_server.jsonl ] || chown system:system " + GlobalVars.LOG_DIR + "/hook_audit_system_server.jsonl",
+                "[ ! -e " + GlobalVars.LOG_DIR + "/hook_audit_system_server.jsonl ] || chmod 0660 " + GlobalVars.LOG_DIR + "/hook_audit_system_server.jsonl",
+                "[ ! -e " + GlobalVars.LOG_DIR + "/hook_audit_systemui.jsonl ] || chown system:system " + GlobalVars.LOG_DIR + "/hook_audit_systemui.jsonl",
+                "[ ! -e " + GlobalVars.LOG_DIR + "/hook_audit_systemui.jsonl ] || chmod 0660 " + GlobalVars.LOG_DIR + "/hook_audit_systemui.jsonl",
                 "restorecon -R " + GlobalVars.CONFIG_DIR + " >/dev/null 2>&1 || true"
         ).exec();
     }

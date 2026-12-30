@@ -108,6 +108,9 @@
   <string name="scroll_to_bottom">Scroll to bottom</string>
   <string name="export_log">Export Logs</string>
   <string name="export_log_requires_debug">Exporting logs requires setting the log level to Debug</string>
+  <string name="export_log_empty">Log file is empty or does not exist</string>
+  <string name="export_log_share_title">Share logs</string>
+  <string name="export_log_in_progress">Packaging logs…</string>
   <string name="export_log_failed">Failed to export logs: %1$s</string>
   <string name="system_fingerprint">System Fingerprint</string>
   <string name="hook_type">Hook Type</string>

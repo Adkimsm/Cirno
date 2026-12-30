@@ -1,5 +1,6 @@
 package io.github.adkimsm.cirno.master;
 
+import io.github.adkimsm.cirno.framework.HookAuditStore;
 import io.github.adkimsm.cirno.hooks.systemui.NotificationInteractionHook;
 
 public class SystemUIHooks {
@@ -8,6 +9,7 @@ public class SystemUIHooks {
 
     public static void start(ClassLoader classLoader) {
         if (android.os.Build.VERSION.SDK_INT < 31) return;
+        HookAuditStore.beginSystemUiSession();
         io.github.adkimsm.cirno.hooks.systemui.SystemUiInteractionClient.start();
         notifications = new NotificationInteractionHook(classLoader);
         notifications.install();
@@ -33,5 +35,6 @@ public class SystemUIHooks {
             notifications.unhook();
             notifications = null;
         }
+        HookAuditStore.stopSession();
     }
 }

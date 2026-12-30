@@ -12,6 +12,7 @@ import android.os.SystemClock;
 
 import io.github.adkimsm.cirno.binder.IHookInteractionService;
 import io.github.adkimsm.cirno.binder.InteractionProtocol;
+import io.github.adkimsm.cirno.framework.HookAuditStore;
 
 /** SystemUI has one server session, shared by notification and tile sources. */
 public final class SystemUiInteractionClient {
@@ -90,8 +91,21 @@ public final class SystemUiInteractionClient {
             Bundle reported = api.reportCapabilities(token, installedSources);
             if (reported == null || reported.getInt(InteractionProtocol.STATUS, -1) != InteractionProtocol.READY
                     || reported.getLong(InteractionProtocol.SERVER_EPOCH) != hello.getLong(InteractionProtocol.SERVER_EPOCH)) return null;
+            flushHookAuditQuietly(api, token);
         }
         return (current.capabilities() & capability) == capability ? current : null;
+    }
+
+    private static void flushHookAuditQuietly(IHookInteractionService api, IBinder token) {
+        HookAuditStore.PendingBatch batch = HookAuditStore.peekPendingForSystemUi();
+        if (batch == null) return;
+        try {
+            if (InteractionProtocol.reportHookAudit(api, token, batch.payload, batch.append)) {
+                HookAuditStore.ackPendingForSystemUi(batch);
+            }
+        } catch (Throwable ignored) {
+            // Audit flushing must never disrupt SystemUI interaction handshakes.
+        }
     }
 
     public static synchronized void stop() {

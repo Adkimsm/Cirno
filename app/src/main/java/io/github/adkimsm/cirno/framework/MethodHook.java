@@ -16,6 +16,7 @@ public abstract class MethodHook {
     protected static final int ANY_VERSION = -1;
     protected final ClassLoader classLoader;
 
+    private final int auditId = HookAuditStore.nextHookId();
     private final Object stateLock = new Object();
     private final List<XposedInterface.HookHandle> handles = new ArrayList<>();
     private final Set<Object> activeTargets = new HashSet<>();
@@ -45,25 +46,30 @@ public abstract class MethodHook {
         }
 
         HookTarget[] targets;
+        String hookClass = getClass().getSimpleName();
         try {
             targets = getTargets();
         } catch (Throwable throwable) {
-            reportError(getClass().getSimpleName() + " getTargets 失败", throwable);
+            HookAuditStore.recordFailed(auditId, hookClass, hookClass, null,
+                    "get_targets", HookAuditStore.formatThrowable(throwable), isIgnoreError());
+            reportError(hookClass + " getTargets 失败", throwable);
             return;
         }
 
         if (targets == null || targets.length == 0) {
-            Log.d(getClass().getSimpleName() + " 没有可安装目标");
+            Log.d(hookClass + " 没有可安装目标");
             return;
         }
 
         List<XposedInterface.HookHandle> installedHandles = new ArrayList<>();
+        List<HookedEntry> installedEntries = new ArrayList<>();
         InstallPolicy policy = getInstallPolicy();
+        List<String> pendingNotFound = policy == InstallPolicy.FIRST_SUCCESS ? new ArrayList<>() : null;
         for (HookTarget target : targets) {
             if (target == null)
                 continue;
             int before = installedHandles.size();
-            installTarget(target, installedHandles);
+            installTarget(target, installedHandles, installedEntries, pendingNotFound);
             if (policy == InstallPolicy.FIRST_SUCCESS && installedHandles.size() > before)
                 break;
         }
@@ -82,9 +88,19 @@ public abstract class MethodHook {
             return;
         }
 
+        for (HookedEntry entry : installedEntries) {
+            HookAuditStore.recordHooked(auditId, hookClass, entry.target, entry.signature, false);
+        }
+
         if (!hooked) {
+            if (pendingNotFound != null) {
+                for (String missingTarget : pendingNotFound) {
+                    HookAuditStore.recordFailed(auditId, hookClass, missingTarget, null,
+                            "not_found", "target not found", isIgnoreError());
+                }
+            }
             if (!isIgnoreError())
-                Log.e(getClass().getSimpleName() + " 没有成功安装任何目标");
+                Log.e(hookClass + " 没有成功安装任何目标");
             return;
         }
 
@@ -107,6 +123,10 @@ public abstract class MethodHook {
             handles.clear();
             activeTargets.clear();
             hooked = false;
+        }
+
+        if (!snapshot.isEmpty()) {
+            HookAuditStore.recordUnhooked(auditId);
         }
 
         try {
@@ -187,10 +207,15 @@ public abstract class MethodHook {
             handle = exceptionMode == null ? CakeHooker.hook(executable, callback)
                     : CakeHooker.hook(executable, (CakeHooker.ReplacementCallback) callback, exceptionMode);
         } catch (Throwable throwable) {
+            HookAuditStore.recordFailed(auditId, getClass().getSimpleName(),
+                    HookAuditStore.formatTargetLabel(executable),
+                    HookAuditStore.formatExecutable(executable),
+                    "dynamic_register", HookAuditStore.formatThrowable(throwable), isIgnoreError());
             reportError(getClass().getSimpleName() + " 动态注册失败: " + executable, throwable);
         }
 
         boolean release = false;
+        boolean recorded = false;
         synchronized (stateLock) {
             if (handle == null || closed) {
                 activeTargets.remove(key);
@@ -198,7 +223,14 @@ public abstract class MethodHook {
             } else {
                 handles.add(handle);
                 hooked = true;
+                recorded = true;
             }
+        }
+
+        if (recorded) {
+            HookAuditStore.recordHooked(auditId, getClass().getSimpleName(),
+                    HookAuditStore.formatTargetLabel(executable),
+                    HookAuditStore.formatExecutable(executable), true);
         }
 
         if (release)
@@ -228,26 +260,41 @@ public abstract class MethodHook {
         return false;
     }
 
-    private void installTarget(HookTarget target, List<XposedInterface.HookHandle> out) {
+    private record HookedEntry(String target, String signature) {}
+
+    private void installTarget(HookTarget target, List<XposedInterface.HookHandle> out,
+                               List<HookedEntry> entriesOut, List<String> pendingNotFound) {
+        String hookClass = getClass().getSimpleName();
         List<Executable> executables;
         try {
             executables = target.resolve(classLoader);
         } catch (Throwable throwable) {
-            reportError(getClass().getSimpleName() + " 解析 " + target.label() + " 失败", throwable);
+            HookAuditStore.recordFailed(auditId, hookClass, target.label(), null,
+                    "resolve", HookAuditStore.formatThrowable(throwable), isIgnoreError());
+            reportError(hookClass + " 解析 " + target.label() + " 失败", throwable);
             return;
         }
 
         if (executables.isEmpty()) {
-            Log.d(getClass().getSimpleName() + " 未找到 " + target.label());
+            if (pendingNotFound != null) {
+                pendingNotFound.add(target.label());
+            } else {
+                HookAuditStore.recordFailed(auditId, hookClass, target.label(), null,
+                        "not_found", "target not found", isIgnoreError());
+            }
+            Log.d(hookClass + " 未找到 " + target.label());
             return;
         }
 
         for (Executable executable : executables) {
+            String signature = HookAuditStore.formatExecutable(executable);
             CakeHooker.Callback callback;
             try {
                 callback = target.callbackFor(executable);
             } catch (Throwable throwable) {
-                reportError(getClass().getSimpleName() + " 创建 callback 失败: " + target.label(), throwable);
+                HookAuditStore.recordFailed(auditId, hookClass, target.label(), signature,
+                        "callback", HookAuditStore.formatThrowable(throwable), isIgnoreError());
+                reportError(hookClass + " 创建 callback 失败: " + target.label(), throwable);
                 continue;
             }
             if (callback == null)
@@ -256,9 +303,12 @@ public abstract class MethodHook {
             try {
                 executable.setAccessible(true);
                 out.add(CakeHooker.hook(executable, callback));
+                entriesOut.add(new HookedEntry(target.label(), signature));
                 Log.i(formatHookedMessage(target.label(), executable.getParameterCount()));
             } catch (Throwable throwable) {
-                reportError(getClass().getSimpleName() + " hook 失败: " + executable, throwable);
+                HookAuditStore.recordFailed(auditId, hookClass, target.label(), signature,
+                        "hook", HookAuditStore.formatThrowable(throwable), isIgnoreError());
+                reportError(hookClass + " hook 失败: " + executable, throwable);
             }
         }
     }

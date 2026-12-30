@@ -2,6 +2,9 @@ package io.github.adkimsm.cirno.binder;
 
 import android.app.ActivityOptions;
 import android.os.Bundle;
+import android.os.IBinder;
+import android.os.Parcel;
+import android.os.RemoteException;
 
 import io.github.adkimsm.cirno.reflect.CakeReflection;
 
@@ -80,6 +83,28 @@ public final class InteractionProtocol {
         Object parsed = CakeReflection.callStaticMethod(ActivityOptions.class, "fromBundle",
                 new Class<?>[]{Bundle.class}, options);
         return parsed == null ? 0 : (int) CakeReflection.callMethod(parsed, "getPendingIntentLaunchFlags");
+    }
+
+    public static boolean reportHookAudit(IHookInteractionService api, IBinder session,
+                                          String auditJsonl, boolean append) throws RemoteException {
+        if (api == null || session == null || auditJsonl == null || auditJsonl.isEmpty()) return false;
+        Parcel data = Parcel.obtain();
+        Parcel reply = Parcel.obtain();
+        try {
+            data.writeInterfaceToken(IHookInteractionService.DESCRIPTOR);
+            data.writeStrongBinder(session);
+            data.writeString(auditJsonl);
+            data.writeInt(append ? 1 : 0);
+            // Check transact() explicitly so an older system_server ignores the new method safely.
+            boolean implemented = api.asBinder().transact(
+                    IHookInteractionService.Stub.TRANSACTION_reportHookAudit, data, reply, 0);
+            if (!implemented) return false;
+            reply.readException();
+            return true;
+        } finally {
+            data.recycle();
+            reply.recycle();
+        }
     }
 
     private InteractionProtocol() {}

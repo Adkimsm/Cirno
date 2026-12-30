@@ -23,6 +23,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+import io.github.adkimsm.cirno.framework.HookAuditStore;
 import io.github.adkimsm.cirno.hooks.android.broadcast.InteractionBroadcastHook;
 import io.github.adkimsm.cirno.hooks.android.audio.BluetoothMediaSource;
 import io.github.adkimsm.cirno.log.Log;
@@ -165,6 +166,16 @@ public final class HookInteractionService extends IHookInteractionService.Stub {
             updateReadiness();
         }
         return reply(InteractionProtocol.READY);
+    }
+
+    @Override public void reportHookAudit(IBinder session, String auditJsonl, boolean append) {
+        var snapshot = trust;
+        if (!isCurrent() || snapshot == null || auditJsonl == null || auditJsonl.isEmpty()) return;
+        int uid = Binder.getCallingUid(), pid = Binder.getCallingPid();
+        if (!hasTrustedUid(snapshot, uid)) return;
+        var owner = sessions.find(snapshot, session, identify(snapshot, uid, pid));
+        if (owner == null) return;
+        HookAuditStore.writeSystemUiAudit(auditJsonl, append);
     }
 
     public static void stopForHotReload() {

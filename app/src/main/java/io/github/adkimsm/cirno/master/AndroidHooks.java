@@ -3,6 +3,7 @@ package io.github.adkimsm.cirno.master;
 import android.os.Build;
 
 import io.github.adkimsm.cirno.configs.ConfigFileObserver;
+import io.github.adkimsm.cirno.framework.HookAuditStore;
 import io.github.adkimsm.cirno.framework.MethodHook;
 import io.github.adkimsm.cirno.handlers.NotificationExemptionHandler;
 import io.github.adkimsm.cirno.hooks.android.activity.ActivityManagerServiceHook;
@@ -145,6 +146,7 @@ public class AndroidHooks {
     }
 
     public static void start(ClassLoader classLoader) {
+        HookAuditStore.beginSystemServerSession();
         BackgroundStartRuntime.beginInstallation();
         runtimeRecovered = false;
         AudioPlaybackEvidence.start();
@@ -367,6 +369,7 @@ public class AndroidHooks {
         MonitorBinderHub.stopForHotReload();
         NkBinderService.stop();
         ReKernel.stop();
+        HookAuditStore.stopSession();
         Handlers.shutdownForHotReload();
         BackgroundStartRuntime.markStopped(backgroundStartEpoch);
     }

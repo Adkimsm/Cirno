@@ -253,9 +253,84 @@ object XposedServiceStatus {
         }
     }
 
+    fun captureDiagnosticSnapshot(): XposedDiagnosticSnapshot {
+        val status = mutableState.value
+        val service = currentService
+        if (service == null) {
+            return XposedDiagnosticSnapshot(
+                active = status.active,
+                frameworkName = status.frameworkName,
+                frameworkVersion = status.frameworkVersion,
+                frameworkVersionCode = null,
+                apiVersion = status.apiVersion,
+                frameworkProperties = null,
+                frameworkPropertyFlags = emptyList(),
+                scope = status.scope,
+                missingRequiredScopes = status.missingRequiredScopes,
+                supportsXposedApi = status.supportsXposedApi,
+                supportsHotReload = status.supportsHotReload,
+                runningTargetsSupported = status.supportsHotReload,
+                runningTargets = null,
+                runningTargetsError = if (status.active) "XposedService reference unavailable" else null,
+            )
+        }
+
+        val apiVersion = runCatching { service.apiVersion }.getOrDefault(status.apiVersion)
+        val frameworkName = runCatching { service.frameworkName }.getOrDefault(status.frameworkName)
+        val frameworkVersion = runCatching { service.frameworkVersion }.getOrDefault(status.frameworkVersion)
+        val frameworkVersionCode = runCatching { service.frameworkVersionCode }.getOrNull()
+        val frameworkProperties = runCatching { service.frameworkProperties }.getOrNull()
+        val scope = runCatching { service.scope }.getOrDefault(status.scope)
+        val missingRequiredScopes = REQUIRED_SCOPES.filterNot { it in scope }
+        val supportsHotReload = apiVersion >= API_HOT_RELOAD
+
+        var runningTargets: List<RunningTargetInfo>? = null
+        var runningTargetsError: String? = null
+        if (supportsHotReload) {
+            runCatching {
+                service.runningTargets.map { target ->
+                    RunningTargetInfo(
+                        processName = target.processName,
+                        uid = target.uid,
+                        pid = target.pid,
+                        state = target.state.name,
+                        loadedVersionCode = target.loadedVersionCode,
+                    )
+                }
+            }.onSuccess {
+                runningTargets = it
+            }.onFailure { throwable ->
+                runningTargetsError = throwable.message ?: throwable.javaClass.simpleName
+            }
+        }
+
+        return XposedDiagnosticSnapshot(
+            active = true,
+            frameworkName = frameworkName,
+            frameworkVersion = frameworkVersion,
+            frameworkVersionCode = frameworkVersionCode,
+            apiVersion = apiVersion,
+            frameworkProperties = frameworkProperties,
+            frameworkPropertyFlags = frameworkProperties?.let(::parseXposedFrameworkPropertyFlags) ?: emptyList(),
+            scope = scope,
+            missingRequiredScopes = missingRequiredScopes,
+            supportsXposedApi = apiVersion >= API_MIN_SUPPORTED,
+            supportsHotReload = supportsHotReload,
+            runningTargetsSupported = supportsHotReload,
+            runningTargets = runningTargets,
+            runningTargetsError = runningTargetsError,
+        )
+    }
+
     private fun formatTarget(target: HookedTarget): String {
         return "${target.processName} (pid=${target.pid}, state=${target.state})"
     }
+}
+
+internal fun parseXposedFrameworkPropertyFlags(properties: Long): List<String> = buildList {
+    if ((properties and XposedService.PROP_CAP_SYSTEM) != 0L) add("PROP_CAP_SYSTEM")
+    if ((properties and XposedService.PROP_CAP_REMOTE) != 0L) add("PROP_CAP_REMOTE")
+    if ((properties and XposedService.PROP_RT_API_PROTECTION) != 0L) add("PROP_RT_API_PROTECTION")
 }
 
 data class ModuleStatus(
@@ -277,4 +352,29 @@ data class HotReloadOutcome(
     val targetCount: Int = 0,
     val results: List<String> = emptyList(),
     val error: String? = null,
+)
+
+data class RunningTargetInfo(
+    val processName: String,
+    val uid: Int,
+    val pid: Int,
+    val state: String,
+    val loadedVersionCode: Long,
+)
+
+data class XposedDiagnosticSnapshot(
+    val active: Boolean,
+    val frameworkName: String,
+    val frameworkVersion: String,
+    val frameworkVersionCode: Long?,
+    val apiVersion: Int,
+    val frameworkProperties: Long?,
+    val frameworkPropertyFlags: List<String>,
+    val scope: List<String>,
+    val missingRequiredScopes: List<String>,
+    val supportsXposedApi: Boolean,
+    val supportsHotReload: Boolean,
+    val runningTargetsSupported: Boolean,
+    val runningTargets: List<RunningTargetInfo>?,
+    val runningTargetsError: String? = null,
 )
