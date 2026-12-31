@@ -45,7 +45,10 @@ public final class CakeReflection {
     private CakeReflection() {
     }
 
-    private static final ConcurrentHashMap<MemberCacheKey.Field, Optional<Field>> fieldCache = new ConcurrentHashMap<>();
+    private static final Object MISSING_MEMBER = new Object();
+    private static final Class<?>[] EMPTY_CLASSES = new Class<?>[0];
+    private static final ConcurrentHashMap<Class<?>, ConcurrentHashMap<String, Object>> fieldCache = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<Class<?>, ConcurrentHashMap<String, Object>> zeroArgMethodCache = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<MemberCacheKey.Method, Optional<Method>> methodCache = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<MemberCacheKey.Constructor, Optional<Constructor<?>>> constructorCache = new ConcurrentHashMap<>();
     private static final WeakHashMap<Object, HashMap<String, Object>> additionalFields = new WeakHashMap<>();
@@ -103,30 +106,6 @@ public final class CakeReflection {
                 } else {
                     return str;
                 }
-            }
-        }
-
-        static final class Field extends MemberCacheKey {
-            private final Class<?> clazz;
-            private final String name;
-
-            public Field(Class<?> clazz, String name) {
-                super(Objects.hash(clazz, name));
-                this.clazz = clazz;
-                this.name = name;
-            }
-
-            @Override
-            public boolean equals(Object o) {
-                if (this == o) return true;
-                if (!(o instanceof Field field)) return false;
-                return Objects.equals(clazz, field.clazz) && Objects.equals(name, field.name);
-            }
-
-            @NonNull
-            @Override
-            public String toString() {
-                return clazz.getName() + "#" + name;
             }
         }
 
@@ -216,17 +195,11 @@ public final class CakeReflection {
      * @throws NoSuchFieldError In case the field was not found.
      */
     public static Field findField(Class<?> clazz, String fieldName) {
-        var key = new MemberCacheKey.Field(clazz, fieldName);
-
-        return fieldCache.computeIfAbsent(key, k -> {
-            try {
-                Field newField = findFieldRecursiveImpl(k.clazz, k.name);
-                newField.setAccessible(true);
-                return Optional.of(newField);
-            } catch (NoSuchFieldException e) {
-                return Optional.empty();
-            }
-        }).orElseThrow(() -> new NoSuchFieldError(key.toString()));
+        Field field = findFieldOrNull(clazz, fieldName);
+        if (field == null) {
+            throw new NoSuchFieldError(clazz.getName() + "#" + fieldName);
+        }
+        return field;
     }
 
     /**
@@ -238,9 +211,25 @@ public final class CakeReflection {
      * @return A reference to the field, or {@code null} if it doesn't exist.
      */
     public static Field findFieldIfExists(Class<?> clazz, String fieldName) {
+        return findFieldOrNull(clazz, fieldName);
+    }
+
+    private static Field findFieldOrNull(Class<?> clazz, String fieldName) {
+        ConcurrentHashMap<String, Object> classFields = fieldCache.get(clazz);
+        if (classFields == null) {
+            classFields = fieldCache.computeIfAbsent(clazz, ignored -> new ConcurrentHashMap<>());
+        }
+        Object cached = classFields.get(fieldName);
+        if (cached != null) {
+            return cached == MISSING_MEMBER ? null : (Field) cached;
+        }
         try {
-            return findField(clazz, fieldName);
-        } catch (NoSuchFieldError e) {
+            Field newField = findFieldRecursiveImpl(clazz, fieldName);
+            newField.setAccessible(true);
+            Object existing = classFields.putIfAbsent(fieldName, newField);
+            return existing != null && existing != MISSING_MEMBER ? (Field) existing : newField;
+        } catch (NoSuchFieldException e) {
+            classFields.putIfAbsent(fieldName, MISSING_MEMBER);
             return null;
         }
     }
@@ -447,6 +436,25 @@ public final class CakeReflection {
      * 每次 callMethod（如网速轮询、冻结状态广播）都要构造并填栈一个 NoSuchMethodError，纯热路径开销。
      */
     private static Method findMethodExactOrNull(Class<?> clazz, String methodName, Class<?>... parameterTypes) {
+        if (parameterTypes.length == 0) {
+            ConcurrentHashMap<String, Object> classMethods = zeroArgMethodCache.get(clazz);
+            if (classMethods == null) {
+                classMethods = zeroArgMethodCache.computeIfAbsent(clazz, ignored -> new ConcurrentHashMap<>());
+            }
+            Object cached = classMethods.get(methodName);
+            if (cached != null) {
+                return cached == MISSING_MEMBER ? null : (Method) cached;
+            }
+            try {
+                Method method = clazz.getDeclaredMethod(methodName);
+                method.setAccessible(true);
+                Object existing = classMethods.putIfAbsent(methodName, method);
+                return existing != null && existing != MISSING_MEMBER ? (Method) existing : method;
+            } catch (NoSuchMethodException e) {
+                classMethods.putIfAbsent(methodName, MISSING_MEMBER);
+                return null;
+            }
+        }
         var key = new MemberCacheKey.Method(clazz, methodName, parameterTypes, true);
 
         return methodCache.computeIfAbsent(key, k -> {
@@ -589,6 +597,9 @@ public final class CakeReflection {
      * Returns an array with the classes of the given objects.
      */
     public static Class<?>[] getParameterTypes(Object... args) {
+        if (args.length == 0) {
+            return EMPTY_CLASSES;
+        }
         Class<?>[] clazzes = new Class<?>[args.length];
         for (int i = 0; i < args.length; i++) {
             clazzes[i] = (args[i] != null) ? args[i].getClass() : null;
