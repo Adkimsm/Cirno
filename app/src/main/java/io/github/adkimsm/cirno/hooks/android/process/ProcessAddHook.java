@@ -23,7 +23,7 @@ public class ProcessAddHook extends MethodHook {
         HookTarget addProcessName = HookTarget.method("com.android.server.am.ProcessList", "addProcessNameLocked", new Object[]{"com.android.server.am.ProcessRecord"}, new CakeHooker.Callback() {
             @Override
             public void call(CakeHooker.AfterHookCallback callback) {
-                Object record = callback.getArgs()[0];
+                Object record = callback.getArg(0);
                 if (record == null)
                     return;
                 ProcessRecord processRecord = ProcessService.addProcessRecord(record);
@@ -47,7 +47,12 @@ public class ProcessAddHook extends MethodHook {
                     HookTarget.method("com.android.server.am.ProcessRecord", "setPid", new Object[]{int.class},
                             new CakeHooker.Callback() {
                         @Override public void call(CakeHooker.AfterHookCallback callback) {
-                            if (callback.throwable != null || !AppConfigs.hasAnyNetworkSpeedApps()) return;
+                            if (callback.throwable != null) return;
+                            int pid = (int) callback.getArg(0);
+                            if (pid > 0) {
+                                ProcessService.indexPid(callback.getThisObject(), pid);
+                            }
+                            if (!AppConfigs.hasAnyNetworkSpeedApps()) return;
                             ProcessRecord process = ProcessService.getProcessRecord(callback.getThisObject());
                             if (process != null && process.getSystemRecord() == callback.getThisObject())
                                 NetworkSpeedMonitor.onProcessesChanged(process.peekAppRecord());
@@ -59,7 +64,7 @@ public class ProcessAddHook extends MethodHook {
                 HookTarget.method("com.android.server.am.ActivityManagerService", "addPidLocked",
                         new Object[]{"com.android.server.am.ProcessRecord"}, new CakeHooker.Callback() {
                     @Override public void call(CakeHooker.AfterHookCallback callback) {
-                        if (callback.throwable == null) ProcessService.onPidMapped(callback.getArgs()[0]);
+                        if (callback.throwable == null) ProcessService.onPidMapped(callback.getArg(0));
                     }
                 })
         };

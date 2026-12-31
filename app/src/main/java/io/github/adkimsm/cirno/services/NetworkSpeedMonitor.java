@@ -3,6 +3,7 @@ package io.github.adkimsm.cirno.services;
 import android.os.IBinder;
 import android.os.SystemClock;
 
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
@@ -27,6 +28,10 @@ public final class NetworkSpeedMonitor {
     private final Map<Integer, Sample> samples = new HashMap<>();
     private IBinder netStats;
     private Method readMethod;
+    private Method statsSizeMethod;
+    private Method statsGetValuesMethod;
+    private Field entryRxBytesField;
+    private Field entryTxBytesField;
 
     public static synchronized void init() {
         if (current == null) current = new NetworkSpeedMonitor();
@@ -189,12 +194,25 @@ public final class NetworkSpeedMonitor {
         }
         Object stats = readMethod.invoke(netStats, uid, null, -1);
         long totalRx = 0, totalTx = 0;
-        int size = (int) CakeReflection.callMethod(stats, "size");
+        if (statsSizeMethod == null) {
+            statsSizeMethod = CakeReflection.findMethodExact(stats.getClass(), "size");
+        }
+        int size = (int) statsSizeMethod.invoke(stats);
         Object entry = null;
         for (int i = 0; i < size; i++) {
-            entry = CakeReflection.callMethod(stats, "getValues", i, entry);
-            totalRx += (long) CakeReflection.getObjectField(entry, "rxBytes");
-            totalTx += (long) CakeReflection.getObjectField(entry, "txBytes");
+            if (statsGetValuesMethod != null) {
+                entry = statsGetValuesMethod.invoke(stats, i, entry);
+            } else {
+                Method getValues = CakeReflection.findMethodBestMatch(stats.getClass(), "getValues", i, entry);
+                statsGetValuesMethod = getValues;
+                entry = getValues.invoke(stats, i, entry);
+            }
+            if (entryRxBytesField == null || entryTxBytesField == null) {
+                entryRxBytesField = CakeReflection.findField(entry.getClass(), "rxBytes");
+                entryTxBytesField = CakeReflection.findField(entry.getClass(), "txBytes");
+            }
+            totalRx += entryRxBytesField.getLong(entry);
+            totalTx += entryTxBytesField.getLong(entry);
         }
         return new long[]{totalRx, totalTx};
     }

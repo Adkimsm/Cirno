@@ -31,41 +31,37 @@ public class ContentProviderAcquireHook extends MethodHook {
                 int.class,
                 boolean.class,
                 String.class,
-                long.class), new CakeHooker.Callback() {
-            @Override
-            public void call(CakeHooker.AfterHookCallback callback) {
-                if (callback.throwable != null)
+                long.class), CakeHooker.after(callback -> {
+            if (callback.throwable != null)
+                return;
+
+            try {
+                if (!(callback.getArg(1) instanceof ProviderInfo providerInfo)
+                        || providerInfo.applicationInfo == null)
                     return;
 
-                try {
-                    Object[] args = callback.getArgs();
-                    if (!(args[1] instanceof ProviderInfo providerInfo)
-                            || providerInfo.applicationInfo == null)
-                        return;
+                int callingUid = (int) callback.getArg(2);
+                int targetUid = providerInfo.applicationInfo.uid;
+                if (callingUid < 0 || targetUid < 0 || callingUid == targetUid)
+                    return;
 
-                    int callingUid = (int) args[2];
-                    int targetUid = providerInfo.applicationInfo.uid;
-                    if (callingUid < 0 || targetUid < 0 || callingUid == targetUid)
-                        return;
+                String authority = providerInfo.authority;
+                if (authority == null || authority.isEmpty())
+                    authority = (String) callback.getArg(5);
 
-                    String authority = providerInfo.authority;
-                    if (authority == null || authority.isEmpty())
-                        authority = (String) args[5];
+                for (AppRecord appRecord : AppService.getByUid(targetUid)) {
+                    if (appRecord == null || !appRecord.isFrozen())
+                        continue;
 
-                    for (AppRecord appRecord : AppService.getByUid(targetUid)) {
-                        if (appRecord == null || !appRecord.isFrozen())
-                            continue;
-
-                        FreezerService.temporaryUnfreezeIfNeed(
-                                appRecord,
-                                "ContentProvider(" + authority + ", from_uid=" + callingUid + ")",
-                                TEMP_UNFREEZE_INTERVAL_MS);
-                    }
-                } catch (Throwable throwable) {
-                    Log.e("ContentProvider 获取处理失败", throwable);
+                    FreezerService.temporaryUnfreezeIfNeed(
+                            appRecord,
+                            "ContentProvider(" + authority + ", from_uid=" + callingUid + ")",
+                            TEMP_UNFREEZE_INTERVAL_MS);
                 }
+            } catch (Throwable throwable) {
+                Log.e("ContentProvider 获取处理失败", throwable);
             }
-        })
+        }))
         };
     }
 

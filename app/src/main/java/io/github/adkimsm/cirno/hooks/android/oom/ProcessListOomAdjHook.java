@@ -1,5 +1,6 @@
 package io.github.adkimsm.cirno.hooks.android.oom;
 
+import io.github.adkimsm.cirno.configs.checkers.AppConfigs;
 import io.github.adkimsm.cirno.framework.HookTarget;
 import io.github.adkimsm.cirno.framework.MethodHook;
 import io.github.adkimsm.cirno.reflect.CakeHooker;
@@ -27,16 +28,15 @@ public class ProcessListOomAdjHook extends MethodHook {
     }
 
     private CakeHooker.Callback targetCallback() {
-        return new CakeHooker.Callback() {
-            @Override
-            public void call(CakeHooker.AfterHookCallback callback) {
-                Object[] args = callback.getArgs();
-                if (args.length < 3 || !(args[0] instanceof Integer)) {
-                    return;
-                }
-                OomAdjService.applyForPidAsync((Integer) args[0]);
+        return CakeHooker.after(callback -> {
+            if (!AppConfigs.hasAnyBackgroundOomAdj()) {
+                return;
             }
-        };
+            if (callback.getArgCount() < 3 || !(callback.getArg(0) instanceof Integer pid)) {
+                return;
+            }
+            OomAdjService.applyForPidAsync(pid);
+        });
     }
 
     @Override

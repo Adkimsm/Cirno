@@ -3,6 +3,7 @@ package io.github.adkimsm.cirno.hooks.android.broadcast;
 import android.content.Intent;
 import android.os.Build;
 
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.List;
 
@@ -92,67 +93,75 @@ public class BroadcastSkipHook extends MethodHook {
 
     private CakeHooker.Callback targetCallback() {
         boolean samsungAndroid17 = SystemChecker.isSamsung(classLoader) && Build.VERSION.SDK_INT >= 37;
-        Class<?> broadcastFilter = samsungAndroid17 ? CakeReflection.findClassIfExists("com.android.server.am.BroadcastFilter", classLoader) : null;
-        return new CakeHooker.Callback() {
-            @Override
-            public void call(CakeHooker.AfterHookCallback callback) {
-                try {
-                    if (callback.result != null) {
-                        return;
-                    }
-
-                    Object record = callback.getArgs()[0];
-                    if (record == null) {
-                        return;
-                    }
-
-                    Intent intent = (Intent) CakeReflection.getObjectField(record, "intent");
-                    String action = intent == null ? null : intent.getAction();
-
-                    Object filter = callback.getArgs()[1];
-                    if (filter == null || (samsungAndroid17 && (broadcastFilter == null || !broadcastFilter.isInstance(filter)))) {
-                        return;
-                    }
-
-                    if (isFairMemoryBroadcast(action)) {
-                        postFairMemoryTemporaryUnfreeze(filter, action);
-                    }
-
-                    Object receiver = CakeReflection.getObjectField(filter, "receiverList");
-                    if (receiver == null) {
-                        return;
-                    }
-
-                    Object app = CakeReflection.getObjectField(receiver, "app");
-                    if (app == null) {
-                        return;
-                    }
-
-                    if (InteractionBroadcastHook.allowsRegisteredDelivery(record, filter, app, -1, false)) return;
-
-                    ProcessRecord processRecord = ProcessService.getProcessRecord(app);
-                    if (processRecord == null) {
-                        return;
-                    }
-
-                    String packageName = processRecord.getPackageName();
-                    int userId = processRecord.getUserId();
-                    if (AppConfigs.isAutostartBlocked(packageName, userId)) {
-                        callback.result = "Skipping deliver [Cirno]: autostart blocked";
-                        return;
-                    }
-
-                    if (processRecord.isFrozen()) {
-                        if (isFairMemoryBroadcast(action)) {
-                            return;
-                        }
-                        callback.result = "Skipping deliver [Cirno]: frozen process";
-                    }
-                } catch (Exception e) {
-                    Log.e("BroadcastSkipHook 处理失败", e);
+        Class<?> broadcastFilter = CakeReflection.findClassIfExists("com.android.server.am.BroadcastFilter", classLoader);
+        Class<?> broadcastRecord = CakeReflection.findClassIfExists("com.android.server.am.BroadcastRecord", classLoader);
+        Class<?> receiverList = CakeReflection.findClassIfExists("com.android.server.am.ReceiverList", classLoader);
+        Field intentField = broadcastRecord == null ? null : CakeReflection.findFieldIfExists(broadcastRecord, "intent");
+        Field receiverListField = broadcastFilter == null ? null : CakeReflection.findFieldIfExists(broadcastFilter, "receiverList");
+        Field appField = receiverList == null ? null : CakeReflection.findFieldIfExists(receiverList, "app");
+        return CakeHooker.after(callback -> {
+            try {
+                if (callback.result != null) {
+                    return;
                 }
+
+                Object record = callback.getArg(0);
+                if (record == null) {
+                    return;
+                }
+
+                Object filter = callback.getArg(1);
+                if (filter == null || (samsungAndroid17 && (broadcastFilter == null || !broadcastFilter.isInstance(filter)))) {
+                    return;
+                }
+
+                Intent intent = (Intent) (intentField != null
+                        ? intentField.get(record)
+                        : CakeReflection.getObjectField(record, "intent"));
+                String action = intent == null ? null : intent.getAction();
+
+                if (isFairMemoryBroadcast(action)) {
+                    postFairMemoryTemporaryUnfreeze(filter, action);
+                }
+
+                Object receiver = receiverListField != null
+                        ? receiverListField.get(filter)
+                        : CakeReflection.getObjectField(filter, "receiverList");
+                if (receiver == null) {
+                    return;
+                }
+
+                Object app = appField != null
+                        ? appField.get(receiver)
+                        : CakeReflection.getObjectField(receiver, "app");
+                if (app == null) {
+                    return;
+                }
+
+                if (InteractionBroadcastHook.allowsRegisteredDelivery(record, filter, app, -1, false)) return;
+
+                ProcessRecord processRecord = ProcessService.getProcessRecord(app);
+                if (processRecord == null) {
+                    return;
+                }
+
+                String packageName = processRecord.getPackageName();
+                int userId = processRecord.getUserId();
+                if (AppConfigs.isAutostartBlocked(packageName, userId)) {
+                    callback.result = "Skipping deliver [Cirno]: autostart blocked";
+                    return;
+                }
+
+                if (processRecord.isFrozen()) {
+                    if (isFairMemoryBroadcast(action)) {
+                        return;
+                    }
+                    callback.result = "Skipping deliver [Cirno]: frozen process";
+                }
+            } catch (Exception e) {
+                Log.e("BroadcastSkipHook 处理失败", e);
             }
-        };
+        });
     }
 
     @Override

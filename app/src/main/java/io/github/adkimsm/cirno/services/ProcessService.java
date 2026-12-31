@@ -1,5 +1,6 @@
 package io.github.adkimsm.cirno.services;
 
+import java.lang.reflect.Field;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -17,7 +18,10 @@ import io.github.adkimsm.cirno.virtuals.ProcessRecord;
 public class ProcessService {
     private static final String WCHAN_V2_FROZEN = "do_freezer_trap";
     private static final Map<String, Map<Integer, ProcessRecord>> PROCESS_NAME_MAP = new ConcurrentHashMap<>();
+    private static final Map<Integer, ProcessRecord> PID_MAP = new ConcurrentHashMap<>();
     private static final Object lock = new Object();
+    private static volatile Field processNameField;
+    private static volatile Field uidField;
 
     public static ProcessRecord addProcessRecord(Object record) {
         return addProcessRecord(record, true);
@@ -37,11 +41,19 @@ public class ProcessService {
             Map<Integer, ProcessRecord> records = PROCESS_NAME_MAP.computeIfAbsent(processRecord.getProcessName(), k -> new ConcurrentHashMap<>());
             oldRecord = records.put(processRecord.getRunningUid(), processRecord);
             if (oldRecord != null) {
+                int oldPid = oldRecord.getLastKnownPid();
+                if (oldPid > 0) {
+                    PID_MAP.remove(oldPid, oldRecord);
+                }
                 AppRecord oldAppRecord = oldRecord.getAppRecord();
                 if (oldAppRecord != null)
                     oldAppRecord.getProcessRecords().remove(oldRecord);
             }
             appRecord.getProcessRecords().add(processRecord);
+            int pid = processRecord.getPid();
+            if (pid > 0) {
+                PID_MAP.put(pid, processRecord);
+            }
         }
 
         attachStartProtection(processRecord);
@@ -83,9 +95,23 @@ public class ProcessService {
     public static void onPidMapped(Object record) {
         ProcessRecord process = getProcessRecord(record);
         if (process != null && process.getSystemRecord() == record) {
+            int pid = process.getPid();
+            if (pid > 0) {
+                PID_MAP.put(pid, process);
+            }
             process.ensureStartTime();
             attachStartProtection(process);
             NetworkSpeedMonitor.onProcessesChanged(process.peekAppRecord());
+        }
+    }
+
+    public static void indexPid(Object record, int pid) {
+        if (record == null || pid <= 0) {
+            return;
+        }
+        ProcessRecord process = getProcessRecord(record);
+        if (process != null && process.getSystemRecord() == record) {
+            PID_MAP.put(pid, process);
         }
     }
 
@@ -113,6 +139,7 @@ public class ProcessService {
 
             synchronized (lock) {
                 PROCESS_NAME_MAP.clear();
+                PID_MAP.clear();
                 AppService.clearRecords();
             }
 
@@ -211,6 +238,9 @@ public class ProcessService {
             shouldThaw = processRecord.isFrozen();
             thawUid = processRecord.getRunningUid();
             thawPid = processRecord.getLastKnownPid();
+            if (thawPid > 0) {
+                PID_MAP.remove(thawPid, processRecord);
+            }
             thawStartTime = processRecord.getStartTime();
             thawMode = processRecord.getFrozenMode();
             thawPath = processRecord.getFrozenPath();
@@ -272,11 +302,20 @@ public class ProcessService {
     public static ProcessRecord getProcessRecord(Object record) {
         if (record == null)
             return null;
-        // 广播分发等热路径高频调用：直接反射读两个字段做 map 查询，
+        // 广播分发等热路径高频调用：直接用缓存 Field 读两个字段做 map 查询，
         // 不再构造完整 ProcessRecord 包装（旧实现每次 4 次反射 + AppService 查询）
         try {
-            String processName = (String) CakeReflection.getObjectField(record, "processName");
-            int uid = CakeReflection.getIntField(record, "uid");
+            Field nameField = processNameField;
+            Field idField = uidField;
+            if (nameField == null || idField == null) {
+                Class<?> clazz = record.getClass();
+                nameField = CakeReflection.findField(clazz, "processName");
+                idField = CakeReflection.findField(clazz, "uid");
+                processNameField = nameField;
+                uidField = idField;
+            }
+            String processName = (String) nameField.get(record);
+            int uid = idField.getInt(record);
             return getProcessRecord(processName, uid);
         } catch (Throwable e) {
             Diagnostics.warn("进程缓存身份读取失败", e);
@@ -294,12 +333,25 @@ public class ProcessService {
     }
 
     public static ProcessRecord getProcessRecordByPid(int pid) {
+        if (pid <= 0) {
+            return null;
+        }
+        ProcessRecord cached = PID_MAP.get(pid);
+        if (cached != null) {
+            if (cached.getPid() == pid) {
+                return cached;
+            }
+            PID_MAP.remove(pid, cached);
+        }
         ProcessRecord processRecord;
         Object mPidsSelfLocked = ActivityManagerService.getPidsSelfLocked();
         if (mPidsSelfLocked == null)
             return null;
         synchronized (mPidsSelfLocked) {
             processRecord = getProcessRecord(CakeReflection.callMethod(mPidsSelfLocked, "get", pid));
+        }
+        if (processRecord != null && processRecord.getPid() == pid) {
+            PID_MAP.put(pid, processRecord);
         }
         return processRecord;
     }

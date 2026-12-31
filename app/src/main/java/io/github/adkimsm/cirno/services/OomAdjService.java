@@ -2,6 +2,7 @@ package io.github.adkimsm.cirno.services;
 
 import android.os.Handler;
 
+import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
 
 import io.github.adkimsm.cirno.configs.checkers.AppConfigs;
@@ -15,9 +16,13 @@ public class OomAdjService {
     private static final int LMK_PROCPRIO = 1;
     private static final Handler handler = Handlers.makeHandlerBackground("OomAdj");
     private static volatile Class<?> processListClass;
+    private static volatile Method writeLmkdMethod;
 
     public static void init(ClassLoader classLoader) {
-        processListClass = CakeReflection.findClassIfExists("com.android.server.am.ProcessList", classLoader);
+        Class<?> clazz = CakeReflection.findClassIfExists("com.android.server.am.ProcessList", classLoader);
+        processListClass = clazz;
+        writeLmkdMethod = clazz == null ? null : CakeReflection.findMethodExactIfExists(
+                clazz, "writeLmkd", ByteBuffer.class, ByteBuffer.class);
     }
 
     public static void applyForAppAsync(AppRecord appRecord) {
@@ -89,13 +94,16 @@ public class OomAdjService {
         buffer.putInt(uid);
         buffer.putInt(adj);
         try {
-            Object result = CakeReflection.callStaticMethod(
-                    clazz,
-                    "writeLmkd",
-                    new Class[]{ByteBuffer.class, ByteBuffer.class},
-                    buffer,
-                    null
-            );
+            Method method = writeLmkdMethod;
+            Object result = method != null
+                    ? method.invoke(null, buffer, null)
+                    : CakeReflection.callStaticMethod(
+                            clazz,
+                            "writeLmkd",
+                            new Class[]{ByteBuffer.class, ByteBuffer.class},
+                            buffer,
+                            null
+                    );
             return Boolean.TRUE.equals(result);
         } catch (Throwable e) {
             Log.w("OomAdjService: writeLmkd failed for pid=" + pid + ": " + e.getMessage());

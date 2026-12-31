@@ -79,50 +79,47 @@ public class AutostartBlockHook extends MethodHook {
     }
 
     private CakeHooker.Callback targetCallback() {
-        return new CakeHooker.Callback() {
-            @Override
-            public void call(CakeHooker.AfterHookCallback callback) {
-                try {
-                    if (callback.result == null) return;
+        final int userIdIndex = getUserIdIndex();
+        final int intentIndex = Build.VERSION.SDK_INT >= 33 ? 1 : 0;
+        return CakeHooker.after(callback -> {
+            try {
+                if (callback.result == null || !AppConfigs.hasAnyAutostartBlocked()) return;
 
-                    Object[] args = callback.getArgs();
-                    int userIdIndex = getUserIdIndex();
-                    int intentIndex = Build.VERSION.SDK_INT >= 33 ? 1 : 0;
-                    if (PREPARATION_QUERY.get() != null && PREPARATION_QUERY.get() == args[intentIndex]) return;
-                    int userId = (int) args[userIdIndex];
+                Intent queryIntent = (Intent) callback.getArg(intentIndex);
+                if (PREPARATION_QUERY.get() != null && PREPARATION_QUERY.get() == queryIntent) return;
+                int userId = (int) callback.getArg(userIdIndex);
 
-                    List<?> list = (List<?>) callback.result;
-                    if (list == null || list.isEmpty()) return;
+                List<?> list = (List<?>) callback.result;
+                if (list == null || list.isEmpty()) return;
 
-                    List<ResolveInfo> filtered = null;
-                    for (int i = 0; i < list.size(); i++) {
-                        ResolveInfo info = (ResolveInfo) list.get(i);
-                        String pkg = (info.activityInfo != null) ? info.activityInfo.packageName : null;
-                        if (pkg != null && AppConfigs.isAutostartBlocked(pkg, userId)
-                                && !InteractionBroadcastHook.allowsQuery((Intent) args[intentIndex], (String) args[intentIndex + 1],
-                                        userId, info.activityInfo)) {
-                            if (LOGGED_BLOCKS.add(pkg + ":" + userId)) {
-                Log.d("AutostartBlockHook: blocked pkg=" + pkg + " userId=" + userId);
-                            }
-                            if (filtered == null) {
-                                filtered = new ArrayList<>(list.size());
-                                for (int j = 0; j < i; j++) {
-                                    filtered.add((ResolveInfo) list.get(j));
-                                }
-                            }
-                        } else if (filtered != null) {
-                            filtered.add(info);
+                List<ResolveInfo> filtered = null;
+                for (int i = 0; i < list.size(); i++) {
+                    ResolveInfo info = (ResolveInfo) list.get(i);
+                    String pkg = (info.activityInfo != null) ? info.activityInfo.packageName : null;
+                    if (pkg != null && AppConfigs.isAutostartBlocked(pkg, userId)
+                            && !InteractionBroadcastHook.allowsQuery(queryIntent, (String) callback.getArg(intentIndex + 1),
+                                    userId, info.activityInfo)) {
+                        if (LOGGED_BLOCKS.add(pkg + ":" + userId)) {
+                            Log.d("AutostartBlockHook: blocked pkg=" + pkg + " userId=" + userId);
                         }
+                        if (filtered == null) {
+                            filtered = new ArrayList<>(list.size());
+                            for (int j = 0; j < i; j++) {
+                                filtered.add((ResolveInfo) list.get(j));
+                            }
+                        }
+                    } else if (filtered != null) {
+                        filtered.add(info);
                     }
-
-                    if (filtered != null) {
-                        callback.result = filtered;
-                    }
-                } catch (Throwable e) {
-                    Log.e("AutostartBlockHook: error", e);
                 }
+
+                if (filtered != null) {
+                    callback.result = filtered;
+                }
+            } catch (Throwable e) {
+                Log.e("AutostartBlockHook: error", e);
             }
-        };
+        });
     }
 
     private int getUserIdIndex() {

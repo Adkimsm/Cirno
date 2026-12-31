@@ -49,6 +49,14 @@ public class AppConfigs {
         return !getSafeSettings().ongoingNotificationApps.isEmpty();
     }
 
+    public static boolean hasAnyAutostartBlocked() {
+        return !getSafeSettings().blockAutostartApps.isEmpty();
+    }
+
+    public static boolean hasAnyBackgroundOomAdj() {
+        return !getSafeSettings().backgroundOomAdjApps.isEmpty();
+    }
+
     private static Set<String> getCapabilityApps(Capability capability) {
         switch (capability) {
             case BLACK_LIST:
@@ -76,7 +84,11 @@ public class AppConfigs {
         if (pkg == null || pkg.isEmpty()) {
             return false;
         }
-        return getCapabilityApps(capability).contains(PolicyKey.of(pkg, userId));
+        Set<String> apps = getCapabilityApps(capability);
+        if (apps.isEmpty()) {
+            return false;
+        }
+        return apps.contains(PolicyKey.of(pkg, userId));
     }
 
     public static void setCapability(String pkg, int userId, Capability capability, boolean enabled) {
@@ -293,7 +305,11 @@ public class AppConfigs {
         if (pkg == null || pkg.isEmpty()) {
             return BACKGROUND_OOM_ADJ_DEFAULT;
         }
-        Integer adj = getSafeSettings().backgroundOomAdjApps.get(PolicyKey.of(pkg, userId));
+        var map = getSafeSettings().backgroundOomAdjApps;
+        if (map.isEmpty()) {
+            return BACKGROUND_OOM_ADJ_DEFAULT;
+        }
+        Integer adj = map.get(PolicyKey.of(pkg, userId));
         if (adj == null || !isValidBackgroundOomAdj(adj)) {
             return BACKGROUND_OOM_ADJ_DEFAULT;
         }

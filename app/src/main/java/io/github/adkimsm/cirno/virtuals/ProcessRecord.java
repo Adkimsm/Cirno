@@ -2,6 +2,8 @@ package io.github.adkimsm.cirno.virtuals;
 
 import android.content.pm.ApplicationInfo;
 
+import java.lang.reflect.Field;
+
 import io.github.adkimsm.cirno.reflect.CakeReflection;
 import io.github.adkimsm.cirno.entity.AppRecord;
 import io.github.adkimsm.cirno.services.AppService;
@@ -9,6 +11,7 @@ import io.github.adkimsm.cirno.utils.FrozenRW;
 import io.github.adkimsm.cirno.utils.ProcUtils;
 
 public class ProcessRecord {
+    private static volatile Field pidField;
     private final Object instance;
     private final int userId;
     private final int runningUid;
@@ -36,7 +39,16 @@ public class ProcessRecord {
     }
 
     public int getPid() {
-        return (int) CakeReflection.getObjectField(instance, "mPid");
+        Field field = pidField;
+        if (field == null) {
+            field = CakeReflection.findField(instance.getClass(), "mPid");
+            pidField = field;
+        }
+        try {
+            return field.getInt(instance);
+        } catch (IllegalAccessException e) {
+            return CakeReflection.getIntField(instance, "mPid");
+        }
     }
 
     public int getLastKnownPid() {

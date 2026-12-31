@@ -65,41 +65,37 @@ public class BroadcastIntentHook extends MethodHook {
         final int intentIndex = intentIdx;
         final int userIdIndex = userIdIdx;
 
-        return new CakeHooker.Callback() {
-            @Override
-            public void call(CakeHooker.BeforeHookCallback callback) {
-                if (intentIndex < 0 || userIdIndex < 0) {
-                    return;
-                }
-
-                Object[] args = callback.getArgs();
-                Intent intent = (Intent) args[intentIndex];
-                if (intent == null) {
-                    return;
-                }
-                int userId = (int) args[userIdIndex];
-
-                String action = intent.getAction();
-                if (action == null) {
-                    return;
-                }
-
-                if (!action.endsWith(".android.c2dm.intent.RECEIVE")
-                        || action.equals("org.unifiedpush.android.connector.MESSAGE")
-                        || action.equals("com.meizu.flyme.push.intent.MESSAGE")) {
-                    return;
-                }
-
-                String packageName = intent.getComponent() == null
-                        ? intent.getPackage()
-                        : intent.getComponent().getPackageName();
-                if (packageName == null) {
-                    return;
-                }
-
-                postPushUnfreeze(packageName, userId);
+        return CakeHooker.before(callback -> {
+            if (intentIndex < 0 || userIdIndex < 0) {
+                return;
             }
-        };
+
+            Intent intent = (Intent) callback.getArg(intentIndex);
+            if (intent == null) {
+                return;
+            }
+
+            String action = intent.getAction();
+            if (action == null) {
+                return;
+            }
+
+            if (!action.endsWith(".android.c2dm.intent.RECEIVE")
+                    || action.equals("org.unifiedpush.android.connector.MESSAGE")
+                    || action.equals("com.meizu.flyme.push.intent.MESSAGE")) {
+                return;
+            }
+
+            String packageName = intent.getComponent() == null
+                    ? intent.getPackage()
+                    : intent.getComponent().getPackageName();
+            if (packageName == null) {
+                return;
+            }
+
+            int userId = (int) callback.getArg(userIdIndex);
+            postPushUnfreeze(packageName, userId);
+        });
     }
 
     private static void postPushUnfreeze(String packageName, int userId) {

@@ -41,6 +41,7 @@ public final class InteractionBroadcastHook extends MethodHook {
     private static final ThreadLocal<Send> SEND = new ThreadLocal<>();
     private static final ThreadLocal<Send> QUERY = new ThreadLocal<>();
     private static final IdentityHashMap<Object, Queued> QUEUED = new IdentityHashMap<>();
+    private static volatile int queuedSize;
     private static volatile long revision;
     private static int reservations;
     private volatile boolean ready;
@@ -250,6 +251,7 @@ public final class InteractionBroadcastHook extends MethodHook {
             revision++;
             QUEUED.values().forEach(value -> cancel(value));
             QUEUED.clear();
+            queuedSize = 0;
         }
     }
 
@@ -399,6 +401,7 @@ public final class InteractionBroadcastHook extends MethodHook {
                 return false;
             }
             QUEUED.put(record, value);
+            queuedSize = QUEUED.size();
             releaseReservation(send);
             send.records.add(record);
             for (var delivery : deliveries) send.enqueued.add(delivery.receiver);
@@ -434,9 +437,10 @@ public final class InteractionBroadcastHook extends MethodHook {
     }
 
     private void beforeDelivery(Object record, Object process, int index) {
+        if (queuedSize == 0 || process == null) return;
         synchronized (QUEUED) {
             var value = QUEUED.get(record);
-            if (value == null || process == null || !value.current()) return;
+            if (value == null || !value.current()) return;
             var receivers = (List<?>) CakeReflection.getObjectField(record, "receivers");
             if (index < 0 || index >= receivers.size()) return;
             var delivery = value.delivery(receivers.get(index));
@@ -459,6 +463,7 @@ public final class InteractionBroadcastHook extends MethodHook {
     }
 
     static boolean allowsRegisteredDelivery(Object record, Object filter, Object process, int index, boolean dispatching) {
+        if (queuedSize == 0) return false;
         synchronized (QUEUED) {
             var value = QUEUED.get(record);
             var delivery = value == null ? null : value.delivery(filter);
@@ -551,9 +556,11 @@ public final class InteractionBroadcastHook extends MethodHook {
     }
 
     public static void onProcessRemoved(Object process) {
+        if (queuedSize == 0) return;
         synchronized (QUEUED) {
             QUEUED.values().removeIf(value -> value.deliveries.stream().anyMatch(delivery -> delivery.process == process
                     || delivery.registered != null && delivery.registered.process() == process) && cancel(value));
+            queuedSize = QUEUED.size();
         }
     }
 
@@ -562,6 +569,7 @@ public final class InteractionBroadcastHook extends MethodHook {
         synchronized (QUEUED) {
             revision++;
             QUEUED.values().removeIf(InteractionBroadcastHook::cancel);
+            queuedSize = QUEUED.size();
         }
     }
 
@@ -573,7 +581,7 @@ public final class InteractionBroadcastHook extends MethodHook {
 
     private Object split(Chain chain) throws Throwable {
         Object result = chain.proceed();
-        if (result == null) return result;
+        if (result == null || queuedSize == 0) return result;
         try {
             synchronized (QUEUED) {
                 var source = QUEUED.get(chain.getThisObject());
@@ -594,6 +602,7 @@ public final class InteractionBroadcastHook extends MethodHook {
                 }
                 source.deliveries.removeAll(moved);
                 QUEUED.put(result, child);
+                queuedSize = QUEUED.size();
                 if (source.deliveries.isEmpty()) complete(chain.getThisObject(), true);
             }
         } catch (Throwable ignored) { /* an unverified split never gains authorization */ }
@@ -607,6 +616,7 @@ public final class InteractionBroadcastHook extends MethodHook {
     }
 
     private void observeTerminal(Object record, int index, boolean modern) {
+        if (queuedSize == 0) return;
         synchronized (QUEUED) {
             var value = QUEUED.get(record);
             if (value == null) return;
@@ -637,6 +647,7 @@ public final class InteractionBroadcastHook extends MethodHook {
     private static void complete(Object record, boolean accepted) {
         synchronized (QUEUED) {
             Queued value = QUEUED.remove(record);
+            queuedSize = QUEUED.size();
             if (value != null) {
                 if (accepted) Handlers.binder.removeCallbacks(value.expire);
                 else cancel(value);

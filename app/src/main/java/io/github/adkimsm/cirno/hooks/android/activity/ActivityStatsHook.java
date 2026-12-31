@@ -4,11 +4,12 @@ import android.app.usage.UsageEvents;
 import android.os.Build;
 import android.os.IBinder;
 
-import java.util.List;
+import java.lang.reflect.Field;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 import io.github.adkimsm.cirno.reflect.CakeHooker;
+import io.github.adkimsm.cirno.reflect.CakeReflection;
 import io.github.adkimsm.cirno.entity.AppRecord;
 import io.github.adkimsm.cirno.framework.HookTarget;
 import io.github.adkimsm.cirno.framework.MethodHook;
@@ -20,64 +21,83 @@ import io.github.adkimsm.cirno.utils.SystemChecker;
 import io.github.adkimsm.cirno.virtuals.ActivityRecord;
 
 public class ActivityStatsHook extends MethodHook {
+    private static final int EVENT_ACTIVITY_DESTROYED = UsageEvents.Event.ACTIVITY_STOPPED + 1;
     private final Map<IBinder, ActivityRecord> activityRecords = new ConcurrentHashMap<>();
-    private final List<Integer> events = List.of(UsageEvents.Event.ACTIVITY_RESUMED, UsageEvents.Event.ACTIVITY_PAUSED, UsageEvents.Event.ACTIVITY_STOPPED, UsageEvents.Event.ACTIVITY_STOPPED + 1);
 
     public ActivityStatsHook(ClassLoader classLoader) {
         super(classLoader);
     }
 
+    private static boolean isTrackedEvent(int event) {
+        return event == UsageEvents.Event.ACTIVITY_RESUMED
+                || event == UsageEvents.Event.ACTIVITY_PAUSED
+                || event == UsageEvents.Event.ACTIVITY_STOPPED
+                || event == EVENT_ACTIVITY_DESTROYED;
+    }
+
     @Override
     protected HookTarget[] getTargets() {
+        Class<?> activityRecordClass = CakeReflection.findClassIfExists("com.android.server.wm.ActivityRecord", classLoader);
+        Field tokenField = activityRecordClass == null ? null : CakeReflection.findFieldIfExists(activityRecordClass, "token");
         return new HookTarget[] {
                 HookTarget.methodWithFallback("com.android.server.wm.ActivityTaskManagerService", "updateActivityUsageStats",
                         new Object[]{"com.android.server.wm.ActivityRecord", int.class},
                         SystemChecker.isSamsung(classLoader) && Build.VERSION.SDK_INT >= 37
-                                ? new Object[]{int.class, "com.android.server.wm.ActivityRecord"} : null, new CakeHooker.Callback() {
-            @Override
-            public void call(CakeHooker.BeforeHookCallback callback) {
-                Object[] args = callback.getArgs();
-                boolean eventFirst = args[0] instanceof Integer;
-                int event = (int) args[eventFirst ? 0 : 1];
+                                ? new Object[]{int.class, "com.android.server.wm.ActivityRecord"} : null, CakeHooker.before(callback -> {
+                    Object arg0 = callback.getArg(0);
+                    boolean eventFirst = arg0 instanceof Integer;
+                    int event = (int) (eventFirst ? arg0 : callback.getArg(1));
 
-                if (!events.contains(event))
-                    return;
+                    if (!isTrackedEvent(event))
+                        return;
 
-                Object activityObject = args[eventFirst ? 1 : 0];
-                if (activityObject == null)
-                    return;
+                    Object activityObject = eventFirst ? callback.getArg(1) : arg0;
+                    if (activityObject == null)
+                        return;
 
-                ActivityRecord record = new ActivityRecord(activityObject);
+                    IBinder token;
+                    try {
+                        token = (IBinder) (tokenField != null
+                                ? tokenField.get(activityObject)
+                                : CakeReflection.getObjectField(activityObject, "token"));
+                    } catch (IllegalAccessException e) {
+                        token = (IBinder) CakeReflection.getObjectField(activityObject, "token");
+                    }
+                    if (token == null)
+                        return;
 
-                ActivityRecord activityRecord = (event == UsageEvents.Event.ACTIVITY_RESUMED || event == UsageEvents.Event.ACTIVITY_PAUSED) ? activityRecords.computeIfAbsent(record.getToken(), k -> record) : activityRecords.remove(record.getToken());
+                    boolean visibleEvent = event == UsageEvents.Event.ACTIVITY_RESUMED
+                            || event == UsageEvents.Event.ACTIVITY_PAUSED;
+                    ActivityRecord activityRecord = visibleEvent
+                            ? activityRecords.computeIfAbsent(token, k -> new ActivityRecord(activityObject))
+                            : activityRecords.remove(token);
 
-                if (activityRecord == null)
-                    return;
+                    if (activityRecord == null)
+                        return;
 
-                AppRecord appRecord = activityRecord.toAppRecord();
+                    AppRecord appRecord = activityRecord.toAppRecord();
 
-                if (appRecord == null)
-                    return;
+                    if (appRecord == null)
+                        return;
 
-                boolean changed = event == UsageEvents.Event.ACTIVITY_RESUMED || event == UsageEvents.Event.ACTIVITY_PAUSED
-                        ? appRecord.getAppState().addActivity(activityRecord.getToken())
-                        : appRecord.getAppState().removeActivity(activityRecord.getToken());
+                    boolean changed = visibleEvent
+                            ? appRecord.getAppState().addActivity(activityRecord.getToken())
+                            : appRecord.getAppState().removeActivity(activityRecord.getToken());
 
-                if (appRecord.getAppState().isVisible())
-                    BackgroundStartProtection.onActivityVisible(appRecord, appRecord.getAppState());
+                    if (appRecord.getAppState().isVisible())
+                        BackgroundStartProtection.onActivityVisible(appRecord, appRecord.getAppState());
 
-                if (!changed)
-                    return;
+                    if (!changed)
+                        return;
 
-                if (appRecord.getAppState().isVisible()) {
-                    FreezerHandler.cancelNotificationWait(appRecord.getAppState());
-                    FreezerService.thaw(appRecord, "进入前台");
-                } else {
-                    OomAdjService.applyForAppAsync(appRecord);
-                    FreezerHandler.sendFreezeMessage(appRecord, "进入后台");
-                }
-            }
-        })
+                    if (appRecord.getAppState().isVisible()) {
+                        FreezerHandler.cancelNotificationWait(appRecord.getAppState());
+                        FreezerService.thaw(appRecord, "进入前台");
+                    } else {
+                        OomAdjService.applyForAppAsync(appRecord);
+                        FreezerHandler.sendFreezeMessage(appRecord, "进入后台");
+                    }
+                }))
         };
     }
 

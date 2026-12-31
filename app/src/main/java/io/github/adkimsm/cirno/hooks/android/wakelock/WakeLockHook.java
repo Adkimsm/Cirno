@@ -53,20 +53,20 @@ public class WakeLockHook extends MethodHook {
     }
 
     private CakeHooker.Callback targetCallback(int offset) {
-        return new CakeHooker.Callback() {
-            @Override
-            public void call(CakeHooker.BeforeHookCallback callback) {
-                String packageName = (String) callback.getArgs()[4 + offset];
-                int uid = (int) callback.getArgs()[7 + offset];
+        final int pkgIndex = 4 + offset;
+        final int uidIndex = 7 + offset;
+        return CakeHooker.before(callback -> {
+            String packageName = (String) callback.getArg(pkgIndex);
+            int uid = (int) callback.getArg(uidIndex);
+            int userId = PKGUtils.getUserId(uid);
 
-                AppRecord appRecord = AppService.get(packageName, PKGUtils.getUserId(uid));
-                if (appRecord == null)
-                    return;
+            AppRecord appRecord = AppService.get(packageName, userId);
+            if (appRecord == null)
+                return;
 
-                if (appRecord.isFrozen()
-                        && !AppConfigs.isNetworkMessageAllowed(packageName, PKGUtils.getUserId(uid)))
-                    callback.returnAndSkip(null);
-            }
-        };
+            if (appRecord.isFrozen()
+                    && !AppConfigs.isNetworkMessageAllowed(packageName, userId))
+                callback.returnAndSkip(null);
+        });
     }
 }

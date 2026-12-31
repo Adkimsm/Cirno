@@ -3,6 +3,8 @@ package io.github.adkimsm.cirno.hooks.android.broadcast;
 import android.content.Intent;
 import android.os.Build;
 
+import java.lang.reflect.Field;
+
 import io.github.adkimsm.cirno.configs.checkers.AppConfigs;
 import io.github.adkimsm.cirno.reflect.CakeHooker;
 import io.github.adkimsm.cirno.reflect.CakeReflection;
@@ -45,57 +47,75 @@ public class BroadcastDeliveryHook extends MethodHook {
     }
 
     private CakeHooker.Callback targetCallback() {
-        return new CakeHooker.Callback() {
-            @Override
-            public void call(CakeHooker.BeforeHookCallback callback) {
-                Object record = callback.getArgs()[0];
-                if (record == null)
-                    return;
+        Class<?> broadcastFilter = CakeReflection.findClassIfExists("com.android.server.am.BroadcastFilter", classLoader);
+        Class<?> receiverList = CakeReflection.findClassIfExists("com.android.server.am.ReceiverList", classLoader);
+        Field receiverListField = broadcastFilter == null ? null : CakeReflection.findFieldIfExists(broadcastFilter, "receiverList");
+        Field appField = receiverList == null ? null : CakeReflection.findFieldIfExists(receiverList, "app");
+        return CakeHooker.before(callback -> {
+            Object record = callback.getArg(0);
+            if (record == null)
+                return;
 
-                Object filter = callback.getArgs()[1];
-                if (filter == null)
-                    return;
+            Object filter = callback.getArg(1);
+            if (filter == null)
+                return;
 
-                Object receiver = CakeReflection.getObjectField(filter, "receiverList");
+            Object receiver;
+            Object app;
+            try {
+                receiver = receiverListField != null
+                        ? receiverListField.get(filter)
+                        : CakeReflection.getObjectField(filter, "receiverList");
                 if (receiver == null)
                     return;
 
-                Object app = CakeReflection.getObjectField(receiver, "app");
+                app = appField != null
+                        ? appField.get(receiver)
+                        : CakeReflection.getObjectField(receiver, "app");
                 if (app == null)
                     return;
-
-                if (InteractionBroadcastHook.allowsRegisteredDelivery(record, filter, app, (int) callback.getArgs()[3], true))
+            } catch (IllegalAccessException e) {
+                receiver = CakeReflection.getObjectField(filter, "receiverList");
+                if (receiver == null)
                     return;
-
-                ProcessRecord processRecord = ProcessService.getProcessRecord(app);
-                if (processRecord == null)
+                app = CakeReflection.getObjectField(receiver, "app");
+                if (app == null)
                     return;
-
-                String packageName = processRecord.getPackageName();
-                int userId = processRecord.getUserId();
-                // BroadcastRecord 包装延迟到确认需要 skip 时才构造（此 hook 是广播分发最热路径）
-                if (AppConfigs.isAutostartBlocked(packageName, userId)) {
-                    logSkippedBroadcast(record, callback.getArgs(), processRecord, "autostartBlocked");
-                    new BroadcastRecord(record).skippedDelivery((int) callback.getArgs()[3]);
-                    callback.returnAndSkip(null);
-                    return;
-                }
-
-                if (processRecord.isFrozen()) {
-                    logSkippedBroadcast(record, callback.getArgs(), processRecord, "frozen");
-                    new BroadcastRecord(record).skippedDelivery((int) callback.getArgs()[3]);
-                    callback.returnAndSkip(null);
-                }
             }
-        };
+
+            int index = (int) callback.getArg(3);
+            if (InteractionBroadcastHook.allowsRegisteredDelivery(record, filter, app, index, true))
+                return;
+
+            ProcessRecord processRecord = ProcessService.getProcessRecord(app);
+            if (processRecord == null)
+                return;
+
+            String packageName = processRecord.getPackageName();
+            int userId = processRecord.getUserId();
+            // BroadcastRecord 包装延迟到确认需要 skip 时才构造（此 hook 是广播分发最热路径）
+            if (AppConfigs.isAutostartBlocked(packageName, userId)) {
+                logSkippedBroadcast(record, callback, processRecord, "autostartBlocked");
+                new BroadcastRecord(record).skippedDelivery(index);
+                callback.returnAndSkip(null);
+                return;
+            }
+
+            if (processRecord.isFrozen()) {
+                logSkippedBroadcast(record, callback, processRecord, "frozen");
+                new BroadcastRecord(record).skippedDelivery(index);
+                callback.returnAndSkip(null);
+            }
+        });
     }
 
-    private static void logSkippedBroadcast(Object record, Object[] args, ProcessRecord processRecord, String reason) {
+    private static void logSkippedBroadcast(Object record, CakeHooker.BeforeHookCallback callback, ProcessRecord processRecord, String reason) {
         try {
             Intent intent = (Intent) CakeReflection.getObjectField(record, "intent");
             String action = intent == null ? null : intent.getAction();
-            boolean ordered = args.length > 2 && args[2] instanceof Boolean && (boolean) args[2];
-            int index = args.length > 3 && args[3] instanceof Integer ? (int) args[3] : -1;
+            int argCount = callback.getArgCount();
+            boolean ordered = argCount > 2 && callback.getArg(2) instanceof Boolean b && b;
+            int index = argCount > 3 && callback.getArg(3) instanceof Integer i ? i : -1;
 
             Log.d("BroadcastDeliveryHook skip: action=" + action
                     + " ordered=" + ordered
