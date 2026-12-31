@@ -54,6 +54,40 @@ public final class CakeHooker {
         Object call(XposedInterface.Chain chain) throws Throwable;
     }
 
+    private static final class BeforeOnlyCallback implements Callback {
+        final BeforeCallback delegate;
+
+        BeforeOnlyCallback(BeforeCallback delegate) {
+            this.delegate = delegate;
+        }
+
+        @Override
+        public void call(BeforeHookCallback callback) {
+            delegate.call(callback);
+        }
+    }
+
+    private static final class AfterOnlyCallback implements Callback {
+        final AfterCallback delegate;
+
+        AfterOnlyCallback(AfterCallback delegate) {
+            this.delegate = delegate;
+        }
+
+        @Override
+        public void call(AfterHookCallback callback) {
+            delegate.call(callback);
+        }
+    }
+
+    public static Callback before(@NonNull BeforeCallback callback) {
+        return new BeforeOnlyCallback(callback);
+    }
+
+    public static Callback after(@NonNull AfterCallback callback) {
+        return new AfterOnlyCallback(callback);
+    }
+
     public static final class BeforeHookCallback {
         private final XposedInterface.Chain chain;
         private boolean skipped;
@@ -68,6 +102,14 @@ public final class CakeHooker {
 
         public Object getThisObject() {
             return chain.getThisObject();
+        }
+
+        public Object getArg(int index) {
+            return chain.getArgs().get(index);
+        }
+
+        public int getArgCount() {
+            return chain.getArgs().size();
         }
 
         public Object[] getArgs() {
@@ -130,6 +172,14 @@ public final class CakeHooker {
             return chain.getThisObject();
         }
 
+        public Object getArg(int index) {
+            return chain.getArgs().get(index);
+        }
+
+        public int getArgCount() {
+            return chain.getArgs().size();
+        }
+
         public Object[] getArgs() {
             Object[] args = cachedArgs;
             if (args == null) {
@@ -140,32 +190,86 @@ public final class CakeHooker {
         }
     }
 
-    private static final class CustomHooker implements XposedInterface.Hooker {
-        private final BeforeCallback beforeCallback;
-        private final AfterCallback afterCallback;
-        private final Callback callback;
-        private final boolean useCallback;
+    private static final class ReplacementHooker implements XposedInterface.Hooker {
+        private final ReplacementCallback callback;
 
-        private CustomHooker(BeforeCallback beforeCallback, AfterCallback afterCallback) {
-            this.beforeCallback = beforeCallback != null ? beforeCallback : _ -> {};
-            this.afterCallback = afterCallback != null ? afterCallback : _ -> {};
-            this.callback = null;
-            this.useCallback = false;
-        }
-
-        private CustomHooker(Callback callback) {
-            this.beforeCallback = null;
-            this.afterCallback = null;
+        private ReplacementHooker(ReplacementCallback callback) {
             this.callback = callback;
-            this.useCallback = true;
         }
 
         @Override
         public Object intercept(@NonNull XposedInterface.Chain chain) throws Throwable {
-            if (useCallback && callback instanceof ReplacementCallback replacementCallback) {
-                return replacementCallback.call(chain);
+            return callback.call(chain);
+        }
+    }
+
+    private static final class BeforeOnlyHooker implements XposedInterface.Hooker {
+        private final BeforeCallback beforeCallback;
+
+        private BeforeOnlyHooker(BeforeCallback beforeCallback) {
+            this.beforeCallback = beforeCallback;
+        }
+
+        @Override
+        public Object intercept(@NonNull XposedInterface.Chain chain) throws Throwable {
+            BeforeHookCallback before = new BeforeHookCallback(chain);
+            try {
+                beforeCallback.call(before);
+            } catch (Throwable t) {
+                // Hook 回调内部异常绝不能穿透进 system_server 的被 hook 方法调用方
+                io.github.adkimsm.cirno.log.Log.e("Hook before 回调异常: " + chain.getExecutable(), t);
             }
 
+            if (before.isThrown()) {
+                throw before.getThrowable();
+            }
+            if (before.isSkipped()) {
+                return before.getSkipResult();
+            }
+            return chain.proceed();
+        }
+    }
+
+    private static final class AfterOnlyHooker implements XposedInterface.Hooker {
+        private final AfterCallback afterCallback;
+
+        private AfterOnlyHooker(AfterCallback afterCallback) {
+            this.afterCallback = afterCallback;
+        }
+
+        @Override
+        public Object intercept(@NonNull XposedInterface.Chain chain) throws Throwable {
+            Object result = null;
+            Throwable throwable = null;
+            try {
+                result = chain.proceed();
+            } catch (Throwable t) {
+                throwable = t;
+            }
+
+            AfterHookCallback after = new AfterHookCallback(chain, result, throwable);
+            try {
+                afterCallback.call(after);
+            } catch (Throwable t) {
+                io.github.adkimsm.cirno.log.Log.e("Hook after 回调异常: " + chain.getExecutable(), t);
+            }
+
+            if (after.throwable != null) {
+                throw after.throwable;
+            }
+            return after.result;
+        }
+    }
+
+    private static final class BothHooker implements XposedInterface.Hooker {
+        private final Callback callback;
+
+        private BothHooker(Callback callback) {
+            this.callback = callback;
+        }
+
+        @Override
+        public Object intercept(@NonNull XposedInterface.Chain chain) throws Throwable {
             Object result = null;
             Throwable throwable = null;
             boolean skipped = false;
@@ -173,11 +277,7 @@ public final class CakeHooker {
 
             BeforeHookCallback before = new BeforeHookCallback(chain);
             try {
-                if (useCallback) {
-                    callback.call(before);
-                } else {
-                    beforeCallback.call(before);
-                }
+                callback.call(before);
             } catch (Throwable t) {
                 // Hook 回调内部异常绝不能穿透进 system_server 的被 hook 方法调用方
                 io.github.adkimsm.cirno.log.Log.e("Hook before 回调异常: " + chain.getExecutable(), t);
@@ -202,11 +302,7 @@ public final class CakeHooker {
 
             AfterHookCallback after = new AfterHookCallback(chain, result, throwable);
             try {
-                if (useCallback) {
-                    callback.call(after);
-                } else {
-                    afterCallback.call(after);
-                }
+                callback.call(after);
             } catch (Throwable t) {
                 io.github.adkimsm.cirno.log.Log.e("Hook after 回调异常: " + chain.getExecutable(), t);
             }
@@ -218,26 +314,63 @@ public final class CakeHooker {
         }
     }
 
+    static XposedInterface.Hooker createHooker(Callback callback) {
+        if (callback == null) {
+            return XposedInterface.Chain::proceed;
+        }
+        if (callback instanceof ReplacementCallback replacementCallback) {
+            return new ReplacementHooker(replacementCallback);
+        }
+        if (callback instanceof BeforeOnlyCallback beforeOnly) {
+            return new BeforeOnlyHooker(beforeOnly.delegate);
+        }
+        if (callback instanceof AfterOnlyCallback afterOnly) {
+            return new AfterOnlyHooker(afterOnly.delegate);
+        }
+        boolean hasBefore = overridesCallbackMethod(callback.getClass(), BeforeHookCallback.class);
+        boolean hasAfter = overridesCallbackMethod(callback.getClass(), AfterHookCallback.class);
+        if (hasBefore && !hasAfter) {
+            return new BeforeOnlyHooker(callback::call);
+        }
+        if (!hasBefore && hasAfter) {
+            return new AfterOnlyHooker(callback::call);
+        }
+        if (!hasBefore && !hasAfter) {
+            return XposedInterface.Chain::proceed;
+        }
+        return new BothHooker(callback);
+    }
+
+    private static boolean overridesCallbackMethod(Class<?> callbackClass, Class<?> paramType) {
+        try {
+            return callbackClass.getMethod("call", paramType).getDeclaringClass() != Callback.class;
+        } catch (Throwable ignored) {
+            return true;
+        }
+    }
+
     public static XposedInterface.HookHandle hookBefore(Executable executable, BeforeCallback callback) {
-        return requireModule().hook(executable).intercept(new CustomHooker(callback, null));
+        XposedInterface.Hooker hooker = callback == null ? XposedInterface.Chain::proceed : new BeforeOnlyHooker(callback);
+        return requireModule().hook(executable).intercept(hooker);
     }
 
     public static XposedInterface.HookHandle hookAfter(Executable executable, AfterCallback callback) {
-        return requireModule().hook(executable).intercept(new CustomHooker(null, callback));
+        XposedInterface.Hooker hooker = callback == null ? XposedInterface.Chain::proceed : new AfterOnlyHooker(callback);
+        return requireModule().hook(executable).intercept(hooker);
     }
 
     public static XposedInterface.HookHandle hook(Executable executable, Callback callback) {
-        return requireModule().hook(executable).intercept(new CustomHooker(callback));
+        return requireModule().hook(executable).intercept(createHooker(callback));
     }
 
     public static XposedInterface.HookHandle hook(Executable executable, ReplacementCallback callback,
             XposedInterface.ExceptionMode exceptionMode) {
-        return requireModule().hook(executable).setExceptionMode(exceptionMode)
-                .intercept(new CustomHooker(callback));
+        XposedInterface.Hooker hooker = callback == null ? XposedInterface.Chain::proceed : new ReplacementHooker(callback);
+        return requireModule().hook(executable).setExceptionMode(exceptionMode).intercept(hooker);
     }
 
     public static XposedInterface.HookHandle hook(Executable executable) {
-        return requireModule().hook(executable).intercept(chain -> chain.proceed());
+        return requireModule().hook(executable).intercept(XposedInterface.Chain::proceed);
     }
 
     private static XposedModule requireModule() {
