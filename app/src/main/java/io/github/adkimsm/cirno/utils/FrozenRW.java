@@ -128,7 +128,7 @@ public class FrozenRW {
                     startTime,
                     true,
                     FROZEN_MOVES,
-                    ProcUtils::isAlive,
+                    ignored -> true,
                     ProcUtils::readStartTime,
                     ProcUtils::readCgroupV2Path,
                     RWUtils::readText,
@@ -606,7 +606,7 @@ public class FrozenRW {
     }
 
     private static boolean pathExists(String path) {
-        return Files.exists(Paths.get(path));
+        return RWUtils.pathExists(path);
     }
 
     private static void addUnique(List<String> list, String value) {

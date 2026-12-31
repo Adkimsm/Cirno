@@ -40,4 +40,24 @@ public class ProcUtilsTest {
         assertNull(ProcUtils.parseCgroupV2Path("2:freezer:/frozen\n"));
         assertNull(ProcUtils.parseCgroupV2Path(null));
     }
+
+    @Test
+    public void parseStatusUidAndPpidExtractsBothFields() {
+        String status = "Name:\ttest_app\n"
+                + "State:\tS (sleeping)\n"
+                + "PPid:\t1234\n"
+                + "Uid:\t10123\t10123\t10123\t10123\n";
+        int[] result = ProcUtils.parseStatusUidAndPpid(status);
+        assertEquals(10123, result[0]);
+        assertEquals(1234, result[1]);
+        assertNull(ProcUtils.parseStatusUidAndPpid("Name:\tonly\n"));
+        assertNull(ProcUtils.parseStatusUidAndPpid(null));
+    }
+
+    @Test
+    public void parseStatStateReadsProcessStateAfterComm() {
+        assertEquals('S', ProcUtils.parseStatState("12 (a ) b) S 1 2"));
+        assertEquals('Z', ProcUtils.parseStatState("12 (defunct) Z 1 2"));
+        assertEquals('\0', ProcUtils.parseStatState("12 malformed"));
+    }
 }
