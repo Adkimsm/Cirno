@@ -100,7 +100,7 @@ final class FrozenChildReaper {
         if (!isUidTouched(uid) && !FrozenRW.hasRecordedMove(leaderPid)) {
             return;
         }
-        Handlers.cgroup.post(() -> {
+        Handlers.postCgroup(() -> {
             try {
                 int rescued = rescueFrozenChildren(
                         uid,

@@ -48,7 +48,7 @@ public class CameraStateHook extends MethodHook {
                     }
 
                     Set<Integer> userIds = resolveEnabledCameraUsers(callback.getThisObject());
-                    Handlers.camera.post(() -> {
+                    Handlers.postCamera(() -> {
                         try {
                             CameraHandler.call(clientName, userIds, cameraId, state);
                         } catch (Exception e) {

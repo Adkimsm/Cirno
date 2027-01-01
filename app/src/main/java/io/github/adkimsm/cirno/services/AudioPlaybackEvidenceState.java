@@ -3,8 +3,8 @@ package io.github.adkimsm.cirno.services;
 import android.os.SystemClock;
 
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
@@ -17,6 +17,7 @@ final class AudioPlaybackEvidenceState {
     private static final long START_GRACE_MS = AudioPlaybackEvidencePolicy.START_GRACE_MS;
     private static final long RECHECK_MS = AudioPlaybackEvidencePolicy.RECHECK_MS;
     private static final long DEFER_BUDGET_MS = AudioPlaybackEvidencePolicy.DEFER_BUDGET_MS;
+    static final int MAX_TRACKED_PLAYER_EVENTS = 64;
 
     interface DelayedPost {
         boolean postDelayed(Runnable task, long delayMs);
@@ -25,7 +26,12 @@ final class AudioPlaybackEvidenceState {
     final AppState appState;
     boolean stableSourceProven;
     private final Set<Integer> candidateIds = new HashSet<>();
-    private final Map<Integer, Integer> lastPlayerEvents = new HashMap<>();
+    private final Map<Integer, Integer> lastPlayerEvents = new LinkedHashMap<>(16, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<Integer, Integer> eldest) {
+            return size() > MAX_TRACKED_PLAYER_EVENTS;
+        }
+    };
     boolean active;
     private boolean hasAudioEvidence;
     private long candidateSince;
@@ -202,6 +208,10 @@ final class AudioPlaybackEvidenceState {
             return true;
         }
         return false;
+    }
+
+    int lastPlayerEventCountForTest() {
+        return lastPlayerEvents.size();
     }
 
     long playbackGeneration() {

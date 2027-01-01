@@ -36,7 +36,7 @@ public class ActivityManagerService {
             PackageManager packageManager = context.getPackageManager();
             if (packageManager == null)
                 return null;
-            return (ApplicationInfo) CakeReflection.callMethod(packageManager, "getApplicationInfoAsUser", packageName, PackageManager.GET_META_DATA | PackageManager.GET_SIGNING_CERTIFICATES, userId);
+            return (ApplicationInfo) CakeReflection.callMethod(packageManager, "getApplicationInfoAsUser", packageName, 0, userId);
         } catch (Throwable e) {
             if (isNameNotFound(e))
                 return null;

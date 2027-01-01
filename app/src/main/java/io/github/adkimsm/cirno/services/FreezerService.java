@@ -32,7 +32,7 @@ public class FreezerService {
         if (appRecord == null)
             return false;
         return shouldLogApp(
-                PKGUtils.isSystemApp(appRecord.getApplicationInfo()),
+                appRecord.isSystemApp(),
                 AppConfigs.isBlackApp(appRecord.getPackageName(), appRecord.getUserId()));
     }
 

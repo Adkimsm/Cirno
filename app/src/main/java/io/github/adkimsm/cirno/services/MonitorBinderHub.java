@@ -20,7 +20,9 @@ import java.util.Map;
 
 import com.google.gson.Gson;
 
+import io.github.adkimsm.cirno.CommonConstants;
 import io.github.adkimsm.cirno.GlobalVars;
+import io.github.adkimsm.cirno.configs.checkers.AppConfigs;
 import io.github.adkimsm.cirno.configs.policy.FreezeExemption;
 import io.github.adkimsm.cirno.binder.CirnoBinderService;
 import io.github.adkimsm.cirno.binder.HookInteractionService;
@@ -30,22 +32,27 @@ import io.github.adkimsm.cirno.provide.ApplicationBinderFacade;
 import io.github.adkimsm.cirno.provide.FrozenStateBinderFacade;
 import io.github.adkimsm.cirno.reflect.CakeReflection;
 import io.github.adkimsm.cirno.threads.Handlers;
+import io.github.adkimsm.cirno.utils.AccessibilityServiceData;
 import io.github.adkimsm.cirno.utils.FreezeExemptionChecker;
+import io.github.adkimsm.cirno.utils.PKGUtils;
 import io.github.adkimsm.cirno.virtuals.ProcessRecord;
 
 public final class MonitorBinderHub {
     private static final String REASON_UNKNOWN = "UNKNOWN";
     private static final String EMPTY_RUNNING_PROCESSES = "{\"uid\":-1,\"processes\":[]}";
+    private static final Gson GSON = new Gson();
     private static volatile boolean bootCompleted = false;
     private static volatile boolean loggedSkippedBoot = false;
     private static volatile boolean loggedBinderPublished = false;
     private static final java.util.concurrent.ConcurrentHashMap<String, List<String>> PROCESS_NAME_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
     private static final int PROCESS_NAME_CACHE_MAX_SIZE = 256;
     
-    // System snapshot for running apps
+    // System snapshot for running apps (built on demand and released when idle)
     private static volatile SystemRunningSnapshot systemSnapshot = null;
     private static volatile long lastFullScanMs = 0L;
+    private static volatile long lastSnapshotReadMs = 0L;
     private static final long FULL_SCAN_INTERVAL_MS = 10000L;
+    private static final long SNAPSHOT_IDLE_EVICT_MS = 30000L;
     private static final Object snapshotLock = new Object();
 
     private MonitorBinderHub() {
@@ -67,11 +74,15 @@ public final class MonitorBinderHub {
     public static void stopForHotReload() {
         Handlers.binder.removeCallbacksAndMessages(null);
         loggedBinderPublished = false;
+        synchronized (snapshotLock) {
+            systemSnapshot = null;
+        }
+        PROCESS_NAME_CACHE.clear();
     }
 
     public static void refreshForHotReload() {
         synchronized (snapshotLock) {
-            systemSnapshot = buildFullSystemSnapshot();
+            systemSnapshot = null;
         }
         ensureBinderRegistered("hot reload");
     }
@@ -93,14 +104,16 @@ public final class MonitorBinderHub {
         final int pid;
         final int uid;
         final String processName;
+        final boolean systemApp;
         long lastCpuTime;
         long lastTotalTime;
         float cachedCpuUsage;
 
-        SystemProcessInfo(int pid, int uid, String processName) {
+        SystemProcessInfo(int pid, int uid, String processName, boolean systemApp) {
             this.pid = pid;
             this.uid = uid;
             this.processName = processName;
+            this.systemApp = systemApp;
             this.lastCpuTime = 0L;
             this.lastTotalTime = 0L;
             this.cachedCpuUsage = 0f;
@@ -193,7 +206,7 @@ public final class MonitorBinderHub {
                     String key = packageName + ":" + userId;
                     appUidMap.put(key, uid);
 
-                    SystemProcessInfo processInfo = new SystemProcessInfo(pid, uid, processName);
+                    SystemProcessInfo processInfo = new SystemProcessInfo(pid, uid, processName, PKGUtils.isSystemApp(appInfo));
                     appProcessesMap.computeIfAbsent(key, k -> new ArrayList<>()).add(processInfo);
                     pidMap.put(pid, processInfo);
                 }
@@ -221,6 +234,10 @@ public final class MonitorBinderHub {
             if (snapshot == null) {
                 return;
             }
+            if (SystemClock.uptimeMillis() - lastSnapshotReadMs > SNAPSHOT_IDLE_EVICT_MS) {
+                systemSnapshot = null;
+                return;
+            }
 
             try {
                 int pid = CakeReflection.getIntField(systemProcessRecord, "mPid");
@@ -242,7 +259,7 @@ public final class MonitorBinderHub {
                 String key = packageName + ":" + userId;
                 String appKey = key + ":" + uid;
 
-                SystemProcessInfo processInfo = new SystemProcessInfo(pid, uid, processName);
+                SystemProcessInfo processInfo = new SystemProcessInfo(pid, uid, processName, PKGUtils.isSystemApp(appInfo));
                 SystemProcessInfo oldProcess = snapshot.pidMap.put(pid, processInfo);
                 if (oldProcess != null) {
                     removeProcessFromSnapshot(snapshot, oldProcess);
@@ -267,6 +284,10 @@ public final class MonitorBinderHub {
         synchronized (snapshotLock) {
             SystemRunningSnapshot snapshot = systemSnapshot;
             if (snapshot == null) return;
+            if (SystemClock.uptimeMillis() - lastSnapshotReadMs > SNAPSHOT_IDLE_EVICT_MS) {
+                systemSnapshot = null;
+                return;
+            }
 
             try {
                 SystemProcessInfo removed = snapshot.pidMap.remove(pid);
@@ -303,6 +324,7 @@ public final class MonitorBinderHub {
     private static SystemRunningSnapshot getOrUpdateSystemSnapshot() {
         SystemRunningSnapshot snapshot = systemSnapshot;
         long now = SystemClock.uptimeMillis();
+        lastSnapshotReadMs = now;
 
         boolean needFullScan = snapshot == null || (now - lastFullScanMs) > FULL_SCAN_INTERVAL_MS;
 
@@ -321,7 +343,7 @@ public final class MonitorBinderHub {
 
     // Get frozen state for system app (not managed by cirno)
     private static String getSystemAppFrozenState(String packageName, int userId, long totalCpuTime) {
-        SystemRunningSnapshot snapshot = systemSnapshot;
+        SystemRunningSnapshot snapshot = getOrUpdateSystemSnapshot();
         if (snapshot == null) {
             return "NOT_FROZEN[UNKNOWN]";
         }
@@ -339,15 +361,33 @@ public final class MonitorBinderHub {
         int processCount = processes.size();
         long rss = 0L;
         float cpuUsage = 0f;
+        boolean systemApp = false;
 
         for (SystemProcessInfo proc : processes) {
             rss += readProcessRssKb(proc.pid);
             proc.updateCpuUsage(totalCpuTime);
             cpuUsage += proc.cachedCpuUsage;
+            systemApp |= proc.systemApp;
         }
 
+        String reason = resolveUnmanagedReason(packageName, userId, systemApp);
         String cpuString = String.format(java.util.Locale.ROOT, "%.2f", cpuUsage);
-        return "NOT_FROZEN[NOT_MANAGED],PROCESS_COUNT[" + processCount + "],FROZEN_COUNT[0],RSS[" + rss + "],CPU[" + cpuString + "]";
+        return "NOT_FROZEN[" + reason + "],PROCESS_COUNT[" + processCount + "],FROZEN_COUNT[0],RSS[" + rss + "],CPU[" + cpuString + "]";
+    }
+
+    private static String resolveUnmanagedReason(String packageName, int userId, boolean systemApp) {
+        if (!AppConfigs.isBlackApp(packageName, userId)) {
+            if (AccessibilityServiceData.isEnabledAccessibilityApp(packageName)) {
+                return FreezeExemption.ACCESSIBILITY.reason;
+            }
+            if (AppConfigs.isWhiteApp(packageName, userId) || CommonConstants.isWhitelistApps(packageName)) {
+                return FreezeExemption.WHITELIST.reason;
+            }
+            if (systemApp) {
+                return FreezeExemption.SYSTEM.reason;
+            }
+        }
+        return "NOT_MANAGED";
     }
 
     // Utility methods for reading process info
@@ -532,7 +572,7 @@ public final class MonitorBinderHub {
             }
 
             Map<Integer, ProcessRecord> managedProcesses = new HashMap<>();
-            AppRecord appRecord = AppService.get(packageName, userId);
+            AppRecord appRecord = AppService.peek(packageName, userId);
             if (appRecord != null) {
                 for (ProcessRecord processRecord : appRecord.getProcessRecords()) {
                     if (processRecord != null && !processRecord.isDeathProcess()) {
@@ -561,7 +601,7 @@ public final class MonitorBinderHub {
                         process.cachedCpuUsage));
             }
 
-            return new Gson().toJson(new RunningProcessSnapshotPayload(uid, details));
+            return GSON.toJson(new RunningProcessSnapshotPayload(uid, details));
         }
 
         @Override
@@ -569,7 +609,7 @@ public final class MonitorBinderHub {
             if (packageName == null || packageName.isEmpty()) {
                 return "{\"rx\":0,\"tx\":0}";
             }
-            AppRecord appRecord = AppService.get(packageName, userId);
+            AppRecord appRecord = AppService.peek(packageName, userId);
             if (appRecord == null) {
                 return "{\"rx\":0,\"tx\":0}";
             }
@@ -588,7 +628,7 @@ public final class MonitorBinderHub {
             if (packageName == null || packageName.isEmpty()) {
                 return "NOT_FROZEN[UNKNOWN]";
             }
-            AppRecord appRecord = AppService.get(packageName, userId);
+            AppRecord appRecord = AppService.peek(packageName, userId);
             if (appRecord == null) {
                 return getSystemAppFrozenState(packageName, userId, totalCpuTime);
             }

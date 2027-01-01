@@ -19,6 +19,7 @@ import io.github.adkimsm.cirno.reflect.CakeReflection;
 import io.github.adkimsm.cirno.utils.ReflectUtils;
 
 public class AutostartBlockHook extends MethodHook {
+    private static final int MAX_LOGGED_BLOCKS = 256;
     private static final Set<String> LOGGED_BLOCKS = ConcurrentHashMap.newKeySet();
     private static final ThreadLocal<Intent> PREPARATION_QUERY = new ThreadLocal<>();
 
@@ -99,7 +100,9 @@ public class AutostartBlockHook extends MethodHook {
                     if (pkg != null && AppConfigs.isAutostartBlocked(pkg, userId)
                             && !InteractionBroadcastHook.allowsQuery(queryIntent, (String) callback.getArg(intentIndex + 1),
                                     userId, info.activityInfo)) {
-                        if (LOGGED_BLOCKS.add(pkg + ":" + userId)) {
+                        if (Log.isDebugEnabled()
+                                && LOGGED_BLOCKS.size() < MAX_LOGGED_BLOCKS
+                                && LOGGED_BLOCKS.add(pkg + ":" + userId)) {
                             Log.d("AutostartBlockHook: blocked pkg=" + pkg + " userId=" + userId);
                         }
                         if (filtered == null) {

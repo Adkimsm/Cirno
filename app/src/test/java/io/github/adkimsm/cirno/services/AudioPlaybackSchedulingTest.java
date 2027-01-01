@@ -549,4 +549,14 @@ public class AudioPlaybackSchedulingTest {
         assertFalse(state.hasAudioStopDeadline());
         assertEquals(0L, state.getAudioStopDeadline());
     }
+
+    @Test
+    public void playerEventHistoryRemainsBoundedForLongLivedApps() {
+        AudioPlaybackEvidenceState evidence = new AudioPlaybackEvidenceState(new AppState());
+        for (int id = 1; id <= 200; id++) {
+            evidence.playerEvent(AudioHandler.PLAYER_STATE_STARTED, id, 1_000L + id * 10L);
+            evidence.playerEvent(AudioHandler.PLAYER_STATE_RELEASED, id, 1_005L + id * 10L);
+        }
+        assertTrue(evidence.lastPlayerEventCountForTest() <= AudioPlaybackEvidenceState.MAX_TRACKED_PLAYER_EVENTS);
+    }
 }

@@ -16,7 +16,7 @@ public class PKGUtils {
         return isSystemApp(applicationInfo.uid, applicationInfo.flags);
     }
 
-    static boolean isSystemApp(int uid, int flags) {
+    public static boolean isSystemApp(int uid, int flags) {
         return uid % 100_000 < Process.FIRST_APPLICATION_UID
                 || (flags & (ApplicationInfo.FLAG_SYSTEM | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0;
     }

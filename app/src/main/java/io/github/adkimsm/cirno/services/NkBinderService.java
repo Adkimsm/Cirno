@@ -109,7 +109,7 @@ public class NkBinderService {
                         if (type == null)
                             continue;
 
-                        Handlers.rekernel.post(() -> {
+                        Handlers.postRekernel(() -> {
                             switch (type) {
                                 case "syncBinder" -> {
                                     int fromUid = getIntParam(params, "from_uid");

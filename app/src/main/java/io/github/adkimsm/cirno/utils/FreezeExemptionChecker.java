@@ -63,7 +63,7 @@ public class FreezeExemptionChecker {
             return FreezeExemption.CREDENTIAL;
         }
 
-        if (PKGUtils.isSystemApp(appRecord.getApplicationInfo())) {
+        if (appRecord.isSystemApp()) {
             return FreezeExemption.SYSTEM;
         }
 

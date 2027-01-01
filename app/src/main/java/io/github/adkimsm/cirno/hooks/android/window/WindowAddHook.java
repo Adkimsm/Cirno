@@ -61,6 +61,15 @@ public class WindowAddHook extends MethodHook {
                     // addWindow errors.
                     if (callback.throwable != null || !(callback.result instanceof Integer)
                             || (int) callback.result < 0) {
+                        if (OverlayHandler.hasPendingOrTrackedTokens() && callback.getArgCount() >= 2) {
+                            Object failedClient = callback.getArg(1);
+                            if (failedClient != null) {
+                                IBinder failedToken = (IBinder) CakeReflection.callMethod(failedClient, "asBinder");
+                                if (OverlayHandler.isTrackedOrPending(failedToken)) {
+                                    OverlayHandler.onWindowAddFailed(failedToken);
+                                }
+                            }
+                        }
                         return;
                     }
 
@@ -109,7 +118,8 @@ public class WindowAddHook extends MethodHook {
                     }
 
                     // 投递到 overlay 线程处理
-                    Handlers.overlay.post(() -> {
+                    OverlayHandler.markPending(clientToken);
+                    OverlayHandler.post(() -> {
                         try {
                             // addWindow() only creates the WindowState. The window is not actually
                             // visible until setViewVisibility(View.VISIBLE) is observed.

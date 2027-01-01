@@ -10,6 +10,7 @@ public class GlobalVars {
     public final static String CONFIG_DIR = "/data/system/" + GlobalVars.CONFIG;
     public final static String LOG_DIR = CONFIG_DIR + "/log";
     public static ClassLoader classLoader;
+    public static volatile boolean fileLogEnabled = false;
     public static volatile GlobalSettings globalSettings = null;
     public static volatile ApplicationSettings applicationSettings = null;
 }

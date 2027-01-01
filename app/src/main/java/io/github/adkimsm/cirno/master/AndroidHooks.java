@@ -153,6 +153,7 @@ public class AndroidHooks {
         MediaControlRecovery.start();
         LocationEvidence.start(Build.VERSION.SDK_INT);
         io.github.adkimsm.cirno.services.RecordingEvidence.start();
+        io.github.adkimsm.cirno.handlers.OverlayHandler.start();
 
         // Config
         sFileObserver = new ConfigFileObserver();
@@ -364,6 +365,8 @@ public class AndroidHooks {
         } catch (Throwable ignored) {
         }
         NotificationExemptionHandler.stopForHotReload();
+        io.github.adkimsm.cirno.handlers.OverlayHandler.stopForHotReload();
+        io.github.adkimsm.cirno.hooks.android.activity.ActivityStatsHook.clearAll();
         NetworkStateMonitor.stopForHotReload();
         NetworkSpeedMonitor.stopForHotReload();
         MonitorBinderHub.stopForHotReload();

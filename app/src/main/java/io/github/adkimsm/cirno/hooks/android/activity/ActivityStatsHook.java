@@ -22,10 +22,26 @@ import io.github.adkimsm.cirno.virtuals.ActivityRecord;
 
 public class ActivityStatsHook extends MethodHook {
     private static final int EVENT_ACTIVITY_DESTROYED = UsageEvents.Event.ACTIVITY_STOPPED + 1;
-    private final Map<IBinder, ActivityRecord> activityRecords = new ConcurrentHashMap<>();
+    private static final Map<IBinder, ActivityRecord> ACTIVITY_RECORDS = new ConcurrentHashMap<>();
 
     public ActivityStatsHook(ClassLoader classLoader) {
         super(classLoader);
+    }
+
+    public static void clearForApp(String packageName, int userId) {
+        if (packageName == null || ACTIVITY_RECORDS.isEmpty())
+            return;
+        ACTIVITY_RECORDS.values().removeIf(
+                record -> record.getUserId() == userId && packageName.equals(record.getPackageName()));
+    }
+
+    public static void clearAll() {
+        ACTIVITY_RECORDS.clear();
+    }
+
+    @Override
+    protected void onUnhooked() {
+        clearAll();
     }
 
     private static boolean isTrackedEvent(int event) {
@@ -69,8 +85,8 @@ public class ActivityStatsHook extends MethodHook {
                     boolean visibleEvent = event == UsageEvents.Event.ACTIVITY_RESUMED
                             || event == UsageEvents.Event.ACTIVITY_PAUSED;
                     ActivityRecord activityRecord = visibleEvent
-                            ? activityRecords.computeIfAbsent(token, k -> new ActivityRecord(activityObject))
-                            : activityRecords.remove(token);
+                            ? ACTIVITY_RECORDS.computeIfAbsent(token, k -> new ActivityRecord(activityObject))
+                            : ACTIVITY_RECORDS.remove(token);
 
                     if (activityRecord == null)
                         return;

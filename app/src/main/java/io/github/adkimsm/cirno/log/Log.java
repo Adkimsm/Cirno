@@ -99,6 +99,10 @@ public class Log {
         return GlobalVars.globalSettings.logLevel;
     }
 
+    public static boolean isDebugEnabled() {
+        return GlobalSettings.LOG_LEVEL_DEBUG.equals(getLogLevel());
+    }
+
     private static boolean shouldLog(String level) {
         String logLevel = getLogLevel();
         if (GlobalSettings.LOG_LEVEL_DEBUG.equals(logLevel)) {
@@ -116,6 +120,20 @@ public class Log {
         boolean isError = "错误".equals(level);
         boolean isWarning = "警告".equals(level);
         if (!isError && !isWarning && !shouldLog(level)) {
+            return;
+        }
+
+        if (!GlobalVars.fileLogEnabled) {
+            if (isError || isWarning) {
+                try {
+                    if (isError) {
+                        android.util.Log.e(GlobalVars.TAG, msg);
+                    } else {
+                        android.util.Log.w(GlobalVars.TAG, msg);
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
             return;
         }
 

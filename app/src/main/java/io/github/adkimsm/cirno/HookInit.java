@@ -59,6 +59,7 @@ public class HookInit extends XposedModule {
     @Override
     public void onModuleLoaded(@NonNull ModuleLoadedParam param) {
         processName = param.getProcessName();
+        GlobalVars.fileLogEnabled = PROCESS_SYSTEM_SERVER.equals(processName);
         int apiVersion = getApiVersion();
         unsupportedXposedApi = apiVersion < MIN_XPOSED_API;
         if (unsupportedXposedApi) {
@@ -150,6 +151,8 @@ public class HookInit extends XposedModule {
 
     @Override
     public void onHotReloaded(@NonNull HotReloadedParam param) {
+        GlobalVars.fileLogEnabled = param.isSystemServer()
+                || PROCESS_SYSTEM_SERVER.equals(param.getProcessName());
         XposedInstance.setModule(this);
         CakeHooker.setXposedModule(this);
 

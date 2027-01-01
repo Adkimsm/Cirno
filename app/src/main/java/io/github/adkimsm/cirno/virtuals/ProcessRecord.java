@@ -15,7 +15,6 @@ public class ProcessRecord {
     private final Object instance;
     private final int userId;
     private final int runningUid;
-    private final ApplicationInfo applicationInfo;
     private final int uid;
     private final String packageName;
     private final String processName;
@@ -30,11 +29,11 @@ public class ProcessRecord {
         this.instance = instance;
         this.userId = CakeReflection.getIntField(instance, "userId");
         this.runningUid = CakeReflection.getIntField(instance, "uid");
-        this.applicationInfo = (ApplicationInfo) CakeReflection.getObjectField(instance, "info");
+        ApplicationInfo applicationInfo = (ApplicationInfo) CakeReflection.getObjectField(instance, "info");
         this.uid = applicationInfo.uid;
         this.packageName = applicationInfo.packageName;
         this.processName = (String) CakeReflection.getObjectField(instance, "processName");
-        this.appRecord = AppService.get(packageName, userId);
+        this.appRecord = AppService.get(applicationInfo, userId);
         ensureStartTime();
     }
 

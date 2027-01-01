@@ -86,7 +86,7 @@ public class CredentialManagerServiceImplHook extends MethodHook {
 
     static boolean shouldSkipSystemProvider(AppRecord appRecord) {
         return !appRecord.isFrozen()
-                && PKGUtils.isSystemApp(appRecord.getApplicationInfo())
+                && appRecord.isSystemApp()
                 && !AppConfigs.isBlackApp(appRecord.getPackageName(), appRecord.getUserId());
     }
 

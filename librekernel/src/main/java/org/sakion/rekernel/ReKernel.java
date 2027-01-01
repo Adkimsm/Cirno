@@ -52,13 +52,62 @@ import java.util.concurrent.atomic.AtomicReference;
 public class ReKernel {
     private ReKernel() {}
 
-    private static final HandlerThread THREAD = create();
-    private static HandlerThread create() {
-        HandlerThread t = new HandlerThread("Re-Kernel");
-        t.start();
-        return t;
+    private static final Object HANDLER_LOCK = new Object();
+    private static HandlerThread thread;
+    private static volatile Handler handler;
+    private static boolean handlerShutDown;
+
+    private static Handler getOrCreateHandler() {
+        Handler h = handler;
+        if (h != null) return h;
+        synchronized (HANDLER_LOCK) {
+            if (handlerShutDown) return null;
+            h = handler;
+            if (h == null) {
+                HandlerThread t = new HandlerThread("Re-Kernel");
+                t.start();
+                thread = t;
+                h = new Handler(t.getLooper());
+                handler = h;
+            }
+            return h;
+        }
     }
-    private static final Handler HANDLER = new Handler(THREAD.getLooper());
+
+    private static void enableHandler() {
+        synchronized (HANDLER_LOCK) {
+            handlerShutDown = false;
+        }
+    }
+
+    private static void postCallback(Runnable task) {
+        Handler h = getOrCreateHandler();
+        if (h != null) {
+            h.post(task);
+        }
+    }
+
+    public static void shutdown() {
+        HandlerThread old;
+        synchronized (HANDLER_LOCK) {
+            handlerShutDown = true;
+            old = thread;
+            thread = null;
+            handler = null;
+        }
+        if (old != null) {
+            try {
+                old.quitSafely();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    static boolean isHandlerStartedForTest() {
+        synchronized (HANDLER_LOCK) {
+            return thread != null;
+        }
+    }
 
     public static volatile String lastError = null;
 
@@ -101,6 +150,7 @@ public class ReKernel {
     }
 
     public static int registerListener(Callback callback, boolean searchNetlinkUnit, int chooseNetlinkUnit) {
+        enableHandler();
         return Kernel.registerListener(callback, searchNetlinkUnit, chooseNetlinkUnit);
     }
 
@@ -119,6 +169,7 @@ public class ReKernel {
     }
 
     public static boolean eBPFregisterListener(Callback callback) {
+        enableHandler();
         return eBPF.registerListener(callback);
     }
 
@@ -145,6 +196,7 @@ public class ReKernel {
     }
 
     public static boolean xRegisterListener(Callback callback) {
+        enableHandler();
         return ReKernelX.registerListener(callback);
     }
 
@@ -202,14 +254,14 @@ public class ReKernel {
             int code = kv.getInt("code");
             // ponytail: one small capture-lambda per event remains; a Message-style recycler
             // pool could kill it if allocation profiling ever cares (it won't at these rates).
-            HANDLER.post(() -> callback.binder(binderType, oneway, fromUid, fromPid, targetUid, targetPid, rpcName, code));
+            postCallback(() -> callback.binder(binderType, oneway, fromUid, fromPid, targetUid, targetPid, rpcName, code));
         } else if (kv.valueIs("Signal")) {
             int targetPid = kv.getInt("dst_pid");
             int targetUid = kv.getInt("dst");
             int killerPid = kv.getInt("killer_pid");
             int killerUid = kv.getInt("killer");
             int signal = kv.getInt("signal");
-            HANDLER.post(() -> callback.signal(signal, killerUid, killerPid, targetUid, targetPid));
+            postCallback(() -> callback.signal(signal, killerUid, killerPid, targetUid, targetPid));
         } else if (kv.valueIs("Network")) {
             int targetUid = kv.getInt("target");
             int found = Callback.PROTO_UNKNOWN;
@@ -220,7 +272,7 @@ public class ReKernel {
             }
             final int proto = found;
             int dataLen = kv.has("data_len") ? kv.valueInt() : Callback.DATA_LEN_UNKNOWN;
-            HANDLER.post(() -> callback.network(proto, targetUid, dataLen));
+            postCallback(() -> callback.network(proto, targetUid, dataLen));
         } else if (kv.valueIs("Version")) {
             if (category == Callback.Category.eBPF) {
                 // eBPF only
@@ -236,7 +288,7 @@ public class ReKernel {
 
     private static void postException(Callback callback, String message) {
         IllegalStateException e = new ParseDiagnostic(message);
-        HANDLER.post(() -> callback.exception(e));
+        postCallback(() -> callback.exception(e));
     }
 
     private static final class ParseDiagnostic extends IllegalStateException {
@@ -529,8 +581,8 @@ public class ReKernel {
             }
             if (cb != null) {
                 if (readError != null)
-                    HANDLER.post(() -> cb.exception(readError));
-                HANDLER.post(() -> cb.disconnected(Callback.Category.eBPF));
+                    postCallback(() -> cb.exception(readError));
+                postCallback(() -> cb.disconnected(Callback.Category.eBPF));
             }
         }
 
@@ -1181,7 +1233,7 @@ public class ReKernel {
 
             // 通知上层断开，用本地快照 wasLegacy 而非已被重置的静态字段
             if (cb != null)
-                HANDLER.post(() -> cb.disconnected(wasLegacy ? Callback.Category.Legacy : Callback.Category.Generic));
+                postCallback(() -> cb.disconnected(wasLegacy ? Callback.Category.Legacy : Callback.Category.Generic));
         }
     }
 
@@ -1266,17 +1318,17 @@ public class ReKernel {
                 @Override
                 public void onBinder(int type, boolean oneway, int fromUid, int fromPid,
                                      int targetUid, int targetPid, String rpcName, int code) {
-                    HANDLER.post(() -> callback.binder(type, oneway, fromUid, fromPid, targetUid, targetPid, rpcName, code));
+                    postCallback(() -> callback.binder(type, oneway, fromUid, fromPid, targetUid, targetPid, rpcName, code));
                 }
 
                 @Override
                 public void onSignal(int signal, int killerUid, int killerPid, int targetUid, int targetPid) {
-                    HANDLER.post(() -> callback.signal(signal, killerUid, killerPid, targetUid, targetPid));
+                    postCallback(() -> callback.signal(signal, killerUid, killerPid, targetUid, targetPid));
                 }
 
                 @Override
                 public void onNetwork(int proto, int targetUid, int dataLen) {
-                    HANDLER.post(() -> callback.network(proto, targetUid, dataLen));
+                    postCallback(() -> callback.network(proto, targetUid, dataLen));
                 }
             };
 
@@ -1417,7 +1469,7 @@ public class ReKernel {
             }
 
             if (cb != null)
-                HANDLER.post(() -> cb.disconnected(Callback.Category.ReKernelX));
+                postCallback(() -> cb.disconnected(Callback.Category.ReKernelX));
         }
     }
 

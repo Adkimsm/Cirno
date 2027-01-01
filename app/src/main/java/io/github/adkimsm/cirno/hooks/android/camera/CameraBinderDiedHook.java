@@ -18,7 +18,7 @@ public class CameraBinderDiedHook extends MethodHook {
                 HookTarget.method("com.android.server.camera.CameraServiceProxy", "binderDied", new Object[]{}, new CakeHooker.Callback() {
             @Override
             public void call(CakeHooker.AfterHookCallback callback) {
-                Handlers.camera.post(() -> {
+                Handlers.postCamera(() -> {
                     try {
                         CameraHandler.clearAll();
                     } catch (Exception e) {

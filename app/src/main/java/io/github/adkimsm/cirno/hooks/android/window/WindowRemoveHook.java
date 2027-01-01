@@ -65,7 +65,7 @@ public class WindowRemoveHook extends MethodHook {
                     IBinder clientToken = client instanceof IBinder ? (IBinder) client
                             : (IBinder) CakeReflection.callMethod(client, "asBinder");
                     
-                    if (clientToken == null) {
+                    if (clientToken == null || !OverlayHandler.isTrackedOrPending(clientToken)) {
                         return;
                     }
 
@@ -79,7 +79,7 @@ public class WindowRemoveHook extends MethodHook {
                     }
 
                     // 投递到 overlay 线程处理
-                    Handlers.overlay.post(() -> {
+                    OverlayHandler.post(() -> {
                         try {
                             OverlayHandler.onWindowRemoved(packageName, userId, clientToken);
                         } catch (Exception e) {

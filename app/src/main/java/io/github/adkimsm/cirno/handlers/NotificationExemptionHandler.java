@@ -146,7 +146,7 @@ public final class NotificationExemptionHandler {
     private static void onExemptionChanged(AppRecord record, boolean exempt) {
         String packageName = record.getPackageName();
         int userId = record.getUserId();
-        if (!ready || AppService.get(packageName, userId) != record) {
+        if (!ready || AppService.peek(packageName, userId) != record) {
             return;
         }
         if (isExempt(packageName, userId) != exempt) {

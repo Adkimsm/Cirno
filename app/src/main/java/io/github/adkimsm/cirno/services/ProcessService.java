@@ -263,6 +263,8 @@ public class ProcessService {
                         FreezerHandler.cancelNotificationWait(appRecord.getAppState());
                         appRecord.reset();
                     }
+                    io.github.adkimsm.cirno.hooks.android.activity.ActivityStatsHook.clearForApp(
+                            appRecord.getPackageName(), appRecord.getUserId());
                     AudioPlaybackEvidence.forget(appRecord);
                 } else {
                     appRecord.setFrozen(hasFrozenProcess(appRecord));

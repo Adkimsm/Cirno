@@ -48,7 +48,8 @@ public class WindowAppOpStateInitHook extends MethodHook {
 
                     boolean visible = CakeReflection.getBooleanField(windowState, "mAppOpVisibility");
                     int userId = PKGUtils.getUserId(uid);
-                    Handlers.overlay.post(() -> {
+                    OverlayHandler.markPending(token);
+                    OverlayHandler.post(() -> {
                         try {
                             OverlayHandler.onWindowAppOpVisibilityChanged(
                                     packageName, userId, token, visible);

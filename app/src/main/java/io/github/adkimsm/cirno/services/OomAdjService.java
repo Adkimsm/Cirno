@@ -14,7 +14,8 @@ import io.github.adkimsm.cirno.virtuals.ProcessRecord;
 
 public class OomAdjService {
     private static final int LMK_PROCPRIO = 1;
-    private static final Handler handler = Handlers.makeHandlerBackground("OomAdj");
+    private static final Object HANDLER_LOCK = new Object();
+    private static volatile Handler handler;
     private static volatile Class<?> processListClass;
     private static volatile Method writeLmkdMethod;
 
@@ -25,25 +26,47 @@ public class OomAdjService {
                 clazz, "writeLmkd", ByteBuffer.class, ByteBuffer.class);
     }
 
+    private static Handler getHandler() {
+        Handler h = handler;
+        if (h != null) return h;
+        synchronized (HANDLER_LOCK) {
+            h = handler;
+            if (h == null) {
+                h = Handlers.makeHandlerBackgroundIfActive("OomAdj");
+                handler = h;
+            }
+            return h;
+        }
+    }
+
     public static void applyForAppAsync(AppRecord appRecord) {
-        if (appRecord == null) {
+        if (appRecord == null || !AppConfigs.hasAnyBackgroundOomAdj()) {
             return;
         }
-        handler.post(() -> applyForApp(appRecord));
+        Handler h = getHandler();
+        if (h != null) {
+            h.post(() -> applyForApp(appRecord));
+        }
     }
 
     public static void applyForProcessAsync(ProcessRecord processRecord) {
-        if (processRecord == null) {
+        if (processRecord == null || !AppConfigs.hasAnyBackgroundOomAdj()) {
             return;
         }
-        handler.post(() -> applyForProcess(processRecord));
+        Handler h = getHandler();
+        if (h != null) {
+            h.post(() -> applyForProcess(processRecord));
+        }
     }
 
     public static void applyForPidAsync(int pid) {
-        if (pid <= 0) {
+        if (pid <= 0 || !AppConfigs.hasAnyBackgroundOomAdj()) {
             return;
         }
-        handler.post(() -> applyForProcess(ProcessService.getProcessRecordByPid(pid)));
+        Handler h = getHandler();
+        if (h != null) {
+            h.post(() -> applyForProcess(ProcessService.getProcessRecordByPid(pid)));
+        }
     }
 
     private static void applyForApp(AppRecord appRecord) {

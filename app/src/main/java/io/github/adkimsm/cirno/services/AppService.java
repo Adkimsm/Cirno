@@ -23,6 +23,19 @@ public class AppService {
         APP_RECORD_MAP.computeIfAbsent(userId, ignored -> new ConcurrentHashMap<>()).put(packageName, record);
     }
 
+    public static AppRecord get(ApplicationInfo applicationInfo, int userId) {
+        if (applicationInfo == null)
+            return null;
+        String packageName = applicationInfo.packageName;
+        if (packageName == null || packageName.equals("android"))
+            return null;
+        if (PKGUtils.getUserId(applicationInfo.uid) != userId)
+            return get(packageName, userId);
+
+        Map<String, AppRecord> appRecords = APP_RECORD_MAP.computeIfAbsent(userId, k -> new ConcurrentHashMap<>());
+        return appRecords.computeIfAbsent(packageName, pkg -> new AppRecord(applicationInfo));
+    }
+
     public static AppRecord get(String packageName, int userId) {
         if (packageName == null || packageName.equals("android"))
             return null;
@@ -47,6 +60,8 @@ public class AppService {
     }
 
     public static List<AppRecord> getByUid(int uid) {
+        if (uid <= Process.SYSTEM_UID)
+            return Collections.emptyList();
         try {
             List<AppRecord> records = UID_RECORD_MAP.get(uid);
             if (records != null)
@@ -78,7 +93,6 @@ public class AppService {
 
     private static synchronized void putAppToCacheByUid(int uid) {
         if (uid <= Process.SYSTEM_UID) {
-            UID_RECORD_MAP.put(uid, Collections.emptyList());
             return;
         }
 
@@ -109,6 +123,39 @@ public class AppService {
             records.addAll(appRecords.values());
         }
         return List.copyOf(records);
+    }
+
+    public static void evictPackage(String packageName, int userId) {
+        if (packageName == null || packageName.isEmpty())
+            return;
+        Map<String, AppRecord> appRecords = APP_RECORD_MAP.get(userId);
+        if (appRecords == null)
+            return;
+        appRecords.computeIfPresent(packageName, (pkg, existing) -> {
+            if (!existing.getProcessRecords().isEmpty())
+                return existing;
+            UID_RECORD_MAP.remove(existing.getUid());
+            return null;
+        });
+    }
+
+    public static void evictUid(int uid) {
+        if (uid > Process.SYSTEM_UID) {
+            UID_RECORD_MAP.remove(uid);
+        }
+    }
+
+    public static void evictUser(int userId) {
+        Map<String, AppRecord> appRecords = APP_RECORD_MAP.get(userId);
+        if (appRecords != null) {
+            for (String pkg : new ArrayList<>(appRecords.keySet())) {
+                evictPackage(pkg, userId);
+            }
+            if (appRecords.isEmpty()) {
+                APP_RECORD_MAP.remove(userId, appRecords);
+            }
+        }
+        UID_RECORD_MAP.keySet().removeIf(uid -> PKGUtils.getUserId(uid) == userId);
     }
 
     public static void clearRecords() {

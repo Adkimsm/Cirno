@@ -71,7 +71,8 @@ public class WindowViewVisibilityHook extends MethodHook {
 
                         boolean visible = (int) callback.getArg(0) == View.VISIBLE;
                         int userId = PKGUtils.getUserId(uid);
-                        Handlers.overlay.post(() -> {
+                        OverlayHandler.markPending(token);
+                        OverlayHandler.post(() -> {
                             try {
                                 OverlayHandler.onWindowAppVisibilityChanged(
                                         packageName, userId, token, visible);

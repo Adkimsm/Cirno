@@ -60,7 +60,7 @@ public class WakeLockHook extends MethodHook {
             int uid = (int) callback.getArg(uidIndex);
             int userId = PKGUtils.getUserId(uid);
 
-            AppRecord appRecord = AppService.get(packageName, userId);
+            AppRecord appRecord = AppService.peek(packageName, userId);
             if (appRecord == null)
                 return;
 

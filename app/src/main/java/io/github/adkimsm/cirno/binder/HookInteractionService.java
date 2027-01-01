@@ -81,6 +81,21 @@ public final class HookInteractionService extends IHookInteractionService.Stub {
                 }
                 InteractionBroadcastHook.invalidateQueued();
                 AndroidHooks.invalidateInteractionOrigins();
+                if (uid >= 0 && (Intent.ACTION_UID_REMOVED.equals(action)
+                        || Intent.ACTION_PACKAGE_ADDED.equals(action)
+                        || Intent.ACTION_PACKAGE_REMOVED.equals(action)
+                        || Intent.ACTION_PACKAGE_REPLACED.equals(action))) {
+                    io.github.adkimsm.cirno.services.AppService.evictUid(uid);
+                }
+                if (Intent.ACTION_PACKAGE_REMOVED.equals(action) && pkg != null
+                        && !intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)) {
+                    int resolvedUser = uid >= 0 ? UserHandle.getUserHandleForUid(uid).hashCode() : user;
+                    if (resolvedUser >= 0) {
+                        io.github.adkimsm.cirno.services.AppService.evictPackage(pkg, resolvedUser);
+                    }
+                } else if (USER_REMOVED.equals(action) && user >= 0) {
+                    io.github.adkimsm.cirno.services.AppService.evictUser(user);
+                }
             }
             if (refreshBluetooth) BluetoothMediaSource.refresh(context);
             if (Intent.ACTION_UID_REMOVED.equals(action) && !hasTrustedUid(trust, uid)) return;
