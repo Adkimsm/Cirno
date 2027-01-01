@@ -91,7 +91,7 @@ final class NetlinkUtils {
             if (pos + NLA_HDRLEN > end)
                 return false;
             int len = b.getShort(pos) & 0xFFFF;
-            if (len < NLA_HDRLEN)       // matches the original loops' `break`
+            if (len < NLA_HDRLEN || len > end - pos)
                 return false;
             type = b.getShort(pos + 2) & NLA_TYPE_MASK;
             dataPos = pos + NLA_HDRLEN;

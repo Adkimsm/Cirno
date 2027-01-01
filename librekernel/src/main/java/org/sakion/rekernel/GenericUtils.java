@@ -31,6 +31,8 @@ class GenericUtils {
     static final byte CTRL_CMD_GETFAMILY = 3;
     static final short CTRL_ATTR_FAMILY_ID = 1;
     static final short CTRL_ATTR_FAMILY_NAME = 2;
+    static final short CTRL_ATTR_OPS = 6;
+    static final short CTRL_ATTR_OP_ID = 1;
     static final short CTRL_ATTR_MCAST_GROUPS = 7;
     static final short CTRL_ATTR_MCAST_GRP_NAME = 1;
     static final short CTRL_ATTR_MCAST_GRP_ID = 2;
@@ -41,14 +43,17 @@ class GenericUtils {
     static final byte REKERNEL_C_EVENT = 1;                 // kernel -> user
     static final byte REKERNEL_C_ADD_MONITOR_NET = 2;       // user -> kernel: add uid
     static final byte REKERNEL_C_DEL_MONITOR_NET = 3;       // user -> kernel: remove uid
-    static final byte REKERNEL_C_KILL_NET = 4;              // user -> kernel: kill a pid's TCP/UDP sockets
-    static final byte REKERNEL_C_GET_VERSION = 5;           // user -> kernel: query version (kernel replies unicast REKERNEL_A_MSG)
+    static final byte REKERNEL_C_GET_VERSION = 4;
+    // Older modules advertised both KILL_NET (4) and GET_VERSION (5).
+    static final byte REKERNEL_C_KILL_NET = 4;
+    static final byte REKERNEL_C_GET_VERSION_WITH_KILL_NET = 5;
     static final short REKERNEL_A_MSG = 1;
     static final short REKERNEL_A_UID = 2;
     static final short REKERNEL_A_PID = 3;
 
     static volatile int familyId = -1;       // genl family id ("rekernel")
     static volatile int mcastGroupId = -1;    // genl multicast group id ("events")
+    static volatile byte versionCommand = REKERNEL_C_GET_VERSION;
 
     public static volatile String lastResolveError = null;
 
@@ -66,15 +71,16 @@ class GenericUtils {
     }
 
     static boolean resolveFamily(FileDescriptor descriptor) {
-        int[] resolved = resolveFamily(descriptor, GENL_FAMILY_NAME, GENL_MCGRP_NAME);
-        if (resolved == null)
-            return false;
-        familyId = resolved[0];
-        mcastGroupId = resolved[1];
-        return true;
+        ByteBuffer reply = requestFamily(descriptor, GENL_FAMILY_NAME);
+        return reply != null && parseFamilyReply(reply, reply.limit());
     }
 
     static int[] resolveFamily(FileDescriptor descriptor, String familyName, String mcgrpName) {
+        ByteBuffer reply = requestFamily(descriptor, familyName);
+        return reply == null ? null : parseFamilyReply(reply, reply.limit(), mcgrpName);
+    }
+
+    private static ByteBuffer requestFamily(FileDescriptor descriptor, String familyName) {
         lastResolveError = null;
         try {
             byte[] name = (familyName + "\u0000").getBytes(StandardCharsets.UTF_8);
@@ -93,9 +99,8 @@ class GenericUtils {
                 lastResolveError = "family回复为空";
                 return null;
             }
-            reply.order(ByteOrder.nativeOrder());
-
-            return parseFamilyReply(reply, length, mcgrpName);
+            reply.flip();
+            return reply.order(ByteOrder.nativeOrder());
         } catch (Throwable _) {
             lastResolveError = "family解析异常";
             return null;
@@ -104,23 +109,42 @@ class GenericUtils {
 
     static boolean parseFamilyReply(ByteBuffer byteBuffer, int length) {
         int[] resolved = parseFamilyReply(byteBuffer, length, GENL_MCGRP_NAME);
-        if (resolved == null)
+        if (resolved == null || resolved[1] <= 0)
             return false;
         familyId = resolved[0];
         mcastGroupId = resolved[1];
+        versionCommand = findVersionCommand(byteBuffer, byteBuffer.getInt(0));
         return true;
     }
 
+    // Read CTRL_ATTR_OPS from GETFAMILY so a version query never probes KILL_NET.
+    private static byte findVersionCommand(ByteBuffer reply, int end) {
+        NetlinkUtils.AttrCursor attrs = new NetlinkUtils.AttrCursor(reply, NLMSG_HDRLEN + GENL_HDRLEN, end);
+        while (attrs.next()) {
+            if (attrs.type != CTRL_ATTR_OPS) continue;
+            NetlinkUtils.AttrCursor ops = new NetlinkUtils.AttrCursor(reply, attrs.dataPos, attrs.dataPos + attrs.dataLen);
+            while (ops.next()) {
+                NetlinkUtils.AttrCursor op = new NetlinkUtils.AttrCursor(reply, ops.dataPos, ops.dataPos + ops.dataLen);
+                while (op.next()) {
+                    if (op.type == CTRL_ATTR_OP_ID && op.dataLen == 4
+                            && reply.getInt(op.dataPos) == REKERNEL_C_GET_VERSION_WITH_KILL_NET)
+                        return REKERNEL_C_GET_VERSION_WITH_KILL_NET;
+                }
+            }
+        }
+        return REKERNEL_C_GET_VERSION;
+    }
+
     static int[] parseFamilyReply(ByteBuffer byteBuffer, int length, String mcgrpName) {
-        if (length < NLMSG_HDRLEN + GENL_HDRLEN)
+        if (length < NLMSG_HDRLEN + GENL_HDRLEN || length > byteBuffer.limit())
             return null;
 
         int nlmsgLen = byteBuffer.getInt(0);
         short nlmsgType = byteBuffer.getShort(4);
-        if (nlmsgType != GENL_ID_CTRL)
+        if (nlmsgType != GENL_ID_CTRL || nlmsgLen > length)
             return null;
 
-        int end = Math.min(nlmsgLen, length);
+        int end = nlmsgLen;
         int fId = -1;
         int grpId = -1;
 
@@ -132,7 +156,7 @@ class GenericUtils {
                 grpId = parseMcastGroups(byteBuffer, attr.dataPos, Math.min(attr.dataPos + attr.dataLen, end), mcgrpName);
         }
 
-        if (fId < 0)
+        if (fId < NLMSG_MIN_TYPE)
             return null;
 
         return new int[] { fId, grpId };
@@ -169,30 +193,30 @@ class GenericUtils {
     }
 
     static String extractVersion(ByteBuffer byteBuffer, int length) {
-        long region = findMsg(byteBuffer, length, REKERNEL_C_GET_VERSION);
-        if (region < 0)
+        long region = findMsg(byteBuffer, length, versionCommand);
+        if (region < 0 || (int) region == 0)
             return null;
-        return new String(byteBuffer.array(), (int) (region >>> 32), (int) region, StandardCharsets.UTF_8);
+        return NetlinkUtils.readString(byteBuffer, (int) (region >>> 32), (int) region);
     }
 
     private static long findMsg(ByteBuffer byteBuffer, int length, int expectedCmd) {
-        if (length < NLMSG_HDRLEN + GENL_HDRLEN)
+        if (length < NLMSG_HDRLEN + GENL_HDRLEN || length > byteBuffer.limit())
             return -1;
 
         int nlmsgLen = byteBuffer.getInt(0);
-        short nlmsgType = byteBuffer.getShort(4);
-        if (nlmsgType < NLMSG_MIN_TYPE) // NLMSG_ERROR / NLMSG_DONE / control
+        int nlmsgType = byteBuffer.getShort(4) & 0xFFFF;
+        if (nlmsgLen > length || nlmsgType < NLMSG_MIN_TYPE || nlmsgType != familyId)
             return -1;
 
         int genlCmd = byteBuffer.get(NLMSG_HDRLEN) & 0xFF;
         if (genlCmd != expectedCmd)
             return -1;
 
-        int end = Math.min(nlmsgLen, length);
+        int end = nlmsgLen;
         int pos = NLMSG_HDRLEN + GENL_HDRLEN;
         while (pos + NLA_HDRLEN <= end) {
             int nlaLen = byteBuffer.getShort(pos) & 0xFFFF;
-            if (nlaLen < NLA_HDRLEN)
+            if (nlaLen < NLA_HDRLEN || nlaLen > end - pos)
                 break;
             if ((byteBuffer.getShort(pos + 2) & NetlinkUtils.NLA_TYPE_MASK) == REKERNEL_A_MSG) {
                 int dataPos = pos + NLA_HDRLEN;
@@ -214,6 +238,9 @@ class GenericUtils {
     }
 
     static int parseDigits(CharSequence s, int from, int to) {
+        // Binder codes are signed s32 values, including -1 for synchronous calls.
+        boolean negative = from < to && s.charAt(from) == '-';
+        long limit = negative ? -(long) Integer.MIN_VALUE : Integer.MAX_VALUE;
         long acc = 0;
         boolean any = false;
         for (int i = from; i < to; i++) {
@@ -221,10 +248,10 @@ class GenericUtils {
             if (c >= '0' && c <= '9') {
                 acc = acc * 10 + (c - '0');
                 any = true;
-                if (acc > Integer.MAX_VALUE)
+                if (acc > limit)
                     return -1;
             }
         }
-        return any ? (int) acc : -1;
+        return any ? (int) (negative ? -acc : acc) : -1;
     }
 }

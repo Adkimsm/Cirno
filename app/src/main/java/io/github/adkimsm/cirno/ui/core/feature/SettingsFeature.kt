@@ -46,14 +46,17 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
 
+private const val REKERNEL_KERNEL_LABEL = "Re-Kernel Kernel (C / Rust Binder)"
+private const val REKERNEL_EBPF_LABEL = "Re-Kernel eBPF (C / Rust Binder)"
+
 fun hookTypeValue(label: String): String = when (label) {
     "Auto" -> GlobalSettings.HOOK_TYPE_AUTO
     "Millet" -> GlobalSettings.HOOK_TYPE_MILLET
     "Hans" -> GlobalSettings.HOOK_TYPE_HANS
     "Vivo" -> GlobalSettings.HOOK_TYPE_VIVO
-    "Re-Kernel Kernel" -> GlobalSettings.HOOK_TYPE_REKERNEL
+    "Re-Kernel Kernel", REKERNEL_KERNEL_LABEL -> GlobalSettings.HOOK_TYPE_REKERNEL
     "ReKernel-X" -> GlobalSettings.HOOK_TYPE_REKERNEL_X
-    "Re-Kernel eBPF" -> GlobalSettings.HOOK_TYPE_REKERNEL_EBPF
+    "Re-Kernel eBPF", REKERNEL_EBPF_LABEL -> GlobalSettings.HOOK_TYPE_REKERNEL_EBPF
     "nkBinder" -> GlobalSettings.HOOK_TYPE_NKBINDER
     else -> label.lowercase()
 }
@@ -63,9 +66,9 @@ fun hookTypeLabel(value: String): String = when (value) {
     GlobalSettings.HOOK_TYPE_MILLET -> "Millet"
     GlobalSettings.HOOK_TYPE_HANS -> "Hans"
     GlobalSettings.HOOK_TYPE_VIVO -> "Vivo"
-    GlobalSettings.HOOK_TYPE_REKERNEL -> "Re-Kernel Kernel"
+    GlobalSettings.HOOK_TYPE_REKERNEL, "Re-Kernel Kernel" -> REKERNEL_KERNEL_LABEL
     GlobalSettings.HOOK_TYPE_REKERNEL_X -> "ReKernel-X"
-    GlobalSettings.HOOK_TYPE_REKERNEL_EBPF -> "Re-Kernel eBPF"
+    GlobalSettings.HOOK_TYPE_REKERNEL_EBPF, "Re-Kernel eBPF" -> REKERNEL_EBPF_LABEL
     GlobalSettings.HOOK_TYPE_NKBINDER -> "nkBinder"
     else -> value
 }
@@ -180,7 +183,7 @@ class SettingsStateHolder(
 
     fun hookTypeItems(): List<String> = buildList {
         add("Auto")
-        hookStatus?.availableHookTypes?.let { addAll(it) }
+        hookStatus?.availableHookTypes?.mapTo(this, ::hookTypeLabel)
     }
 
     fun onFreezerModeSelected(
