@@ -3,11 +3,19 @@ package io.github.adkimsm.cirno.services;
 import android.system.Os;
 import android.system.OsConstants;
 
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.IntConsumer;
 
 import io.github.adkimsm.cirno.configs.checkers.AppConfigs;
 import io.github.adkimsm.cirno.configs.policy.FreezeExemption;
+import io.github.adkimsm.cirno.configs.policy.PolicyKey;
+import io.github.adkimsm.cirno.configs.settings.ApplicationSettings;
 import io.github.adkimsm.cirno.entity.AppRecord;
 import io.github.adkimsm.cirno.entity.AppState;
 import io.github.adkimsm.cirno.hooks.android.xiaomi.XiaomiHooks;
@@ -27,6 +35,7 @@ public class FreezerService {
     private static final String DEFAULT_THAW_REASON = "常规解冻";
     // 瞬态豁免（网速活跃）没有可靠的事件源保证之后重新触发冻结，定期重试兜底
     private static final long TRANSIENT_EXEMPTION_RECHECK_MS = 10_000L;
+    private static final Set<Integer> VENDOR_MONITORED_NET_UIDS = ConcurrentHashMap.newKeySet();
 
     public static boolean shouldLogApp(AppRecord appRecord) {
         if (appRecord == null)
@@ -309,19 +318,91 @@ public class FreezerService {
         }
     }
 
+    private static boolean hasVendorNetworkMonitor() {
+        return XiaomiHooks.isAvailable() || VivoHooks.isAvailable();
+    }
+
+    private static void addVendorNetworkMonitorUid(int uid) {
+        if (XiaomiHooks.isAvailable()) {
+            GreezeManagerServiceWrapper.monitorNet(uid);
+        } else if (VivoHooks.isAvailable()) {
+            VivoFreezeNetCtrlWrapper.startTrackerUid(uid);
+        }
+        VENDOR_MONITORED_NET_UIDS.add(uid);
+    }
+
+    private static void removeVendorNetworkMonitorUid(int uid) {
+        if (XiaomiHooks.isAvailable()) {
+            GreezeManagerServiceWrapper.clearMonitorNet(uid);
+        } else if (VivoHooks.isAvailable()) {
+            VivoFreezeNetCtrlWrapper.stopTrackerUid(uid);
+        }
+        VENDOR_MONITORED_NET_UIDS.remove(uid);
+    }
+
     private static void startVendorNetworkMonitor(AppRecord appRecord) {
-        if (XiaomiHooks.isAvailable())
-            GreezeManagerServiceWrapper.monitorNet(appRecord.getUid());
-        else if (VivoHooks.isAvailable())
-            VivoFreezeNetCtrlWrapper.startTrackerUid(appRecord.getUid());
+        if (!hasVendorNetworkMonitor() || appRecord == null)
+            return;
+        int uid = appRecord.getUid();
+        if (!VENDOR_MONITORED_NET_UIDS.contains(uid)) {
+            addVendorNetworkMonitorUid(uid);
+        }
     }
 
     private static void stopVendorNetworkMonitor(AppRecord appRecord) {
-        if (AppConfigs.isNetworkMessageAllowed(appRecord.getPackageName(), appRecord.getUserId())) {
-            if (XiaomiHooks.isAvailable())
-                GreezeManagerServiceWrapper.clearMonitorNet(appRecord.getUid());
-            else if (VivoHooks.isAvailable())
-                VivoFreezeNetCtrlWrapper.stopTrackerUid(appRecord.getUid());
+        if (!hasVendorNetworkMonitor() || appRecord == null)
+            return;
+        int uid = appRecord.getUid();
+        if (!VENDOR_MONITORED_NET_UIDS.contains(uid))
+            return;
+        for (AppRecord sibling : AppService.peekByUid(uid)) {
+            if (sibling == null || sibling == appRecord)
+                continue;
+            if ((sibling.isFrozen() || hasFrozenProcess(sibling))
+                    && AppConfigs.isNetworkMessageAllowed(sibling.getPackageName(), sibling.getUserId())) {
+                return;
+            }
+        }
+        removeVendorNetworkMonitorUid(uid);
+    }
+
+    public static void syncVendorNetworkMonitor() {
+        if (!hasVendorNetworkMonitor())
+            return;
+        Set<Integer> desiredUids = new HashSet<>();
+        for (AppRecord appRecord : AppService.getAllRecordsSnapshot()) {
+            if (appRecord == null)
+                continue;
+            if ((appRecord.isFrozen() || hasFrozenProcess(appRecord))
+                    && AppConfigs.isNetworkMessageAllowed(appRecord.getPackageName(), appRecord.getUserId())) {
+                desiredUids.add(appRecord.getUid());
+            }
+        }
+        reconcileVendorMonitoredUids(
+                VENDOR_MONITORED_NET_UIDS,
+                desiredUids,
+                FreezerService::addVendorNetworkMonitorUid,
+                FreezerService::removeVendorNetworkMonitorUid);
+    }
+
+    public static void resetVendorNetworkMonitorState() {
+        VENDOR_MONITORED_NET_UIDS.clear();
+    }
+
+    public static void reconcileVendorMonitoredUids(
+            Set<Integer> monitored,
+            Set<Integer> desired,
+            IntConsumer addMonitor,
+            IntConsumer removeMonitor) {
+        for (int uid : desired) {
+            if (!monitored.contains(uid)) {
+                addMonitor.accept(uid);
+            }
+        }
+        for (int uid : new ArrayList<>(monitored)) {
+            if (!desired.contains(uid)) {
+                removeMonitor.accept(uid);
+            }
         }
     }
 
@@ -383,9 +464,9 @@ public class FreezerService {
     }
 
     public static List<AppRecord> getFrozenRecordsSnapshot() {
-        List<AppRecord> records = new java.util.ArrayList<>();
+        List<AppRecord> records = new ArrayList<>();
         for (AppRecord appRecord : AppService.getAllRecordsSnapshot()) {
-            if (appRecord != null && appRecord.isFrozen())
+            if (appRecord != null && (appRecord.isFrozen() || hasFrozenProcess(appRecord)))
                 records.add(appRecord);
         }
         return records;
@@ -397,7 +478,7 @@ public class FreezerService {
 
     public static void thawRecords(List<AppRecord> appRecords, String reason) {
         for (AppRecord appRecord : appRecords) {
-            if (appRecord != null && appRecord.isFrozen())
+            if (appRecord != null && (appRecord.isFrozen() || hasFrozenProcess(appRecord)))
                 thaw(appRecord, reason);
         }
     }
@@ -413,6 +494,105 @@ public class FreezerService {
             }
             thawExcludedProcesses(appRecord, displayReason);
         }
+    }
+
+    public static void reconcileAfterConfigChange(ApplicationSettings oldApps, ApplicationSettings newApps) {
+        for (AppRecord appRecord : AppService.getAllRecordsSnapshot()) {
+            if (appRecord == null)
+                continue;
+            boolean hasFrozen = appRecord.isFrozen() || hasFrozenProcess(appRecord);
+            FreezeExemption exemption = FreezeExemptionChecker.checkIgnoringFrozen(appRecord);
+            if (exemption != null) {
+                if (hasFrozen) {
+                    thaw(appRecord, "配置变更豁免解冻");
+                } else if (shouldCancelPendingFreeze(exemption)) {
+                    FreezerHandler.removeAppMessage(appRecord);
+                }
+                continue;
+            }
+
+            if (hasFrozen) {
+                thawExcludedProcesses(appRecord, "配置变更豁免进程解冻");
+            }
+
+            List<String> aliveProcesses = new ArrayList<>();
+            boolean hasActionableProcess = false;
+            String pkg = appRecord.getPackageName();
+            int userId = appRecord.getUserId();
+            for (ProcessRecord processRecord : appRecord.getProcessRecords()) {
+                if (processRecord == null || processRecord.isDeathProcess())
+                    continue;
+                String processName = processRecord.getProcessName();
+                if (processName != null) {
+                    aliveProcesses.add(processName);
+                }
+                int behavior = AppConfigs.getProcessBehavior(pkg, userId, processName);
+                if (behavior == AppConfigs.PROCESS_BEHAVIOR_KILL
+                        || (behavior == AppConfigs.PROCESS_BEHAVIOR_FREEZE && !processRecord.isFrozen())) {
+                    hasActionableProcess = true;
+                }
+            }
+
+            if (hasActionableProcess
+                    && shouldTriggerFreezeOnConfigChange(pkg, userId, aliveProcesses, oldApps, newApps)) {
+                FreezerHandler.sendFreezeMessage(appRecord, "配置变更触发冻结");
+            }
+        }
+    }
+
+    public static boolean shouldCancelPendingFreeze(FreezeExemption exemption) {
+        if (exemption == null) {
+            return false;
+        }
+        return switch (exemption) {
+            case VISIBLE, WHITELIST, INPUT, AUTOFILL, CREDENTIAL, ACCESSIBILITY,
+                    SYSTEM, CAMERA, OVERLAY, VPN, ONGOING_NOTIFICATION -> true;
+            default -> false;
+        };
+    }
+
+    public static boolean shouldTriggerFreezeOnConfigChange(
+            String pkg,
+            int userId,
+            Collection<String> aliveProcessNames,
+            ApplicationSettings oldApps,
+            ApplicationSettings newApps) {
+        if (pkg == null || pkg.isEmpty() || oldApps == null || newApps == null) {
+            return false;
+        }
+        String appKey = PolicyKey.of(pkg, userId);
+        if (containsKey(oldApps.whiteApps, appKey) && !containsKey(newApps.whiteApps, appKey)) {
+            return true;
+        }
+        if (!containsKey(oldApps.blackApps, appKey) && containsKey(newApps.blackApps, appKey)) {
+            return true;
+        }
+        if ((containsKey(oldApps.backgroundPlayApps, appKey) && !containsKey(newApps.backgroundPlayApps, appKey))
+                || (containsKey(oldApps.locationUseApps, appKey) && !containsKey(newApps.locationUseApps, appKey))
+                || (containsKey(oldApps.networkSpeedApps, appKey) && !containsKey(newApps.networkSpeedApps, appKey))
+                || (containsKey(oldApps.ongoingNotificationApps, appKey) && !containsKey(newApps.ongoingNotificationApps, appKey))) {
+            return true;
+        }
+        if (aliveProcessNames != null) {
+            for (String processName : aliveProcessNames) {
+                if (processName == null)
+                    continue;
+                String procKey = appKey + "#" + processName;
+                if (containsKey(oldApps.frozenProcessExclusions, procKey)
+                        && !containsKey(newApps.frozenProcessExclusions, procKey)) {
+                    return true;
+                }
+                if (!containsKey(oldApps.killedProcesses, procKey)
+                        && containsKey(newApps.killedProcesses, procKey)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean containsKey(Set<String> set, String key) {
+        return set != null && set.contains(key);
     }
 
     private static void thawExcludedProcesses(AppRecord appRecord, String reason) {

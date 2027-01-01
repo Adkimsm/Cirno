@@ -364,6 +364,8 @@ public class AndroidHooks {
             }
         } catch (Throwable ignored) {
         }
+        ConfigFileObserver.cancelPendingReload();
+        io.github.adkimsm.cirno.services.FreezerService.resetVendorNetworkMonitorState();
         NotificationExemptionHandler.stopForHotReload();
         io.github.adkimsm.cirno.handlers.OverlayHandler.stopForHotReload();
         io.github.adkimsm.cirno.hooks.android.activity.ActivityStatsHook.clearAll();

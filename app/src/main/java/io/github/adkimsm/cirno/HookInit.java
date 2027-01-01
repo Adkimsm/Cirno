@@ -200,6 +200,7 @@ public class HookInit extends XposedModule {
             io.github.adkimsm.cirno.rekernel.ReKernel.syncMonitorNetApps();
             thawCurrentInputMethod();
             FreezerService.thawExemptFrozenRecords("热重载豁免解冻");
+            FreezerService.syncVendorNetworkMonitor();
             if (processesRecovered && stateRecovered) AndroidHooks.completeComponentStartRecovery();
             MonitorBinderHub.refreshForHotReload();
             return;

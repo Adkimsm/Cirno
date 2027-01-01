@@ -300,16 +300,37 @@ public final class AudioPlaybackEvidence {
     }
 
     public static void onConfigurationChanged(List<AppRecord> records) {
+        onConfigurationChanged(records, Collections.emptyList());
+    }
+
+    public static void onConfigurationChanged(List<AppRecord> records, List<AppRecord> newlyAllowed) {
         if (records == null)
             return;
+        Set<AppRecord> newlyAllowedSet = Collections.newSetFromMap(new IdentityHashMap<>());
+        if (newlyAllowed != null) {
+            for (AppRecord record : newlyAllowed) {
+                if (record != null)
+                    newlyAllowedSet.add(record);
+            }
+        }
         for (AppRecord record : records) {
             if (record == null)
                 continue;
             if (audioAllowed(record)) {
+                boolean probeNew = newlyAllowedSet.contains(record) && !record.getProcessRecords().isEmpty();
                 synchronized (LOCK) {
                     if (!active)
                         return;
                     AudioPlaybackEvidenceState evidence = EVIDENCE.get(record);
+                    if (evidence == null && probeNew) {
+                        evidence = acquireLocked(record);
+                        if (evidence == null) {
+                            warnCapacityLocked("配置启用", 1);
+                            continue;
+                        }
+                        evidence.invalidateSnapshot();
+                        evidence.revision = ++revision;
+                    }
                     if (evidence != null) {
                         evidence.cancelDefer();
                         publishSnapshot(record, evidence);
