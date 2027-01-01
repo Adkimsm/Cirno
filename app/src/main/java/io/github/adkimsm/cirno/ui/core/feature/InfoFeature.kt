@@ -24,7 +24,6 @@ import io.github.adkimsm.cirno.ui.core.utils.RootConfigRepository
 import io.github.adkimsm.cirno.ui.core.utils.RootFreezerRepository
 import io.github.adkimsm.cirno.ui.core.utils.UpdateChecker
 import io.github.adkimsm.cirno.ui.core.utils.UpdateResult
-import io.github.adkimsm.cirno.ui.core.utils.WindowUtils
 import io.github.adkimsm.cirno.ui.core.utils.XposedServiceStatus
 import io.github.adkimsm.cirno.utils.VersionUtils
 import kotlinx.coroutines.CoroutineScope
@@ -359,7 +358,7 @@ private fun snapshotToInfoState(snapshot: HookStatusRepository.HookStatusSnapsho
 @Composable
 fun rememberInfoScreenState(
     context: Context,
-    showToast: (String) -> Unit = WindowUtils::showToast,
+    showToast: (String) -> Unit = AppContext::showToast,
 ): InfoScreenStateHolder {
     val holder = remember { InfoScreenStateHolder() }
     val binderChecked = XposedServiceStatus.state.value.binderChecked

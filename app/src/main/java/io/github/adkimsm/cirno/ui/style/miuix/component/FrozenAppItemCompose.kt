@@ -28,7 +28,6 @@ import io.github.adkimsm.cirno.ui.core.feature.FROZEN_TYPE_SYSTEM_NOT_FLAGGED
 import io.github.adkimsm.cirno.ui.core.feature.formatMonitorMemoryKb
 import io.github.adkimsm.cirno.ui.core.feature.handleMonitorItemClick
 import io.github.adkimsm.cirno.ui.core.utils.AppContext
-import io.github.adkimsm.cirno.ui.core.utils.WindowUtils
 import top.yukonga.miuix.kmp.basic.DropdownImpl
 import top.yukonga.miuix.kmp.basic.ListPopupColumn
 import top.yukonga.miuix.kmp.basic.ListPopupDefaults
@@ -99,7 +98,7 @@ fun FrozenAppItemCompose(
                     systemNotFlaggedText = systemNotFlaggedText,
                     networkSpeedFailedText = networkSpeedFailedText,
                     frozenText = null,
-                    showMessage = WindowUtils::showToast,
+                    showMessage = AppContext::showToast,
                 )
             },
         ),

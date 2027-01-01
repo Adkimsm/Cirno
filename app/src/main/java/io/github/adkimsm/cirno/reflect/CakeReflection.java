@@ -54,6 +54,19 @@ public final class CakeReflection {
     private static final WeakHashMap<Object, HashMap<String, Object>> additionalFields = new WeakHashMap<>();
     private static final HashMap<String, ThreadLocal<AtomicInteger>> sMethodDepth = new HashMap<>();
 
+    public static void clearCaches() {
+        fieldCache.clear();
+        zeroArgMethodCache.clear();
+        methodCache.clear();
+        constructorCache.clear();
+        synchronized (additionalFields) {
+            additionalFields.clear();
+        }
+        synchronized (sMethodDepth) {
+            sMethodDepth.clear();
+        }
+    }
+
     /**
      * Note that we use object key instead of string here, because string calculation will lose all
      * the benefits of 'HashMap', this is basically the solution of performance traps.

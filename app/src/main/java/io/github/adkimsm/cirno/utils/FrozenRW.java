@@ -62,6 +62,11 @@ public class FrozenRW {
         return useFrozenMode();
     }
 
+    public static void clearForHotReload() {
+        FROZEN_MOVES.clear();
+        FrozenChildReaper.clearForHotReload();
+    }
+
     private static boolean useFrozenMode() {
         GlobalSettings settings = GlobalVars.globalSettings;
         return settings != null && GlobalSettings.FREEZER_MODE_FROZEN.equals(settings.freezerMode);

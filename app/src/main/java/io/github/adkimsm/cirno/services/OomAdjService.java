@@ -26,6 +26,14 @@ public class OomAdjService {
                 clazz, "writeLmkd", ByteBuffer.class, ByteBuffer.class);
     }
 
+    public static void stopForHotReload() {
+        synchronized (HANDLER_LOCK) {
+            handler = null;
+        }
+        processListClass = null;
+        writeLmkdMethod = null;
+    }
+
     private static Handler getHandler() {
         Handler h = handler;
         if (h != null) return h;

@@ -146,6 +146,11 @@ public class HookInit extends XposedModule {
         XposedInstance.clearModule();
         CakeHooker.clearXposedModule();
         CakeHooker.clearHostClassLoader();
+        io.github.adkimsm.cirno.reflect.CakeReflection.clearCaches();
+        GlobalVars.classLoader = null;
+        GlobalVars.globalSettings = null;
+        GlobalVars.applicationSettings = null;
+        hostClassLoader = null;
         return true;
     }
 

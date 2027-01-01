@@ -14,7 +14,6 @@ import io.github.adkimsm.cirno.ui.core.style.UiStyle
 import io.github.adkimsm.cirno.ui.core.style.UiStyleCapabilities
 import io.github.adkimsm.cirno.ui.core.style.UiStyleKit
 import io.github.adkimsm.cirno.ui.core.style.UiThemeConfig
-import io.github.adkimsm.cirno.ui.core.utils.WindowUtils
 import io.github.adkimsm.cirno.ui.style.miuix.dialog.MiuixBackgroundOomAdjDialog
 import io.github.adkimsm.cirno.ui.style.miuix.dialog.MiuixDownloadProgressDialog
 import io.github.adkimsm.cirno.ui.style.miuix.dialog.MiuixLegacyPackageMigrationDialog
@@ -40,10 +39,6 @@ object MiuixStyleKit : UiStyleKit {
     )
 
     override val dialogs: UiDialogKit = MiuixDialogKit
-
-    override fun showMessage(message: String) {
-        WindowUtils.showToast(message)
-    }
 
     @Composable
     override fun Theme(

@@ -63,6 +63,7 @@ public class CirnoBinderProvider extends ContentProvider {
                     }
                 }
             }
+            BinderService.invalidateHookService();
             return null;
         }
         if ("get".equals(method)) {

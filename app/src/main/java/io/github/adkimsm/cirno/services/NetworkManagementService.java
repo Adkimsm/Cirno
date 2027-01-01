@@ -41,6 +41,12 @@ public class NetworkManagementService {
         UidRangeParcel = CakeReflection.findClass("android.net.UidRangeParcel", classLoader);
     }
 
+    public static void clearForHotReload() {
+        instance = null;
+        mNetdService = null;
+        UidRangeParcel = null;
+    }
+
     private static void socketDestroyLegacy(AppRecord appRecord) {
         Object uidRangeParcels = Array.newInstance(UidRangeParcel, 1);
         int uid = appRecord.getUid();

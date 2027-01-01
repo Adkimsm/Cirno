@@ -146,6 +146,7 @@ public class AndroidHooks {
     }
 
     public static void start(ClassLoader classLoader) {
+        io.github.adkimsm.cirno.binder.CirnoBinderService.start();
         HookAuditStore.beginSystemServerSession();
         BackgroundStartRuntime.beginInstallation();
         runtimeRecovered = false;
@@ -371,11 +372,29 @@ public class AndroidHooks {
         io.github.adkimsm.cirno.hooks.android.activity.ActivityStatsHook.clearAll();
         NetworkStateMonitor.stopForHotReload();
         NetworkSpeedMonitor.stopForHotReload();
+        io.github.adkimsm.cirno.binder.CirnoBinderService.stopForHotReload();
         MonitorBinderHub.stopForHotReload();
+        io.github.adkimsm.cirno.services.BatteryOptimizationService.stopForHotReload();
         NkBinderService.stop();
         ReKernel.stop();
         HookAuditStore.stopSession();
         Handlers.shutdownForHotReload();
+        OomAdjService.stopForHotReload();
+        io.github.adkimsm.cirno.services.ProcessService.clearForHotReload();
+        io.github.adkimsm.cirno.services.AppService.clearRecords();
+        io.github.adkimsm.cirno.configs.policy.PolicyKey.clearForHotReload();
+        io.github.adkimsm.cirno.services.ActivityManagerService.restoreInstance(null);
+        io.github.adkimsm.cirno.services.CachedAppOptimizer.restoreInstance(null);
+        io.github.adkimsm.cirno.services.GreezeManagerServiceWrapper.restoreInstance(null);
+        io.github.adkimsm.cirno.services.VivoFreezeNetCtrlWrapper.setInstance(null);
+        io.github.adkimsm.cirno.services.NetworkManagementService.clearForHotReload();
+        io.github.adkimsm.cirno.utils.ForceAppStandbyListener.restoreInstance(null);
+        io.github.adkimsm.cirno.utils.AutofillData.clearForHotReload();
+        io.github.adkimsm.cirno.utils.CredentialData.clearForHotReload();
+        io.github.adkimsm.cirno.utils.InputMethodData.clearForHotReload();
+        io.github.adkimsm.cirno.utils.FrozenRW.clearForHotReload();
+        io.github.adkimsm.cirno.services.StatusBinderHub.clearForHotReload();
+        AutostartBlockHook.clearForHotReload();
         BackgroundStartRuntime.markStopped(backgroundStartEpoch);
     }
 

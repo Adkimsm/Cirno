@@ -63,6 +63,17 @@ public class InputMethodData {
         }
     }
 
+    public static synchronized void clearForHotReload() {
+        instance = null;
+        if (inputMethods != null) {
+            inputMethods.clear();
+        }
+        currentInputMethodInfo = null;
+        currentInputMethodApp = null;
+        currentInputMethodPackageName = null;
+        currentInputMethodUserId = -1;
+    }
+
     public static void initFromSettingsWithRetry() {
         Thread thread = new Thread(() -> {
             for (int attempt = 0; attempt <= MAX_INIT_RETRY; attempt++) {

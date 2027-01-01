@@ -19,8 +19,10 @@ public final class CirnoBinderService {
     private static final String MANAGER_PACKAGE = "io.github.adkimsm.cirno";
     private static final String KEY_RUNNING = "running";
     private static final String KEY_FROZEN_STATES = "frozenStates";
+    private static volatile boolean stopped = false;
 
-    private static final ICirnoService.Stub SERVICE = new ICirnoService.Stub() {
+    private static final class ServiceHolder {
+        static final ICirnoService.Stub INSTANCE = new ICirnoService.Stub() {
         @Override
         public String getSignal(String key) {
             enforceUiCaller();
@@ -243,15 +245,35 @@ public final class CirnoBinderService {
             }
         }
     };
+    }
 
     private CirnoBinderService() {
     }
 
+    public static void start() {
+        stopped = false;
+    }
+
+    public static void stopForHotReload() {
+        stopped = true;
+    }
+
     public static ICirnoService getService() {
-        return SERVICE;
+        return ServiceHolder.INSTANCE;
+    }
+
+    static void enforceActiveForTest() {
+        enforceActive();
+    }
+
+    private static void enforceActive() {
+        if (stopped) {
+            throw new IllegalStateException("CirnoBinderService stopped for hot reload");
+        }
     }
 
     private static void enforceUiCaller() {
+        enforceActive();
         int uid = Binder.getCallingUid();
         String[] packages = ActivityManagerService.getPackagesForUid(uid);
         if (packages == null) {

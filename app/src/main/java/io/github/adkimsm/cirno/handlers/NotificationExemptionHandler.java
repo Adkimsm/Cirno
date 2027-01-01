@@ -40,6 +40,11 @@ public final class NotificationExemptionHandler {
 
     public static void stopForHotReload() {
         ready = false;
+        serviceClassLoader = null;
+        exemptApps = Set.of();
+        notificationService = null;
+        snapshotFailed = false;
+        REFRESH_QUEUED.set(false);
         Handlers.notification.removeCallbacks(REFRESH);
     }
 

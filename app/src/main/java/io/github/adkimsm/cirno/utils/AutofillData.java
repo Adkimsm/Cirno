@@ -43,6 +43,12 @@ public class AutofillData {
         return activeSessions.size();
     }
 
+    public static synchronized void clearForHotReload() {
+        instance = null;
+        currentAutofillApp = null;
+        activeSessions.clear();
+    }
+
     public static synchronized Map<String, Object> saveState() {
         HashMap<String, Object> state = new HashMap<>();
         state.put("instance", instance);

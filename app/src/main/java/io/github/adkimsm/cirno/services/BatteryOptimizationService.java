@@ -116,6 +116,14 @@ public final class BatteryOptimizationService {
         Log.i("Battery optimization pending sync tasks cleared");
     }
 
+    public static void stopForHotReload() {
+        clearPendingSync();
+        synchronized (LOCK) {
+            controller = null;
+            managedPackages.clear();
+        }
+    }
+
     public static void requestSync(long delayMs) {
         if (!isTakeoverEnabled()) {
             clearPendingSync();

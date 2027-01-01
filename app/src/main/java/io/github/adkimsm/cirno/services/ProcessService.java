@@ -301,6 +301,15 @@ public class ProcessService {
         return false;
     }
 
+    public static void clearForHotReload() {
+        synchronized (lock) {
+            PROCESS_NAME_MAP.clear();
+            PID_MAP.clear();
+            processNameField = null;
+            uidField = null;
+        }
+    }
+
     public static ProcessRecord getProcessRecord(Object record) {
         if (record == null)
             return null;

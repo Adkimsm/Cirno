@@ -28,7 +28,7 @@ object RootConfigSaveScope {
             if (error != null) {
                 withContext(Dispatchers.Main) {
                     onFailed()
-                    WindowUtils.showToast(error)
+                    AppContext.showToast(error)
                 }
             }
         }
@@ -52,7 +52,7 @@ object RootConfigSaveScope {
                     onSuccess()
                 } else {
                     onFailed()
-                    WindowUtils.showToast(error)
+                    AppContext.showToast(error)
                 }
             }
         }

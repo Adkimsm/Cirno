@@ -102,6 +102,10 @@ public final class StatusBinderHub {
         return value == null ? "" : value;
     }
 
+    public static void clearForHotReload() {
+        SIGNALS.clear();
+    }
+
     private static boolean isAvailableReKernel(String value, String type) {
         if (value == null || value.isEmpty() || "0".equals(value)) {
             return false;

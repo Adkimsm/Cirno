@@ -27,6 +27,10 @@ public class AutostartBlockHook extends MethodHook {
         super(classLoader);
     }
 
+    public static void clearForHotReload() {
+        LOGGED_BLOCKS.clear();
+    }
+
     /** Return platform candidates to the internal preparer only, never to an app query. */
     public static List<?> queryForPreparation(Intent intent, Supplier<List<?>> resolve) {
         Intent previous = PREPARATION_QUERY.get();

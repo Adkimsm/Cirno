@@ -41,6 +41,10 @@ public class CredentialData {
         return activeSessions.size();
     }
 
+    public static synchronized void clearForHotReload() {
+        activeSessions.clear();
+    }
+
     public static synchronized Map<String, Object> saveState() {
         HashMap<String, Object> state = new HashMap<>();
         ArrayList<Map<String, Object>> sessions = new ArrayList<>();

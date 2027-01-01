@@ -27,4 +27,9 @@ public class PolicyKey {
         }
         return key;
     }
+
+    public static void clearForHotReload() {
+        USER0_KEYS.clear();
+        MULTI_USER_KEYS.clear();
+    }
 }

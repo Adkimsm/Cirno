@@ -47,7 +47,7 @@ public final class HookInteractionService extends IHookInteractionService.Stub {
     // the wire epoch as a new module class loader does not preserve Java static counters.
     private final long epoch = android.os.SystemClock.elapsedRealtimeNanos();
     private final long runtimeEpoch = BackgroundStartRuntime.currentEpoch();
-    private final Context context;
+    private volatile Context context;
     private final InteractionSessions sessions = new InteractionSessions();
     private final InteractionOperations operations = new InteractionOperations();
     private final TileBindAttempts tileAttempts = new TileBindAttempts();
@@ -97,7 +97,8 @@ public final class HookInteractionService extends IHookInteractionService.Stub {
                     io.github.adkimsm.cirno.services.AppService.evictUser(user);
                 }
             }
-            if (refreshBluetooth) BluetoothMediaSource.refresh(context);
+            Context currentContext = context;
+            if (refreshBluetooth && currentContext != null) BluetoothMediaSource.refresh(currentContext);
             if (Intent.ACTION_UID_REMOVED.equals(action) && !hasTrustedUid(trust, uid)) return;
             if (pkg != null && InteractionHost.fromPackage(pkg) == null) return;
             reloadTrust();
@@ -222,14 +223,16 @@ public final class HookInteractionService extends IHookInteractionService.Stub {
     }
 
     private void registerAllUsers(IntentFilter filter) {
+        Context currentContext = context;
+        if (currentContext == null) return;
         UserHandle all = (UserHandle) CakeReflection.getStaticObjectField(UserHandle.class, "ALL");
         if (Build.VERSION.SDK_INT >= 33) {
-            CakeReflection.callMethod(context, "registerReceiverAsUser", new Class<?>[] {
+            CakeReflection.callMethod(currentContext, "registerReceiverAsUser", new Class<?>[] {
                     BroadcastReceiver.class, UserHandle.class, IntentFilter.class, String.class,
                     android.os.Handler.class, int.class
             }, changes, all, filter, null, Handlers.binder, Context.RECEIVER_NOT_EXPORTED);
         } else {
-            CakeReflection.callMethod(context, "registerReceiverAsUser", new Class<?>[] {
+            CakeReflection.callMethod(currentContext, "registerReceiverAsUser", new Class<?>[] {
                     BroadcastReceiver.class, UserHandle.class, IntentFilter.class, String.class,
                     android.os.Handler.class
             }, changes, all, filter, null, Handlers.binder);
@@ -237,34 +240,43 @@ public final class HookInteractionService extends IHookInteractionService.Stub {
     }
 
     private void stop() {
+        Context registeredContext;
         synchronized (this) {
             if (stopped) return;
             stopped = true;
             BackgroundStartRuntime.suspend(runtimeEpoch);
             trust = null;
+            notifications = null;
+            registeredContext = context;
+            context = null;
         }
+        BluetoothMediaSource.invalidate();
         unlink(sessions.close());
         operations.clear();
         tileAttempts.clear();
         tileClicks.clear();
-        try {
-            context.unregisterReceiver(changes);
-        } catch (RuntimeException ignored) {
-            // May have stopped before the receiver was installed.
+        if (registeredContext != null) {
+            try {
+                registeredContext.unregisterReceiver(changes);
+            } catch (RuntimeException ignored) {
+                // May have stopped before the receiver was installed.
+            }
         }
     }
 
     private void reloadTrust() {
         replaceTrust(null);
+        Context currentContext = context;
+        if (currentContext == null) return;
         try {
-            UserManager userManager = context.getSystemService(UserManager.class);
+            UserManager userManager = currentContext.getSystemService(UserManager.class);
             if (userManager == null) return;
             Object users = CakeReflection.callMethod(userManager, "getUserHandles", true);
             if (!(users instanceof List<?> handles)) return;
             Set<Installed> next = new HashSet<>();
             for (Object item : handles) {
                 if (!(item instanceof UserHandle handle)) return;
-                Context userContext = (Context) CakeReflection.callMethod(context, "createContextAsUser",
+                Context userContext = (Context) CakeReflection.callMethod(currentContext, "createContextAsUser",
                         new Class<?>[] {UserHandle.class, int.class}, handle, 0);
                 for (InteractionHost host : InteractionHost.values()) {
                     try {
@@ -540,8 +552,9 @@ public final class HookInteractionService extends IHookInteractionService.Stub {
     private record TileRevision(TileClickEvidence.Proof proof, long packageRevision) {}
 
     private ServiceInfo tileInfo(android.content.ComponentName component, int user) throws PackageManager.NameNotFoundException {
-        if (component == null || user < 0) return null;
-        var userContext = (Context) CakeReflection.callMethod(context, "createContextAsUser",
+        Context currentContext = context;
+        if (component == null || user < 0 || currentContext == null) return null;
+        var userContext = (Context) CakeReflection.callMethod(currentContext, "createContextAsUser",
                 new Class<?>[]{UserHandle.class, int.class},
                 CakeReflection.callStaticMethod(UserHandle.class, "of", new Class<?>[]{int.class}, user), 0);
         ServiceInfo info = userContext.getPackageManager().getServiceInfo(component,

@@ -54,7 +54,6 @@ import io.github.adkimsm.cirno.ui.core.navigation.Route
 import io.github.adkimsm.cirno.ui.core.style.isInDarkTheme
 import io.github.adkimsm.cirno.ui.core.utils.AppContext
 import io.github.adkimsm.cirno.ui.core.utils.RootConfigRepository
-import io.github.adkimsm.cirno.ui.core.utils.WindowUtils
 import io.github.adkimsm.cirno.ui.core.utils.XposedServiceStatus
 import io.github.adkimsm.cirno.ui.core.viewmodel.UiViewModels
 import io.github.adkimsm.cirno.ui.style.miuix.component.AdaptiveTopAppBar
@@ -107,7 +106,7 @@ fun MiuixInfoPage(
     val blurActive = imageBackdrop != null || backdrop != null
     val barColor = if (blurActive) Color.Transparent else colorScheme.surface
     val topAppBarScrollBehavior = MiuixScrollBehavior()
-    val infoState = rememberInfoScreenState(LocalContext.current, WindowUtils::showToast)
+    val infoState = rememberInfoScreenState(LocalContext.current, AppContext::showToast)
 
     Scaffold(
         containerColor = Color.Transparent,
@@ -605,7 +604,7 @@ private fun InfoCard(
                             if (clickNum > 5) {
                                 clickNum = 0
                                 AppContext.playCry()
-                                WindowUtils.showToast("Cirno")
+                                AppContext.showToast("Cirno")
                             }
                         }
                     )

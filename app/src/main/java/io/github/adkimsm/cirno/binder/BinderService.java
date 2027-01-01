@@ -501,6 +501,10 @@ public class BinderService {
         }
     }
 
+    static void invalidateHookService() {
+        clearHookService();
+    }
+
     private static void clearHookService() {
         synchronized (lock) {
             if (hookBinder != null && hookDeathRecipient != null) {
@@ -509,6 +513,7 @@ public class BinderService {
             hookService = null;
             hookBinder = null;
             hookDeathRecipient = null;
+            unsupportedBatteryBatchBinder = null;
         }
     }
 

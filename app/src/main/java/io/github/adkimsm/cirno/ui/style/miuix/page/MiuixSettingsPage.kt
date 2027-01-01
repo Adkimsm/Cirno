@@ -34,7 +34,6 @@ import io.github.adkimsm.cirno.ui.core.utils.AnimatedExpand
 import io.github.adkimsm.cirno.ui.core.utils.AppContext
 import io.github.adkimsm.cirno.ui.core.utils.BackgroundManager
 import io.github.adkimsm.cirno.ui.core.utils.UiPrefs
-import io.github.adkimsm.cirno.ui.core.utils.WindowUtils
 import io.github.adkimsm.cirno.ui.style.miuix.component.AdaptiveTopAppBar
 import io.github.adkimsm.cirno.ui.style.miuix.component.BlurredBar
 import io.github.adkimsm.cirno.ui.style.miuix.component.CirnoCard
@@ -116,7 +115,7 @@ private fun MiuixSettingsContent(
     val lazyListState = rememberLazyListState()
     val contentPadding = pageContentPadding(padding, padding, isWideScreen)
     val scope = rememberCoroutineScope()
-    val screenState = rememberSettingsScreenState(WindowUtils::showToast)
+    val screenState = rememberSettingsScreenState(AppContext::showToast)
     val holder = screenState.holder
     val lists = screenState.lists
     val backup = rememberSettingsBackupLaunchers(holder)
