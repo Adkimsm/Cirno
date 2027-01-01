@@ -281,11 +281,12 @@ private fun MaterialAppPager(
             MainTab.Apps -> MaterialAppPage(
                 viewModel = UiViewModels.appListViewModel,
                 padding = padding,
-                visible = pagerState.pagerState.currentPage == page,
+                visible = pagerState.isPageVisible(page),
             )
             MainTab.Monitor -> MaterialMonitorPage(
                 viewModel = UiViewModels.monitorViewModel,
                 padding = padding,
+                visible = pagerState.isPageVisible(page),
             )
             MainTab.Settings -> MaterialSettingsPage(
                 active = active,

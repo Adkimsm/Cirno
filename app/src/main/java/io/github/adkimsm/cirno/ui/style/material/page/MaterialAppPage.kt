@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Sort
@@ -60,6 +61,7 @@ import io.github.adkimsm.cirno.ui.core.feature.resolveAppPrimaryBadge
 import io.github.adkimsm.cirno.ui.core.feature.sortConfiguredApps
 import io.github.adkimsm.cirno.ui.core.utils.AppContext
 import io.github.adkimsm.cirno.ui.core.utils.rememberAppListIcon
+import io.github.adkimsm.cirno.ui.core.utils.rememberPaginatedList
 import io.github.adkimsm.cirno.ui.core.viewmodel.AppListViewModel
 import io.github.adkimsm.cirno.ui.style.material.component.MaterialLoadingIndicator
 import io.github.adkimsm.cirno.ui.style.material.component.MaterialPageScaffold
@@ -93,11 +95,18 @@ fun MaterialAppPage(
     val sortedApps = remember(apps, sortAscending) {
         sortConfiguredApps(apps, sortAscending)
     }
+    val lazyListState = rememberLazyListState()
+    val paginatedApps = rememberPaginatedList(
+        items = sortedApps,
+        listState = lazyListState,
+        resetKey = Triple(searchValue, type, sortAscending),
+    )
     val filterOptions = stringArrayResource(R.array.dropdownOptions)
 
     MaterialPageScaffold(
         title = stringResource(R.string.app_list),
         padding = padding,
+        lazyListState = lazyListState,
         isRefreshing = isRefreshing,
         onRefresh = { isRefreshing = true },
         verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
@@ -163,13 +172,15 @@ fun MaterialAppPage(
             }
         },
     ) {
-        if (!updatedApps) {
+        if (!updatedApps || (!screenState.hasLoadedOnce && !screenState.error) ||
+            (screenState.isLoading && sortedApps.isEmpty() && searchValue.isEmpty())
+        ) {
             item(key = "loading") {
                 MaterialLoadingIndicator(
                     modifier = Modifier.fillMaxWidth().padding(top = 96.dp),
                 )
             }
-        } else if (screenState.error) {
+        } else if (screenState.error && !screenState.isLoading) {
             item(key = "load_error") {
                 MaterialSurfaceCard(
                     shape = MaterialTheme.shapes.extraLarge,
@@ -204,7 +215,7 @@ fun MaterialAppPage(
                     }
                 }
             }
-        } else if (sortedApps.isEmpty() && screenState.hasLoadedOnce) {
+        } else if (sortedApps.isEmpty() && screenState.hasLoadedOnce && !screenState.isLoading) {
             item(key = "empty") {
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(top = 88.dp),
@@ -225,9 +236,10 @@ fun MaterialAppPage(
                 }
             }
         } else {
-            val count = sortedApps.size
+            val visibleApps = paginatedApps.items
+            val count = visibleApps.size
             itemsIndexed(
-                items = sortedApps,
+                items = visibleApps,
                 key = { _, it -> it.packageName + "#" + it.userId },
             ) { index, app ->
                 MaterialAppListItem(
@@ -235,6 +247,14 @@ fun MaterialAppPage(
                     index = index,
                     count = count,
                 )
+            }
+            if (paginatedApps.hasMore || (screenState.isLoading && searchValue.isEmpty())) {
+                item(key = "load_more") {
+                    MaterialLoadingIndicator(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
+                        contained = false,
+                    )
+                }
             }
         }
     }

@@ -28,6 +28,7 @@ import io.github.adkimsm.cirno.ui.core.feature.FROZEN_TYPE_SYSTEM_NOT_FLAGGED
 import io.github.adkimsm.cirno.ui.core.feature.formatMonitorMemoryKb
 import io.github.adkimsm.cirno.ui.core.feature.handleMonitorItemClick
 import io.github.adkimsm.cirno.ui.core.utils.AppContext
+import io.github.adkimsm.cirno.ui.core.utils.rememberAppListIcon
 import top.yukonga.miuix.kmp.basic.DropdownImpl
 import top.yukonga.miuix.kmp.basic.ListPopupColumn
 import top.yukonga.miuix.kmp.basic.ListPopupDefaults
@@ -43,6 +44,7 @@ fun FrozenAppItemCompose(
     app: AppItem,
     onViewProcesses: () -> Unit = {},
 ) {
+    val icon = rememberAppListIcon(app)
     val systemNotFlaggedText = stringResource(R.string.system_not_flagged_but_frozen)
     val networkSpeedFailedText = stringResource(R.string.network_speed_failed)
     val scope = rememberCoroutineScope()
@@ -76,7 +78,7 @@ fun FrozenAppItemCompose(
         leftAction = {
             Box(modifier = Modifier.size(64.dp).padding(end = 16.dp)) {
                 Image(
-                    painter = rememberDrawablePainter(drawable = app.appIcon),
+                    painter = rememberDrawablePainter(drawable = icon),
                     contentDescription = app.appName,
                     modifier = Modifier.size(64.dp),
                 )

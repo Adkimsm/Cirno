@@ -529,13 +529,14 @@ private fun MiuixAppPager(
                 viewModel = UiViewModels.appListViewModel,
                 padding = padding,
                 scrollEndHaptic = appState.enableScrollEndHaptic,
-                visible = pagerState.pagerState.currentPage == page,
+                visible = pagerState.isPageVisible(page),
             )
 
             MainTab.Monitor -> MiuixMonitorPage(
                 viewModel = UiViewModels.monitorViewModel,
                 padding = padding,
                 scrollEndHaptic = appState.enableScrollEndHaptic,
+                visible = pagerState.isPageVisible(page),
             )
 
             MainTab.Settings -> MiuixSettingsPage(

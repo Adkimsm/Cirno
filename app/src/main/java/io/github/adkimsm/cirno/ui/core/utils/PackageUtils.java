@@ -44,9 +44,9 @@ public class PackageUtils {
     private static final LruCache<String, Long> metadataRetryAfter = new LruCache<>(256);
     private static long metadataRevision = -1;
 
-    private record MonitorMetadata(ApplicationInfo info, String label, Drawable icon) {
+    private record MonitorMetadata(ApplicationInfo info, String label) {
         boolean hasResources() {
-            return label != null && icon != null;
+            return label != null;
         }
     }
 
@@ -69,16 +69,11 @@ public class PackageUtils {
             return null;
         }
         String label = cached == null ? null : cached.label();
-        Drawable icon = cached == null ? null : cached.icon();
         try {
             if (label == null) label = info.loadLabel(pm).toString();
         } catch (RuntimeException ignored) {
         }
-        try {
-            if (icon == null) icon = info.loadIcon(pm);
-        } catch (RuntimeException ignored) {
-        }
-        MonitorMetadata result = new MonitorMetadata(info, label, icon);
+        MonitorMetadata result = new MonitorMetadata(info, label);
         monitorMetadata.put(key, result);
         if (result.hasResources()) {
             metadataRetryAfter.remove(key);
@@ -342,8 +337,6 @@ public class PackageUtils {
             item.userId = runningApp.userId;
             item.appName = formatDisplayName(metadata == null || metadata.label() == null
                     ? runningApp.packageName : metadata.label(), runningApp.userId);
-            item.appIcon = metadata == null || metadata.icon() == null
-                    ? new ColorDrawable(0x00000000) : metadata.icon();
             if (metadata != null) {
                 item.applicationInfo = metadata.info();
                 item.systemApp = PKGUtils.isSystemApp(metadata.info());

@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -67,6 +68,8 @@ import io.github.adkimsm.cirno.ui.core.feature.handleMonitorItemClick
 import io.github.adkimsm.cirno.ui.core.feature.rememberMonitorScreenState
 import io.github.adkimsm.cirno.ui.core.feature.sortMonitorApps
 import io.github.adkimsm.cirno.ui.core.utils.AppContext
+import io.github.adkimsm.cirno.ui.core.utils.rememberAppListIcon
+import io.github.adkimsm.cirno.ui.core.utils.rememberPaginatedList
 import io.github.adkimsm.cirno.ui.core.viewmodel.MonitorViewModel
 import io.github.adkimsm.cirno.ui.style.material.component.MaterialLoadingIndicator
 import io.github.adkimsm.cirno.ui.style.material.component.MaterialPageScaffold
@@ -82,18 +85,26 @@ import java.util.Locale
 fun MaterialMonitorPage(
     viewModel: MonitorViewModel,
     padding: PaddingValues,
+    visible: Boolean,
 ) {
-    val screenState = rememberMonitorScreenState(viewModel)
+    val screenState = rememberMonitorScreenState(viewModel, visible)
     var searchExpanded by rememberSaveable { mutableStateOf(false) }
     var sortAscending by rememberSaveable { mutableStateOf(true) }
 
     val sortedApps = remember(screenState.filteredApps, sortAscending) {
         sortMonitorApps(screenState.filteredApps, sortAscending)
     }
+    val lazyListState = rememberLazyListState()
+    val paginatedApps = rememberPaginatedList(
+        items = sortedApps,
+        listState = lazyListState,
+        resetKey = screenState.searchValue to sortAscending,
+    )
 
     MaterialPageScaffold(
         title = stringResource(R.string.running_list),
         padding = padding,
+        lazyListState = lazyListState,
         isRefreshing = screenState.isRefreshing,
         onRefresh = screenState.onRefresh,
         verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
@@ -133,13 +144,13 @@ fun MaterialMonitorPage(
             }
         },
     ) {
-        if (!screenState.updatedApps) {
+        if (!screenState.updatedApps || !screenState.hasLoadedOnce) {
             item(key = "loading") {
                 MaterialLoadingIndicator(
                     modifier = Modifier.fillMaxWidth().padding(top = 96.dp),
                 )
             }
-        } else if (screenState.hasLoadedOnce && screenState.allApps.isEmpty()) {
+        } else if (screenState.allApps.isEmpty()) {
             item(key = "empty") {
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(top = 88.dp),
@@ -160,9 +171,10 @@ fun MaterialMonitorPage(
                 }
             }
         } else {
-            val count = sortedApps.size
+            val visibleApps = paginatedApps.items
+            val count = visibleApps.size
             itemsIndexed(
-                items = sortedApps,
+                items = visibleApps,
                 key = { _, it -> it.packageName + "#" + it.userId },
             ) { index, app ->
                 MaterialMonitorListItem(
@@ -171,6 +183,14 @@ fun MaterialMonitorPage(
                     count = count,
                     onViewProcesses = { screenState.onOpenProcesses(app) },
                 )
+            }
+            if (paginatedApps.hasMore) {
+                item(key = "load_more") {
+                    MaterialLoadingIndicator(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
+                        contained = false,
+                    )
+                }
             }
         }
     }
@@ -192,6 +212,7 @@ private fun MaterialMonitorListItem(
     onViewProcesses: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val icon = rememberAppListIcon(app)
     val systemNotFlaggedText = stringResource(R.string.system_not_flagged_but_frozen)
     val networkSpeedFailedText = stringResource(R.string.network_speed_failed)
     val frozenText = "${app.frozenType} ${stringResource(R.string.freezing)}"
@@ -250,7 +271,7 @@ private fun MaterialMonitorListItem(
             leadingContent = {
                 Box(modifier = Modifier.size(44.dp)) {
                     Image(
-                        painter = rememberDrawablePainter(drawable = app.appIcon),
+                        painter = rememberDrawablePainter(drawable = icon),
                         contentDescription = app.appName,
                         modifier = Modifier
                             .size(44.dp)

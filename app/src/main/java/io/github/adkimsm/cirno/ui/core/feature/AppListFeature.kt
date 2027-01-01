@@ -22,6 +22,7 @@ data class AppListScreenState(
     val searchValue: String,
     val type: Int,
     val updatedApps: Boolean,
+    val isLoading: Boolean,
     val hasLoadedOnce: Boolean,
     val error: Boolean,
 )
@@ -117,6 +118,7 @@ fun rememberAppListScreenState(viewModel: AppListViewModel, visible: Boolean): A
     val searchValue by viewModel.search.collectAsStateWithLifecycle()
     val type by viewModel.type.collectAsStateWithLifecycle()
     val updatedApps by viewModel.updatedApps.collectAsStateWithLifecycle()
+    val isLoading by viewModel.isLoading.collectAsStateWithLifecycle()
     val hasLoadedOnce by viewModel.hasLoadedOnce.collectAsStateWithLifecycle()
     val error by viewModel.error.collectAsStateWithLifecycle()
 
@@ -152,6 +154,7 @@ fun rememberAppListScreenState(viewModel: AppListViewModel, visible: Boolean): A
         searchValue = searchValue,
         type = type,
         updatedApps = updatedApps,
+        isLoading = isLoading,
         hasLoadedOnce = hasLoadedOnce,
         error = error,
     )

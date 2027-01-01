@@ -45,21 +45,22 @@ class MonitorViewModel : ViewModel() {
         _search.value = query
     }
 
-    fun getMonitorApps(showLoading: Boolean = true) {
-        if (monitorAppsJob?.isActive == true) {
-            return
-        }
+    fun getMonitorApps(showLoading: Boolean = true): Job {
+        monitorAppsJob?.takeIf { it.isActive }?.let { return it }
         if (showLoading) {
             _updatedApps.value = false
         }
-        monitorAppsJob = viewModelScope.launch {
-            val apps = withContext(Dispatchers.IO) {
-                PackageUtils.getFrozenApplication(AppContext.context)
+        return viewModelScope.launch {
+            try {
+                val apps = withContext(Dispatchers.IO) {
+                    PackageUtils.getFrozenApplication(AppContext.context)
+                }
+                _filterApps.value = apps
+                _hasLoadedOnce.value = true
+            } finally {
+                _updatedApps.value = true
             }
-            _filterApps.value = apps
-            _hasLoadedOnce.value = true
-            _updatedApps.value = true
-        }
+        }.also { monitorAppsJob = it }
     }
 
     init {

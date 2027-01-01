@@ -53,6 +53,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.adkimsm.cirno.R
 import io.github.adkimsm.cirno.ui.core.feature.rememberAppListScreenState
 import io.github.adkimsm.cirno.ui.core.navigation.LocalIsWideScreen
+import io.github.adkimsm.cirno.ui.core.utils.rememberPaginatedList
 import io.github.adkimsm.cirno.ui.core.viewmodel.AppListViewModel
 import io.github.adkimsm.cirno.ui.core.viewmodel.UiViewModels
 import io.github.adkimsm.cirno.ui.style.miuix.component.AdaptiveTopAppBar
@@ -210,6 +211,11 @@ fun MiuixAppPage(
                     ),
                 ) {
                     val lazyListState = rememberLazyListState()
+                    val paginatedApps = rememberPaginatedList(
+                        items = filteredApps,
+                        listState = lazyListState,
+                        resetKey = searchValue to type,
+                    )
                     val contentPadding =
                         pageContentPadding(innerPadding, padding, isWideScreen, extraTop = 12.dp)
                     val navigationBarPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -281,7 +287,7 @@ fun MiuixAppPage(
                                     else -> stringResource(R.string.app_info)
                                 },
                             )
-                            if (filteredApps.isEmpty() && updatedApps && !screenState.error) {
+                            if (filteredApps.isEmpty() && updatedApps && !screenState.isLoading && !screenState.error) {
                                 Text(
                                     text = stringResource(R.string.app_list_empty),
                                     modifier = Modifier.padding(12.dp),
@@ -290,58 +296,79 @@ fun MiuixAppPage(
                         }
 
                         Box(modifier = Modifier.weight(1f)) {
-                            LazyColumn(
-                                state = lazyListState,
-                                modifier = Modifier.pageScrollModifiers(
-                                    scrollEndHaptic,
-                                    true,
-                                    scrollBehavior,
-                                ),
-                                contentPadding = listContentPadding,
-                            ) {
-                                val appCount = filteredApps.size
-                                itemsIndexed(
-                                    items = filteredApps,
-                                    key = { _, item -> item.packageName + "#" + item.userId },
-                                ) { i, item ->
-                                    if (appCount == 1) {
-                                        CirnoCard(modifier = Modifier.padding(horizontal = 12.dp)) {
-                                            AppItemCompose(item)
-                                        }
-                                    } else {
-                                        val isFirst = i == 0
-                                        val isLast = i == appCount - 1
-                                        val shape = when {
-                                            isFirst -> AppListTopShape
-                                            isLast -> AppListBottomShape
-                                            else -> RectangleShape
-                                        }
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 12.dp)
-                                                .clip(shape)
-                                                .cirnoCardBackground(shape, colorScheme.surfaceContainer),
-                                        ) {
-                                            AppItemCompose(item)
+                            if (filteredApps.isEmpty() && screenState.isLoading && searchValue.isEmpty()) {
+                                Box(
+                                    modifier = Modifier.fillMaxWidth().fillMaxHeight(),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    InfiniteProgressIndicator()
+                                }
+                            } else {
+                                LazyColumn(
+                                    state = lazyListState,
+                                    modifier = Modifier.pageScrollModifiers(
+                                        scrollEndHaptic,
+                                        true,
+                                        scrollBehavior,
+                                    ),
+                                    contentPadding = listContentPadding,
+                                ) {
+                                    val visibleApps = paginatedApps.items
+                                    val appCount = visibleApps.size
+                                    itemsIndexed(
+                                        items = visibleApps,
+                                        key = { _, item -> item.packageName + "#" + item.userId },
+                                    ) { i, item ->
+                                        if (appCount == 1) {
+                                            CirnoCard(modifier = Modifier.padding(horizontal = 12.dp)) {
+                                                AppItemCompose(item)
+                                            }
+                                        } else {
+                                            val isFirst = i == 0
+                                            val isLast = i == appCount - 1
+                                            val shape = when {
+                                                isFirst -> AppListTopShape
+                                                isLast -> AppListBottomShape
+                                                else -> RectangleShape
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 12.dp)
+                                                    .clip(shape)
+                                                    .cirnoCardBackground(shape, colorScheme.surfaceContainer),
+                                            ) {
+                                                AppItemCompose(item)
+                                            }
                                         }
                                     }
+
+                                    if (paginatedApps.hasMore || (screenState.isLoading && searchValue.isEmpty())) {
+                                        item(key = "load_more") {
+                                            Box(
+                                                modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                InfiniteProgressIndicator()
+                                            }
+                                        }
+                                    }
+
+                                    item { Spacer(modifier = Modifier.height(12.dp)) }
                                 }
 
-                                item { Spacer(modifier = Modifier.height(12.dp)) }
+                                VerticalScrollBar(
+                                    adapter = rememberScrollBarAdapter(lazyListState),
+                                    modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight(),
+                                    trackPadding = listContentPadding,
+                                )
                             }
-
-                            VerticalScrollBar(
-                                adapter = rememberScrollBarAdapter(lazyListState),
-                                modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight(),
-                                trackPadding = listContentPadding,
-                            )
                         }
                     }
                 }
             }
 
-            if (screenState.error && updatedApps) {
+            if (screenState.error && updatedApps && !screenState.isLoading) {
                 Text(
                     text = stringResource(R.string.app_list_load_failed),
                     modifier = Modifier
@@ -352,7 +379,7 @@ fun MiuixAppPage(
             }
 
             AnimatedVisibility(
-                visible = !updatedApps,
+                visible = !updatedApps || (!screenState.hasLoadedOnce && !screenState.error),
                 enter = fadeIn(),
                 exit = fadeOut(),
             ) {

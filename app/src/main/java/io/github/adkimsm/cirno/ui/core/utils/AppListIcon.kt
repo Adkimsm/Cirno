@@ -18,8 +18,11 @@ fun rememberAppListIcon(app: AppItem): Drawable? {
         key3 = app.applicationInfo,
     ) {
         // produceState retains its old value when its keys change after an APK update.
-        value = AppListRepository.cachedIcon(app)
-        value = withContext(Dispatchers.IO) { AppListRepository.loadIcon(app) }
+        val cached = AppListRepository.cachedIcon(app)
+        value = cached
+        if (cached == null) {
+            value = withContext(Dispatchers.IO) { AppListRepository.loadIcon(app) }
+        }
     }
     return icon
 }

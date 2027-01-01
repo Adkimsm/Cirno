@@ -27,6 +27,7 @@ class AppListViewModel : ViewModel() {
     private val _search = MutableStateFlow("")
     private val _type = MutableStateFlow(0)
     private val _updatedApps = MutableStateFlow(true)
+    private val _isLoading = MutableStateFlow(false)
     private val _hasLoadedOnce = MutableStateFlow(false)
     private val _error = MutableStateFlow(false)
     val search: StateFlow<String> = _search
@@ -34,6 +35,7 @@ class AppListViewModel : ViewModel() {
     val type: StateFlow<Int> = _type
     val filterApps: StateFlow<List<AppItem>> = _filterApps
     val updatedApps: StateFlow<Boolean> = _updatedApps
+    val isLoading: StateFlow<Boolean> = _isLoading
     val hasLoadedOnce: StateFlow<Boolean> = _hasLoadedOnce
     val error: StateFlow<Boolean> = _error
     private var visible = false
@@ -98,6 +100,7 @@ class AppListViewModel : ViewModel() {
         }
         return viewModelScope.launch {
             if (!_hasLoadedOnce.value) _updatedApps.value = false
+            _isLoading.value = true
             try {
                 // Prefer register-then-scan. A missing helper must never block the list forever.
                 if (!_hasLoadedOnce.value && PackageEventMonitor.revision.value == 0L) {
@@ -111,9 +114,26 @@ class AppListViewModel : ViewModel() {
                     validatePending = false
                     packageRevision = PackageEventMonitor.revision.value
                     configRevision = AppListRepository.configRevision.value
+                    val emitProgress = !_hasLoadedOnce.value
+                    val preferSystem = _type.value == 1
                     try {
                         val apps = withContext(Dispatchers.IO) {
-                            AppListRepository.load(forceLoad, validate)
+                            AppListRepository.load(
+                                force = forceLoad,
+                                validateInventory = validate,
+                                preferSystem = preferSystem,
+                                onProgress = if (emitProgress) {
+                                    { partial ->
+                                        _filterApps.value = partial
+                                        if (!_hasLoadedOnce.value && partial.any { (_type.value == 1) == it.systemApp }) {
+                                            _hasLoadedOnce.value = true
+                                            _updatedApps.value = true
+                                        }
+                                    }
+                                } else {
+                                    null
+                                },
+                            )
                         }
                         _filterApps.value = apps
                         _hasLoadedOnce.value = true
@@ -126,6 +146,7 @@ class AppListViewModel : ViewModel() {
                     }
                 } while (pending)
             } finally {
+                _isLoading.value = false
                 _updatedApps.value = true
             }
         }.also { loadJob = it }

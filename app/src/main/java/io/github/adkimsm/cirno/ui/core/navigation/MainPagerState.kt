@@ -90,6 +90,9 @@ class MainPagerState(
             selectedPage = pagerState.currentPage
         }
     }
+
+    fun isPageVisible(page: Int): Boolean =
+        !isNavigating && pagerState.settledPage == page
 }
 
 @Composable

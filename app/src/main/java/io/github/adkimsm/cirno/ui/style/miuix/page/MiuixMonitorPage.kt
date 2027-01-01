@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.sp
 import io.github.adkimsm.cirno.R
 import io.github.adkimsm.cirno.ui.core.feature.rememberMonitorScreenState
 import io.github.adkimsm.cirno.ui.core.navigation.LocalIsWideScreen
+import io.github.adkimsm.cirno.ui.core.utils.rememberPaginatedList
 import io.github.adkimsm.cirno.ui.core.viewmodel.MonitorViewModel
 import io.github.adkimsm.cirno.ui.style.miuix.component.AdaptiveTopAppBar
 import io.github.adkimsm.cirno.ui.style.miuix.component.BlurredBar
@@ -83,10 +84,11 @@ fun MiuixMonitorPage(
     viewModel: MonitorViewModel,
     padding: PaddingValues,
     scrollEndHaptic: Boolean,
+    visible: Boolean,
 ) {
     val scrollBehavior = MiuixScrollBehavior()
     val isWideScreen = LocalIsWideScreen.current
-    val screenState = rememberMonitorScreenState(viewModel)
+    val screenState = rememberMonitorScreenState(viewModel, visible)
     var expanded by remember { mutableStateOf(false) }
     val keyboardController = LocalSoftwareKeyboardController.current
     val pullToRefreshState = rememberPullToRefreshState()
@@ -131,6 +133,11 @@ fun MiuixMonitorPage(
                     ),
                 ) {
                     val lazyListState = rememberLazyListState()
+                    val paginatedApps = rememberPaginatedList(
+                        items = screenState.filteredApps,
+                        listState = lazyListState,
+                        resetKey = screenState.searchValue,
+                    )
                     val contentPadding =
                         pageContentPadding(innerPadding, padding, isWideScreen, extraTop = 12.dp)
                     val navigationBarPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -209,7 +216,7 @@ fun MiuixMonitorPage(
                                 ),
                                 contentPadding = listContentPadding,
                             ) {
-                                val appItems = screenState.filteredApps
+                                val appItems = paginatedApps.items
                                 val appCount = appItems.size
                                 itemsIndexed(
                                     items = appItems,
@@ -245,6 +252,17 @@ fun MiuixMonitorPage(
                                     }
                                 }
 
+                                if (paginatedApps.hasMore) {
+                                    item(key = "load_more") {
+                                        Box(
+                                            modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            InfiniteProgressIndicator()
+                                        }
+                                    }
+                                }
+
                                 item { Spacer(modifier = Modifier.height(12.dp)) }
                             }
 
@@ -259,7 +277,7 @@ fun MiuixMonitorPage(
             }
 
             AnimatedVisibility(
-                visible = !screenState.updatedApps,
+                visible = !screenState.updatedApps || !screenState.hasLoadedOnce,
                 enter = fadeIn(),
                 exit = fadeOut(),
             ) {

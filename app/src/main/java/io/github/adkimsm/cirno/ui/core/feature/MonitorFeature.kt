@@ -14,6 +14,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.adkimsm.cirno.configs.policy.FreezeExemption
 import io.github.adkimsm.cirno.entity.AppItem
 import io.github.adkimsm.cirno.provide.ApplicationBinder
+import io.github.adkimsm.cirno.ui.core.utils.PackageEventMonitor
 import io.github.adkimsm.cirno.ui.core.viewmodel.MonitorViewModel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -41,7 +42,7 @@ class MonitorScreenState(
 )
 
 @Composable
-fun rememberMonitorScreenState(viewModel: MonitorViewModel): MonitorScreenState {
+fun rememberMonitorScreenState(viewModel: MonitorViewModel, visible: Boolean): MonitorScreenState {
     val filteredApps by viewModel.cacheFilterApps.collectAsStateWithLifecycle()
     val allApps by viewModel.filterApps.collectAsStateWithLifecycle()
     val searchValue by viewModel.search.collectAsStateWithLifecycle()
@@ -49,13 +50,15 @@ fun rememberMonitorScreenState(viewModel: MonitorViewModel): MonitorScreenState 
     val hasLoadedOnce by viewModel.hasLoadedOnce.collectAsStateWithLifecycle()
 
     val lifecycleOwner = LocalLifecycleOwner.current
-    val isActive = remember(lifecycleOwner) { mutableStateOf(false) }
+    val isActive = remember(lifecycleOwner) {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+    }
     var isRefreshing by remember { mutableStateOf(false) }
     var processDialogTarget by remember { mutableStateOf<AppItem?>(null) }
 
     LaunchedEffect(isRefreshing) {
         if (!isRefreshing) return@LaunchedEffect
-        viewModel.getMonitorApps(showLoading = false)
+        viewModel.getMonitorApps(showLoading = false).join()
         isRefreshing = false
     }
 
@@ -71,11 +74,14 @@ fun rememberMonitorScreenState(viewModel: MonitorViewModel): MonitorScreenState 
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    LaunchedEffect(isActive.value) {
-        viewModel.getMonitorApps()
-        while (isActive.value) {
+    val activeAndVisible = isActive.value && visible
+    LaunchedEffect(activeAndVisible) {
+        if (!activeAndVisible) return@LaunchedEffect
+        PackageEventMonitor.start()
+        viewModel.getMonitorApps(showLoading = !viewModel.hasLoadedOnce.value).join()
+        while (true) {
             delay(MONITOR_POLL_INTERVAL_MS)
-            viewModel.getMonitorApps(showLoading = false)
+            viewModel.getMonitorApps(showLoading = false).join()
         }
     }
 
