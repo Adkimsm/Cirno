@@ -1,5 +1,10 @@
 package io.github.adkimsm.cirno.rekernel;
 
+import static org.sakion.rekernel.ReKernel.Callback.BINDER_FREE_BUFFER_FULL;
+import static org.sakion.rekernel.ReKernel.Callback.BINDER_ONEWAY_SPAM_SUSPECT;
+import static org.sakion.rekernel.ReKernel.Callback.BINDER_REPLY;
+import static org.sakion.rekernel.ReKernel.Callback.BINDER_TRANSACTION;
+
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -141,8 +146,9 @@ public class ReKernel {
             searchNetlinkUnit = true;
         }
 
+        AdapterCallback callback = new AdapterCallback();
         int result = org.sakion.rekernel.ReKernel.registerListener(
-                new AdapterCallback(),
+                callback,
                 searchNetlinkUnit,
                 chooseNetlinkUnit
         );
@@ -157,12 +163,13 @@ public class ReKernel {
         currentCategory = result == 0
                 ? org.sakion.rekernel.ReKernel.Callback.Category.Generic
                 : org.sakion.rekernel.ReKernel.Callback.Category.Legacy;
-        Log.i("ReKernel已连接, protocol=" + (result == 0 ? "Generic" : "Legacy#" + result));
+        String version = org.sakion.rekernel.ReKernel.getVersion();
+        Log.i("ReKernel已连接, protocol=" + (result == 0 ? "Generic" : "Legacy#" + result)
+                + (version != null ? ", version=" + version : ""));
         if (result > 0)
             lastNetlinkUnit = result;
         addAvailableReKernel(REKERNEL_KERNEL);
-        io.github.adkimsm.cirno.services.StatusBinderHub.setSignal(
-                io.github.adkimsm.cirno.services.StatusBinderHub.SIGNAL_HOOK_TYPE, "Re-Kernel Kernel");
+        callback.setHookType(kernelHookTypeLabel(version));
         if (onConnected != null) onConnected.run();
 
         restoreMonitorNetApps();
@@ -181,7 +188,8 @@ public class ReKernel {
             return;
         }
 
-        boolean connected = org.sakion.rekernel.ReKernel.xRegisterListener(new AdapterCallback());
+        AdapterCallback callback = new AdapterCallback();
+        boolean connected = org.sakion.rekernel.ReKernel.xRegisterListener(callback);
 
         if (!connected) {
             String error = org.sakion.rekernel.ReKernel.lastError;
@@ -194,8 +202,7 @@ public class ReKernel {
         String family = org.sakion.rekernel.ReKernel.xGetFamilyName();
         Log.i("ReKernel-X已连接" + (family != null ? ", family=" + family : ""));
         addAvailableReKernel(REKERNEL_X);
-        io.github.adkimsm.cirno.services.StatusBinderHub.setSignal(
-                io.github.adkimsm.cirno.services.StatusBinderHub.SIGNAL_HOOK_TYPE, "ReKernel-X");
+        callback.setHookType("ReKernel-X");
         if (onConnected != null) onConnected.run();
 
         restoreMonitorNetApps();
@@ -214,7 +221,8 @@ public class ReKernel {
             return;
         }
 
-        boolean connected = org.sakion.rekernel.ReKernel.eBPFregisterListener(new AdapterCallback());
+        AdapterCallback callback = new AdapterCallback();
+        boolean connected = org.sakion.rekernel.ReKernel.eBPFregisterListener(callback);
 
         if (!connected) {
             String error = org.sakion.rekernel.ReKernel.lastError;
@@ -227,8 +235,7 @@ public class ReKernel {
         String version = org.sakion.rekernel.ReKernel.eBPFgetVersion();
         Log.i("ReKernel已连接, protocol=eBPF" + (version != null ? ", version=" + version : ""));
         addAvailableReKernel(REKERNEL_EBPF);
-        io.github.adkimsm.cirno.services.StatusBinderHub.setSignal(
-                io.github.adkimsm.cirno.services.StatusBinderHub.SIGNAL_HOOK_TYPE, "Re-Kernel eBPF");
+        callback.setHookType("Re-Kernel eBPF");
         if (onConnected != null) onConnected.run();
 
         restoreMonitorNetApps();
@@ -365,30 +372,36 @@ public class ReKernel {
                 : "ReKernel";
     }
 
-    private static String hookTypeLabel(org.sakion.rekernel.ReKernel.Callback.Category category) {
-        if (category == org.sakion.rekernel.ReKernel.Callback.Category.eBPF) {
-            return "Re-Kernel eBPF";
-        }
-        if (category == org.sakion.rekernel.ReKernel.Callback.Category.ReKernelX) {
-            return "ReKernel-X";
-        }
-        return "Re-Kernel Kernel";
+    static String kernelHookTypeLabel(String version) {
+        return version != null && version.endsWith("-rust")
+                ? "Re-Kernel Kernel (Rust Binder)" : "Re-Kernel Kernel";
+    }
+
+    static String binderWakeReason(int type, boolean oneway) {
+        return switch (type) {
+            case BINDER_TRANSACTION -> oneway ? null : "SYNC/TRANSACTION";
+            case BINDER_REPLY -> oneway ? null : "SYNC/REPLY";
+            case BINDER_FREE_BUFFER_FULL -> "ASYNC/FREE_BUFFER_FULL";
+            case BINDER_ONEWAY_SPAM_SUSPECT -> "ASYNC/ONEWAY_SPAM_SUSPECT";
+            default -> null;
+        };
     }
 
     private static class AdapterCallback implements org.sakion.rekernel.ReKernel.Callback {
+        private volatile String hookType;
+
+        void setHookType(String label) {
+            hookType = label;
+            StatusBinderHub.setSignal(StatusBinderHub.SIGNAL_HOOK_TYPE, label);
+        }
+
         @Override
         public void binder(int type, boolean oneway, int fromUid, int fromPid,
                            int targetUid, int targetPid, String rpcName, int code) {
             try {
-                if (oneway && type != BINDER_FREE_BUFFER_FULL)
+                String reason = binderWakeReason(type, oneway);
+                if (reason == null)
                     return;
-
-                String typeName = switch (type) {
-                    case BINDER_TRANSACTION -> "TRANSACTION";
-                    case BINDER_REPLY -> "REPLY";
-                    case BINDER_FREE_BUFFER_FULL -> "FREE_BUFFER_FULL";
-                    default -> "UNKNOWN";
-                };
 
                 List<AppRecord> appRecords = AppService.getByUid(targetUid);
                 if (appRecords.isEmpty())
@@ -398,7 +411,7 @@ public class ReKernel {
                     if (appRecord == null)
                         continue;
                     FreezerService.temporaryUnfreezeIfNeed(appRecord,
-                            tag + " Binder/" + (oneway ? "ASYNC" : "SYNC") + "/" + typeName,
+                            tag + " Binder/" + reason,
                             TEMP_UNFREEZE_INTERVAL_MS);
                 }
             } catch (Exception e) {
@@ -471,8 +484,7 @@ public class ReKernel {
                 removeAvailableReKernel(REKERNEL_KERNEL);
             }
             if (wasActive) {
-                String label = hookTypeLabel(category);
-                if (label.equals(StatusBinderHub.getSignal(StatusBinderHub.SIGNAL_HOOK_TYPE))) {
+                if (StatusBinderHub.getSignal(StatusBinderHub.SIGNAL_HOOK_TYPE).equals(hookType)) {
                     StatusBinderHub.setSignal(StatusBinderHub.SIGNAL_HOOK_TYPE, "");
                 }
                 MonitorBinderHub.ensureBinderRegistered("rekernel disconnected");

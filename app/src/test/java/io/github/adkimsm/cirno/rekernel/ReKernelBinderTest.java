@@ -1,0 +1,28 @@
+package io.github.adkimsm.cirno.rekernel;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
+
+import org.junit.Test;
+import org.sakion.rekernel.ReKernel.Callback;
+
+public class ReKernelBinderTest {
+    @Test
+    public void reportsRustOnlyWhenAdvertisedByTheModule() {
+        assertEquals("Re-Kernel Kernel (Rust Binder)", ReKernel.kernelHookTypeLabel("11.7-rust"));
+        assertEquals("Re-Kernel Kernel", ReKernel.kernelHookTypeLabel("11.7"));
+        assertEquals("Re-Kernel Kernel", ReKernel.kernelHookTypeLabel(null));
+    }
+
+    @Test
+    public void wakesOnSyncCallsAndDistinctPressureWarningsButNotOrdinaryOneway() {
+        assertEquals("SYNC/TRANSACTION", ReKernel.binderWakeReason(Callback.BINDER_TRANSACTION, false));
+        assertEquals("SYNC/REPLY", ReKernel.binderWakeReason(Callback.BINDER_REPLY, false));
+        assertNull(ReKernel.binderWakeReason(Callback.BINDER_TRANSACTION, true));
+        assertNull(ReKernel.binderWakeReason(Callback.BINDER_UNKNOWN, true));
+        assertEquals("ASYNC/ONEWAY_SPAM_SUSPECT",
+                ReKernel.binderWakeReason(Callback.BINDER_ONEWAY_SPAM_SUSPECT, true));
+        assertEquals("ASYNC/FREE_BUFFER_FULL",
+                ReKernel.binderWakeReason(Callback.BINDER_FREE_BUFFER_FULL, true));
+    }
+}

@@ -12,7 +12,7 @@ import static org.sakion.rekernel.GenericUtils.REKERNEL_A_PID;
 import static org.sakion.rekernel.GenericUtils.REKERNEL_A_UID;
 import static org.sakion.rekernel.GenericUtils.REKERNEL_C_ADD_MONITOR_NET;
 import static org.sakion.rekernel.GenericUtils.REKERNEL_C_DEL_MONITOR_NET;
-import static org.sakion.rekernel.GenericUtils.REKERNEL_C_GET_VERSION;
+import static org.sakion.rekernel.GenericUtils.REKERNEL_C_GET_VERSION_WITH_KILL_NET;
 import static org.sakion.rekernel.GenericUtils.REKERNEL_C_KILL_NET;
 import static org.sakion.rekernel.GenericUtils.SOCKET_RECV_BUFSIZE;
 import static org.sakion.rekernel.GenericUtils.SOL_NETLINK;
@@ -30,6 +30,7 @@ import android.os.HandlerThread;
 import android.system.ErrnoException;
 import android.system.Os;
 import android.system.OsConstants;
+import android.system.StructTimeval;
 
 import org.lsposed.hiddenapibypass.HiddenApiBypass;
 
@@ -189,15 +190,9 @@ public class ReKernel {
         }
 
         if (kv.valueIs("Binder")) {
-            int found = Callback.BINDER_UNKNOWN;
-            if (kv.has("bindertype")) {
-                if (kv.valueIs("transaction")) found = Callback.BINDER_TRANSACTION;
-                else if (kv.valueIs("reply")) found = Callback.BINDER_REPLY;
-                else if (kv.valueIs("free_buffer_full")) found = Callback.BINDER_FREE_BUFFER_FULL;
-            }
-            if (found == Callback.BINDER_UNKNOWN)
+            int binderType = kv.binderType();
+            if (binderType == Callback.BINDER_UNKNOWN)
                 postException(callback, "Unknown binder type: " + kv.get("bindertype"));
-            final int binderType = found;
             boolean oneway = kv.getInt("oneway") == 1;
             int fromPid = kv.getInt("from_pid");
             int fromUid = kv.getInt("from");
@@ -255,7 +250,7 @@ public class ReKernel {
         }
     }
 
-    private static final class AsciiView implements CharSequence {
+    static final class AsciiView implements CharSequence {
         private ByteBuffer buf;
         private int off, len;
         private byte[] scratch = new byte[64];
@@ -321,7 +316,7 @@ public class ReKernel {
         }
     }
 
-    private static final class KvScan {
+    static final class KvScan {
         private final AsciiView s;
         private int start, end;
         private int vStart, vEnd;
@@ -383,6 +378,15 @@ public class ReKernel {
 
         int valueInt() {
             return GenericUtils.parseDigits(s, vStart, vEnd);
+        }
+
+        int binderType() {
+            if (!has("bindertype")) return Callback.BINDER_UNKNOWN;
+            if (valueIs("transaction")) return Callback.BINDER_TRANSACTION;
+            if (valueIs("reply")) return Callback.BINDER_REPLY;
+            if (valueIs("free_buffer_full")) return Callback.BINDER_FREE_BUFFER_FULL;
+            if (valueIs("oneway_spam_suspect")) return Callback.BINDER_ONEWAY_SPAM_SUSPECT;
+            return Callback.BINDER_UNKNOWN;
         }
 
         String get(String key) {
@@ -729,9 +733,10 @@ public class ReKernel {
                 return false;
 
             if (legacy)
-                return sendLegacyCommand(4, pid);
+                return getMajorVersion() == 10 && sendLegacyCommand(4, pid);
 
-            return sendCommand(REKERNEL_C_KILL_NET, true, REKERNEL_A_PID, pid);
+            return GenericUtils.versionCommand == REKERNEL_C_GET_VERSION_WITH_KILL_NET
+                    && sendCommand(REKERNEL_C_KILL_NET, true, REKERNEL_A_PID, pid);
         }
 
         private static String readVersion() {
@@ -740,13 +745,13 @@ public class ReKernel {
                 descriptor = Os.socket(OsConstants.AF_NETLINK, OsConstants.SOCK_DGRAM, NETLINK_GENERIC);
                 Os.bind(descriptor, (SocketAddress) HiddenApiBypass.newInstance(Class.forName("android.system.NetlinkSocketAddress"), 0, 0));
 
-                if (familyId < 0 && !resolveFamily(descriptor))
-                    return null;
+                Os.setsockoptTimeval(descriptor, OsConstants.SOL_SOCKET, OsConstants.SO_RCVTIMEO,
+                        StructTimeval.fromMillis(1000));
 
                 int total = NLMSG_HDRLEN + GENL_HDRLEN;
                 ByteBuffer request = NetlinkUtils.nlBuf(total);
                 NetlinkUtils.putNlMsgHdr(request, total, familyId, NLM_F_REQUEST, 1, 0);
-                NetlinkUtils.putGenlHdr(request, REKERNEL_C_GET_VERSION, GENL_VERSION);
+                NetlinkUtils.putGenlHdr(request, GenericUtils.versionCommand, GENL_VERSION);
                 Os.write(descriptor, request.array(), 0, total);
 
                 ByteBuffer reply = ByteBuffer.allocate(DEFAULT_RECV_BUFSIZE);
@@ -780,7 +785,9 @@ public class ReKernel {
                 if (!descriptor.valid())
                     return false;
                 Os.bind(descriptor, (SocketAddress) HiddenApiBypass.newInstance(Class.forName("android.system.NetlinkSocketAddress"), 0, 0));
-                return resolveFamily(descriptor);
+                int[] resolved = GenericUtils.resolveFamily(descriptor,
+                        GenericUtils.GENL_FAMILY_NAME, GenericUtils.GENL_MCGRP_NAME);
+                return resolved != null && resolved[1] > 0;
             } catch (Throwable _) {
                 return false;
             } finally {
@@ -883,12 +890,10 @@ public class ReKernel {
                                 if (files.length == 1)
                                     resolvedUnit = GenericUtils.StringToInteger(file.getName());
                                 else if (file.getName().equals("version")) {
-                                    setVersion(Files.readAllLines(file.toPath()).get(0));
-                                    lastError = "Legacy从/proc/rekernel读取netlink unit: " + files[1].getName() + ", version=" + version;
+                                    lastError = "Legacy从/proc/rekernel读取netlink unit: " + files[1].getName();
                                     resolvedUnit = GenericUtils.StringToInteger(files[1].getName());
                                 } else {
-                                    setVersion(Files.readAllLines(files[1].toPath()).get(0));
-                                    lastError = "Legacy从/proc/rekernel读取netlink unit: " + file.getName() + ", version=" + version;
+                                    lastError = "Legacy从/proc/rekernel读取netlink unit: " + file.getName();
                                     resolvedUnit = GenericUtils.StringToInteger(file.getName());
                                 }
                             } else {
@@ -926,6 +931,12 @@ public class ReKernel {
                     }
                 }
 
+                // Read before REMOVE_PROC, including when the probe already bound the socket.
+                try {
+                    setVersion(Files.readAllLines(new File("/proc/rekernel/version").toPath()).get(0));
+                } catch (IOException | RuntimeException ignored) {
+                    setVersion(null);
+                }
                 fileDescriptor = descriptor;
 
                 cacheCallback = callback;
@@ -984,7 +995,6 @@ public class ReKernel {
                     } catch (IOException _) {
                     }
                 }
-                running.set(false);
             }
 
             return -1;
@@ -1057,6 +1067,7 @@ public class ReKernel {
                 if (!descriptor.valid()) {
                     lastError = "Generic socket无效";
                     GenericUtils.closeAndSignalBlockedThreads(descriptor);
+                    running.set(false);
                     return -1;
                 }
 
@@ -1067,11 +1078,20 @@ public class ReKernel {
                     lastError = "Generic family解析失败" + (resolveError != null ? ": " + resolveError : "");
                     GenericUtils.closeAndSignalBlockedThreads(descriptor);
                     legacy = true;
-                    return startLegacy(callback, searchNetlinkUnit, chooseNetlinkUnit);
+                    int unit = startLegacy(callback, searchNetlinkUnit, chooseNetlinkUnit);
+                    if (unit < 0) {
+                        // A later Generic connection must not send raw Legacy commands.
+                        legacy = false;
+                        defaultUnit = false;
+                        fileDescriptor = null;
+                        cacheCallback = null;
+                        setVersion(null);
+                        running.set(false);
+                    }
+                    return unit;
                 }
 
-                if (mcastGroupId > 0)
-                    Os.setsockoptInt(descriptor, SOL_NETLINK, NETLINK_ADD_MEMBERSHIP, mcastGroupId);
+                Os.setsockoptInt(descriptor, SOL_NETLINK, NETLINK_ADD_MEMBERSHIP, mcastGroupId);
 
                 fileDescriptor = descriptor;
                 final FileDescriptor activeFd = descriptor;
@@ -1412,6 +1432,8 @@ public class ReKernel {
         int BINDER_REPLY            = 1;
         /** binderType: free-buffer exhaustion burst */
         int BINDER_FREE_BUFFER_FULL = 2;
+        /** Rust Binder driver warning, independent of measured free buffer space. */
+        int BINDER_ONEWAY_SPAM_SUSPECT = 3;
 
         /** proto: IPv4 */
         int PROTO_IPV4 = 4;
