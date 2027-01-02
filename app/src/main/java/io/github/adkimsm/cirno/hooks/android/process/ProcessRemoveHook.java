@@ -30,7 +30,7 @@ public class ProcessRemoveHook extends MethodHook {
                 int uid = (int) args[uidFirst ? 0 : 1];
                 Object systemProcessRecord = args[uidFirst ? 1 : 2];
                 
-                AppRecord appRecord = ProcessService.removeProcessRecord(name, uid);
+                AppRecord appRecord = ProcessService.removeProcessRecord(name, uid, systemProcessRecord);
                 
                 if (systemProcessRecord != null) {
                     try {

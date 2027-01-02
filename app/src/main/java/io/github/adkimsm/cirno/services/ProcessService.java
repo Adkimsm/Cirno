@@ -68,15 +68,24 @@ public class ProcessService {
         if (oldRecord != null) ServiceExecutionEvidence.onProcessRemoved(oldRecord);
         if (oldRecord != null && oldRecord.getSystemRecord() != record)
             InteractionBroadcastHook.onProcessRemoved(oldRecord.getSystemRecord());
-        if (oldRecord != null && oldRecord.isFrozen()) {
+        if (oldRecord != null) {
             int oldPid = oldRecord.getLastKnownPid();
-            if (oldPid > 0 && oldPid != processRecord.getPid())
-                FrozenRW.thawQuietly(
-                        oldRecord.getRunningUid(),
-                        oldPid,
-                        oldRecord.getStartTime(),
-                        oldRecord.getFrozenMode(),
-                        oldRecord.getFrozenPath());
+            if (oldPid > 0 && oldPid != processRecord.getPid()) {
+                if (oldRecord.isFrozen()) {
+                    FrozenRW.thawForRemoval(
+                            oldRecord.getRunningUid(),
+                            oldPid,
+                            oldRecord.getStartTime(),
+                            oldRecord.getFrozenMode(),
+                            oldRecord.getFrozenPath(),
+                            false);
+                } else {
+                    FrozenRW.forgetFrozenMove(oldPid, oldRecord.getStartTime());
+                    if (FrozenRW.isFrozenModeEnabled()) {
+                        FrozenRW.rescueFrozenChildrenAsync(oldRecord.getRunningUid(), oldPid, true);
+                    }
+                }
+            }
         }
 
         if (scheduleFreeze)
@@ -202,18 +211,31 @@ public class ProcessService {
 
     public static AppRecord removeProcessRecordWithoutThawIfCurrent(ProcessRecord processRecord, String path) {
         if (processRecord == null) return null;
-        return removeProcessRecord(processRecord.getProcessName(), processRecord.getRunningUid(), false, path, processRecord);
+        return removeProcessRecord(processRecord.getProcessName(), processRecord.getRunningUid(), false, path, processRecord, null);
     }
 
     public static AppRecord removeProcessRecord(String name, int uid) {
         return removeProcessRecord(name, uid, true, null);
     }
 
-    private static AppRecord removeProcessRecord(String name, int uid, boolean thawOnRemove, String path) {
-        return removeProcessRecord(name, uid, thawOnRemove, path, null);
+    public static AppRecord removeProcessRecord(String name, int uid, Object expectedSystemRecord) {
+        return removeProcessRecord(name, uid, true, null, null, expectedSystemRecord);
     }
 
-    private static AppRecord removeProcessRecord(String name, int uid, boolean thawOnRemove, String path, ProcessRecord expected) {
+    private static AppRecord removeProcessRecord(String name, int uid, boolean thawOnRemove, String path) {
+        return removeProcessRecord(name, uid, thawOnRemove, path, null, null);
+    }
+
+    static boolean matchesExpected(Object actualRecord, Object actualSystemRecord,
+                                   Object expectedRecord, Object expectedSystemRecord) {
+        if (expectedRecord != null && actualRecord != expectedRecord) {
+            return false;
+        }
+        return expectedSystemRecord == null || actualSystemRecord == expectedSystemRecord;
+    }
+
+    private static AppRecord removeProcessRecord(String name, int uid, boolean thawOnRemove, String path,
+                                                 ProcessRecord expected, Object expectedSystemRecord) {
         ProcessRecord processRecord;
         AppRecord appRecord;
         boolean shouldThaw;
@@ -231,7 +253,7 @@ public class ProcessService {
             processRecord = records.remove(uid);
             if (processRecord == null)
                 return null;
-            if (expected != null && processRecord != expected) {
+            if (!matchesExpected(processRecord, processRecord.getSystemRecord(), expected, expectedSystemRecord)) {
                 records.put(uid, processRecord);
                 return null;
             }
