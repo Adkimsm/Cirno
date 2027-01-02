@@ -1,7 +1,11 @@
 package io.github.adkimsm.cirno.rekernel;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+
+import android.os.Process;
 
 import org.junit.Test;
 import org.sakion.rekernel.ReKernel.Callback;
@@ -24,5 +28,15 @@ public class ReKernelBinderTest {
                 ReKernel.binderWakeReason(Callback.BINDER_ONEWAY_SPAM_SUSPECT, true));
         assertEquals("ASYNC/FREE_BUFFER_FULL",
                 ReKernel.binderWakeReason(Callback.BINDER_FREE_BUFFER_FULL, true));
+    }
+
+    @Test
+    public void treatsOnlySigkillAsProcessRemovalSignal() {
+        assertTrue(ReKernel.isKillSignal(Process.SIGNAL_KILL));
+        assertFalse(ReKernel.isKillSignal(Process.SIGNAL_QUIT));
+        assertFalse(ReKernel.isKillSignal(15));
+        assertFalse(ReKernel.isKillSignal(6));
+        assertFalse(ReKernel.isKillSignal(0));
+        assertFalse(ReKernel.isKillSignal(-1));
     }
 }

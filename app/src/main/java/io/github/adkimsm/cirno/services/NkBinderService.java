@@ -2,6 +2,7 @@ package io.github.adkimsm.cirno.services;
 
 import android.net.LocalSocket;
 import android.net.LocalSocketAddress;
+import android.os.Process;
 import android.os.SystemClock;
 
 import java.io.InputStream;
@@ -139,7 +140,16 @@ public class NkBinderService {
                                     if (processRecord == null)
                                         return;
 
-                                    ProcessService.removeProcessRecordWithoutThaw(processRecord, "nkBinder Signal(signal=" + signal + ")");
+                                    if (signal == Process.SIGNAL_KILL) {
+                                        if (ProcessService.removeProcessRecordWithoutThaw(processRecord,
+                                                "nkBinder Signal(signal=" + signal + ")") != null) {
+                                            MonitorBinderHub.onProcessRemoved(toPid);
+                                        }
+                                    } else {
+                                        FreezerService.temporaryUnfreezeIfNeed(processRecord.getAppRecord(),
+                                                "nkBinder Signal(signal=" + signal + ")",
+                                                TEMP_UNFREEZE_INTERVAL_MS);
+                                    }
                                 }
                             }
                         });

@@ -5,6 +5,8 @@ import static org.sakion.rekernel.ReKernel.Callback.BINDER_ONEWAY_SPAM_SUSPECT;
 import static org.sakion.rekernel.ReKernel.Callback.BINDER_REPLY;
 import static org.sakion.rekernel.ReKernel.Callback.BINDER_TRANSACTION;
 
+import android.os.Process;
+
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -381,6 +383,10 @@ public class ReKernel {
                 ? "Re-Kernel Kernel (Rust Binder)" : "Re-Kernel Kernel";
     }
 
+    static boolean isKillSignal(int signal) {
+        return signal == Process.SIGNAL_KILL;
+    }
+
     static String binderWakeReason(int type, boolean oneway) {
         return switch (type) {
             case BINDER_TRANSACTION -> oneway ? null : "SYNC/TRANSACTION";
@@ -432,8 +438,16 @@ public class ReKernel {
                 ProcessRecord processRecord = ProcessService.getProcessRecordByPid(targetPid);
                 if (processRecord == null)
                     return;
-                ProcessService.removeProcessRecordWithoutThaw(processRecord,
-                        backendTag() + " Signal(signal=" + signal + ")");
+                if (isKillSignal(signal)) {
+                    if (ProcessService.removeProcessRecordWithoutThaw(processRecord,
+                            backendTag() + " Signal(signal=" + signal + ")") != null) {
+                        MonitorBinderHub.onProcessRemoved(targetPid);
+                    }
+                } else {
+                    FreezerService.temporaryUnfreezeIfNeed(processRecord.getAppRecord(),
+                            backendTag() + " Signal(signal=" + signal + ")",
+                            TEMP_UNFREEZE_INTERVAL_MS);
+                }
             } catch (Exception e) {
                 Log.e(backendTag() + " Signal事件处理失败", e);
             }
