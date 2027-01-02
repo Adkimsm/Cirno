@@ -257,4 +257,15 @@ public class FrozenEscapedChildReapTest {
         assertNull(ProcUtils.parseStatusUidAndPpid("Uid:\tNaN\nPPid:\t1\n"));
         assertNull(ProcUtils.parseStatusUidAndPpid(null));
     }
+
+    @Test
+    public void hasOtherCandidatesDetectsNonLeaderPositivePidsOnly() {
+        assertFalse(FrozenChildReaper.hasOtherCandidates(Set.of(), Set.of(), 1000));
+        assertFalse(FrozenChildReaper.hasOtherCandidates(Set.of(1000), Set.of(), 1000));
+        assertFalse(FrozenChildReaper.hasOtherCandidates(Set.of(), Set.of(1000), 1000));
+        assertFalse(FrozenChildReaper.hasOtherCandidates(Set.of(1000), Set.of(1000), 1000));
+        assertFalse(FrozenChildReaper.hasOtherCandidates(Set.of(0, -1), Set.of(1000), 1000));
+        assertTrue(FrozenChildReaper.hasOtherCandidates(Set.of(1000, 2001), Set.of(), 1000));
+        assertTrue(FrozenChildReaper.hasOtherCandidates(Set.of(), Set.of(2001), 1000));
+    }
 }

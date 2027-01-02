@@ -207,7 +207,7 @@ final class FrozenChildReaper {
     }
 
     static void restoreProcessGroupBeforeKill(int uid, int pid) {
-        if (!FrozenRW.isFrozenModeEnabled() || pid <= 0 || !isAppUid(uid)) {
+        if (pid <= 0 || !isAppUid(uid)) {
             return;
         }
         if (!isUidTouched(uid) && !FrozenRW.hasRecordedMove(pid)) {
@@ -222,7 +222,8 @@ final class FrozenChildReaper {
             }
 
             boolean leaderInCirnoGroup = frozenPids.contains(pid) || unfrozenPids.contains(pid);
-            Set<Integer> managedPids = snapshotManagedPids();
+            boolean checkChildren = hasOtherCandidates(frozenPids, unfrozenPids, pid);
+            Set<Integer> managedPids = checkChildren ? snapshotManagedPids() : null;
             if (managedPids == null && !leaderInCirnoGroup) {
                 return;
             }
@@ -304,6 +305,23 @@ final class FrozenChildReaper {
         } catch (Throwable e) {
             Log.w("Frozen 模式 killProcessGroup 归位异常 uid=" + uid + " pid=" + pid, e);
         }
+    }
+
+    static boolean hasOtherCandidates(Set<Integer> firstSet, Set<Integer> secondSet, int leaderPid) {
+        return containsOtherPositivePid(firstSet, leaderPid)
+                || containsOtherPositivePid(secondSet, leaderPid);
+    }
+
+    private static boolean containsOtherPositivePid(Set<Integer> pids, int leaderPid) {
+        if (pids == null || pids.isEmpty()) {
+            return false;
+        }
+        for (int candidate : pids) {
+            if (candidate > 0 && candidate != leaderPid) {
+                return true;
+            }
+        }
+        return false;
     }
 
     static List<Integer> selectEscapedChildren(
