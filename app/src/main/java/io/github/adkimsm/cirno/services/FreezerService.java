@@ -35,6 +35,7 @@ public class FreezerService {
     private static final String DEFAULT_THAW_REASON = "常规解冻";
     // 瞬态豁免（网速活跃）没有可靠的事件源保证之后重新触发冻结，定期重试兜底
     private static final long TRANSIENT_EXEMPTION_RECHECK_MS = 10_000L;
+    private static final long PENDING_ATTACH_DEFER_MS = 3_000L;
     private static final Set<Integer> VENDOR_MONITORED_NET_UIDS = ConcurrentHashMap.newKeySet();
 
     public static boolean shouldLogApp(AppRecord appRecord) {
@@ -67,8 +68,9 @@ public class FreezerService {
     }
 
     private record FreezePassResult(boolean aborted, boolean hasFrozenProcess,
-                                    int newlyFrozenCount, int killedCount) {
-        private static final FreezePassResult ABORTED = new FreezePassResult(true, false, 0, 0);
+                                    int newlyFrozenCount, int killedCount,
+                                    boolean hasPendingAttachProcess) {
+        private static final FreezePassResult ABORTED = new FreezePassResult(true, false, 0, 0, false);
     }
 
     public static void freezer(AppRecord appRecord, AppState expectedState, String reason) {
@@ -95,11 +97,25 @@ public class FreezerService {
                     Log.d("杀死进程 " + appRecord.getPackageNameWithUser()
                             + " (" + freezeReason + ", " + pass.killedCount() + "个进程)");
                 }
+                if (pass.hasPendingAttachProcess()) {
+                    deferPendingAttachFreezeLocked(appRecord);
+                }
                 return;
             }
 
             completeFreezeLocked(appRecord, freezeReason, pass.newlyFrozenCount(), pass.killedCount());
+            if (pass.hasPendingAttachProcess()) {
+                deferPendingAttachFreezeLocked(appRecord);
+            }
         }
+    }
+
+    private static void deferPendingAttachFreezeLocked(AppRecord appRecord) {
+        long deferMs = Math.max(PENDING_ATTACH_DEFER_MS, FreezerHandler.getFreezeDelayMs());
+        logFreezeSkip(appRecord,
+                "延后冻结 " + appRecord.getPackageNameWithUser()
+                        + " (进程附着中, " + deferMs + "ms后复检)");
+        FreezerHandler.sendTemporaryFreezeMessage(appRecord, deferMs, "进程附着复检");
     }
 
     private static boolean shouldDeferOrSkipFreezeLocked(AppRecord appRecord, AppState expectedState, long epoch) {
@@ -202,6 +218,7 @@ public class FreezerService {
 
     private static FreezePassResult freezeProcessesLocked(AppRecord appRecord, AppState expectedState, long epoch) {
         boolean hasFrozenProcess = false;
+        boolean hasPendingAttachProcess = false;
         int newlyFrozenCount = 0;
         int killedCount = 0;
         for (ProcessRecord processRecord : appRecord.getProcessRecords()) {
@@ -264,6 +281,11 @@ public class FreezerService {
                 continue;
             }
 
+            if (processRecord.isPendingAttach()) {
+                hasPendingAttachProcess = true;
+                continue;
+            }
+
             long startTime = processRecord.ensureStartTime();
             FrozenRW.FreezeResult freezeResult = FrozenRW.frozenWithResult(
                     processRecord.getRunningUid(), processRecord.getPid(), startTime);
@@ -273,7 +295,7 @@ public class FreezerService {
                 newlyFrozenCount++;
             }
         }
-        return new FreezePassResult(false, hasFrozenProcess, newlyFrozenCount, killedCount);
+        return new FreezePassResult(false, hasFrozenProcess, newlyFrozenCount, killedCount, hasPendingAttachProcess);
     }
 
     private static void completeFreezeLocked(AppRecord appRecord, String freezeReason,

@@ -1,6 +1,7 @@
 package io.github.adkimsm.cirno.virtuals;
 
 import android.content.pm.ApplicationInfo;
+import android.os.SystemClock;
 
 import java.lang.reflect.Field;
 
@@ -11,7 +12,11 @@ import io.github.adkimsm.cirno.utils.FrozenRW;
 import io.github.adkimsm.cirno.utils.ProcUtils;
 
 public class ProcessRecord {
+    static final long PENDING_ATTACH_GRACE_MS = 15_000L;
     private static volatile Field pidField;
+    private static volatile boolean attachFieldsResolved;
+    private static volatile Field threadField;
+    private static volatile Field pendingStartField;
     private final Object instance;
     private final int userId;
     private final int runningUid;
@@ -22,6 +27,7 @@ public class ProcessRecord {
     private volatile boolean frozen;
     private volatile int lastKnownPid;
     private volatile long startTime = ProcUtils.UNKNOWN_START_TIME;
+    private volatile long pidAssignedUptimeMs;
     private volatile FrozenRW.Mode frozenMode;
     private volatile String frozenPath;
 
@@ -34,6 +40,7 @@ public class ProcessRecord {
         this.packageName = applicationInfo.packageName;
         this.processName = (String) CakeReflection.getObjectField(instance, "processName");
         this.appRecord = AppService.get(applicationInfo, userId);
+        this.pidAssignedUptimeMs = currentUptimeMs();
         ensureStartTime();
     }
 
@@ -83,6 +90,68 @@ public class ProcessRecord {
 
     public boolean isDeathProcess() {
         return getPid() <= 0;
+    }
+
+    public void onPidAssigned() {
+        this.pidAssignedUptimeMs = currentUptimeMs();
+    }
+
+    public boolean isPendingAttach() {
+        if (getPid() <= 0) {
+            return false;
+        }
+        resolveAttachFields();
+        boolean pendingStart = false;
+        Field pendingField = pendingStartField;
+        if (pendingField != null) {
+            try {
+                pendingStart = pendingField.getBoolean(instance);
+            } catch (Throwable ignored) {
+            }
+        }
+        boolean hasThread = true;
+        Field tField = threadField;
+        if (tField != null) {
+            try {
+                hasThread = tField.get(instance) != null;
+            } catch (Throwable ignored) {
+            }
+        }
+        return isPendingAttach(pendingStart, hasThread, pidAssignedUptimeMs, currentUptimeMs());
+    }
+
+    static boolean isPendingAttach(boolean pendingStart, boolean hasThread, long sinceUptimeMs, long nowUptimeMs) {
+        if (!pendingStart && hasThread) {
+            return false;
+        }
+        if (sinceUptimeMs > 0L && nowUptimeMs >= sinceUptimeMs
+                && (nowUptimeMs - sinceUptimeMs) >= PENDING_ATTACH_GRACE_MS) {
+            return false;
+        }
+        return true;
+    }
+
+    private void resolveAttachFields() {
+        if (attachFieldsResolved) {
+            return;
+        }
+        Class<?> clazz = instance.getClass();
+        Field tField = CakeReflection.findFieldIfExists(clazz, "mThread");
+        if (tField == null) {
+            tField = CakeReflection.findFieldIfExists(clazz, "thread");
+        }
+        Field pField = CakeReflection.findFieldIfExists(clazz, "mPendingStart");
+        threadField = tField;
+        pendingStartField = pField;
+        attachFieldsResolved = true;
+    }
+
+    private static long currentUptimeMs() {
+        try {
+            return SystemClock.uptimeMillis();
+        } catch (Throwable ignored) {
+            return 0L;
+        }
     }
 
     public AppRecord getAppRecord() {

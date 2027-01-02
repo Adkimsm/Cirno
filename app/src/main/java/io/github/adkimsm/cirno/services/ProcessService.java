@@ -98,6 +98,7 @@ public class ProcessService {
             int pid = process.getPid();
             if (pid > 0) {
                 PID_MAP.put(pid, process);
+                process.onPidAssigned();
             }
             process.ensureStartTime();
             attachStartProtection(process);
@@ -112,6 +113,7 @@ public class ProcessService {
         ProcessRecord process = getProcessRecord(record);
         if (process != null && process.getSystemRecord() == record) {
             PID_MAP.put(pid, process);
+            process.onPidAssigned();
         }
     }
 
